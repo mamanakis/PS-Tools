@@ -1,0 +1,45 @@
+# Changelog
+
+All notable changes to **PSAwake** will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [2.0.0] - 2026-12-13
+
+### Added
+- **Composable Stack-Based Wake Ownership:** `Enter-AwakeState` and `Exit-AwakeState` track nested calls on the same thread, merge stronger outer flags (such as `DisplayRequired`), and restore the exact prior Win32 execution state on exit.
+- **Extended Type System (`PSAwake.Types.ps1xml`):** Added computed `ScriptProperty` members (`IsAnyAwake`, `IsIndefinite`, `Elapsed`, `RemainingFormatted`, `PromptBadge`), CLI `AliasProperty` shortcuts (`Active`, `Mode`, `Depth`), and the `Summary` `PropertySet`.
+- **Custom Formatting Views (`PSAwake.Format.ps1xml`):** Added default 7-column `TableControl` and 12-field `ListControl` views for `PSAwake.Status`.
+- **Safe Operation Labels (`-Name`):** Added `-Name` to `Invoke-WithAwake` so `-WhatIf` and transcripts never echo sensitive inline `ScriptBlock` contents.
+- **Offline Installer Compiler (`Build-PSAwakeInstaller.ps1`):** Compiles a zero-dependency, SHA-256-verified `dist\Install-PSAwake.ps1` supporting both Desktop (`5.1`) and Core (`7+`) editions plus idempotent `$PROFILE` prompt badge setup.
+- **CI & Local Build Gates:** Added `PSScriptAnalyzerSettings.psd1`, `Invoke-Build.ps1`, and matrix GitHub Actions workflow (`.github/workflows/ci.yml`) testing both PowerShell 7 and Windows PowerShell 5.1.
+- **Explicit `[OutputType()]` Metadata:** Declared return type contracts across all public and private functions.
+
+### Changed
+- **Breaking (`-Until` Validation):** Changed `Start-Awake -Until` to distinguish time-only strings (which roll forward to tomorrow if past) from full local date/time timestamps (which now throw a terminating error if in the past).
+- **Breaking (`-FilePath` Validation):** Restricted `Invoke-WithAwake -FilePath` to literal existing `.ps1`, `.cmd`, `.bat`, and `.exe` files rather than arbitrary command/alias resolution.
+- **Information Stream Output:** Replaced `Write-Host` banners with `Write-Information` (`-Tags 'Awake'`) for clean stream `6>` redirection in automated pipelines.
+- **Multi-Day Duration Formatting:** Fixed `>24h` modulo wrapping by formatting multi-day countdowns and elapsed runtimes as `Xd hh:mm:ss`.
+
+### Removed
+- Removed periodic loop `SetThreadExecutionState` re-assertions inside `Start-Awake` (`ES_CONTINUOUS` persists until explicitly changed).
+- Removed direct `$global:LASTEXITCODE` automatic-variable mutation in `Invoke-WithAwake`.
+
+## [1.1.0] - 2026-12-13
+
+### Added
+- Added `Get-AwakeStatus` (`awakestatus`, `gawake`) using unprivileged `powrprof.dll` (`CallNtPowerInformation`) queries to inspect OS-wide wake flags alongside session state.
+- Added initial Pester 5 unit test suite with isolated Win32 P/Invoke mock seams.
+
+## [1.0.0] - 2026-12-13
+
+### Added
+- Initial `PSAwake` module release featuring `Start-Awake` (`awake`), `Invoke-WithAwake` (`iawake`), strongly typed C# `[Flags] uint` `ExecutionState` interop, and argument tab-completers.
+
+[Unreleased]: https://github.com/mamanakis/tools/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/mamanakis/tools/releases/tag/v2.0.0
+[1.1.0]: https://github.com/mamanakis/tools/releases/tag/v1.1.0
+[1.0.0]: https://github.com/mamanakis/tools/releases/tag/v1.0.0

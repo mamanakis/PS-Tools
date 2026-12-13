@@ -1,0 +1,111 @@
+name: PSAwake CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Auto-Format, PSScriptAnalyzer & Manifest Check
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+
+      - name: Install PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+          Install-Module -Name PSScriptAnalyzer -MinimumVersion 1.22.0 -Scope CurrentUser -Force
+
+      - name: Auto-Fix PowerShell Indentation & Commit Changes
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          SAME_REPO_PR: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $formatTargets = @(
+              '.\PSAwake.psm1',
+              '.\PSAwake.psd1',
+              '.\PSAwake.Tests.ps1',
+              '.\PSScriptAnalyzerSettings.psd1',
+              '.\Build-PSAwakeInstaller.ps1',
+              '.\Invoke-Build.ps1'
+          ) | Where-Object { Test-Path -LiteralPath $_ }
+
+          $modifiedFiles = [System.Collections.Generic.List[string]]::new()
+
+                    foreach ($relPath in $formatTargets) {
+              $fullPath = Convert-Path -LiteralPath $relPath
+              $rawBytes = [System.IO.File]::ReadAllBytes($fullPath)
+
+              $hasBom = (
+                  $rawBytes.Length -ge 3 -and
+                  $rawBytes[0] -eq 0xEF -and
+                  $rawBytes[1] -eq 0xBB -and
+                  $rawBytes[2] -eq 0xBF
+              )
+
+              $encoding = [System.Text.UTF8Encoding]::new($hasBom)
+
+              $original = ((Get-Content -LiteralPath $fullPath -Raw) -replace "\r?\n", "`r`n").TrimEnd() + "`r`n"
+              $formatted = Invoke-Formatter -ScriptDefinition $original -Settings .\PSScriptAnalyzerSettings.psd1
+              $formatted = ($formatted -replace "\r?\n", "`r`n").TrimEnd() + "`r`n"
+
+              if ($formatted -cne $original) {
+                  [System.IO.File]::WriteAllText($fullPath, $formatted, $encoding)
+                  $modifiedFiles.Add($relPath)
+                  Write-Host "Auto-formatted indentation in $relPath" -ForegroundColor Yellow
+              }
+          }
+
+          $canPush = ($env:EVENT_NAME -eq 'push') -or ($env:EVENT_NAME -eq 'pull_request' -and $env:SAME_REPO_PR -eq 'true')
+          if ($modifiedFiles.Count -gt 0 -and $canPush) {
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git add -- $modifiedFiles
+              git commit -m "style: auto-format PowerShell indentation"
+              git push
+              "### :wrench: Auto-Formatted Indentation`nCommitted formatting fixes for: ``$($modifiedFiles -join '``, ``')``." |
+                  Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          }
+
+      - name: Validate Module Manifest & Run PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $manifest = Test-ModuleManifest -Path .\PSAwake.psd1 -ErrorAction Stop
+          Write-Host "Validated $($manifest.Name) v$($manifest.Version)" -ForegroundColor Cyan
+
+          $targets = @(
+              '.\PSAwake.psm1',
+              '.\PSAwake.psd1',
+              '.\PSAwake.Tests.ps1',
+              '.\Build-PSAwakeInstaller.ps1',
+              '.\Invoke-Build.ps1'
+          ) | Where-Object { Test-Path -LiteralPath $_ }
+
+          $findings = foreach ($file in $targets) {
+              Invoke-ScriptAnalyzer -Path $file -Settings .\PSScriptAnalyzerSettings.psd1
+          }
+
+          if ($findings) {
+              $findings | Format-Table -Property Severity, RuleName, ScriptName, Line, Message -AutoSize
+              throw "PSScriptAnalyzer detected $($findings.Count) violation(s)."
+          }
+
+          "### :white_check_mark: PSScriptAnalyzer Passed`nZero warnings or errors across $($targets.Count) files." |
+              Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append

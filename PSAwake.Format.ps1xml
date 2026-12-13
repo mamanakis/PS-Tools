@@ -1,0 +1,158 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Configuration>
+  <ViewDefinitions>
+
+    <!-- Default Compact Table View: Get-AwakeStatus -->
+    <View>
+      <Name>PSAwake.Status.TableView</Name>
+      <ViewSelectedBy>
+        <TypeName>PSAwake.Status</TypeName>
+      </ViewSelectedBy>
+      <TableControl>
+        <TableHeaders>
+          <TableColumnHeader>
+            <Label>Active</Label>
+            <Width>8</Width>
+            <Alignment>Left</Alignment>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>SessionMode</Label>
+            <Width>18</Width>
+            <Alignment>Left</Alignment>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>Depth</Label>
+            <Width>7</Width>
+            <Alignment>Right</Alignment>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>Remaining</Label>
+            <Width>14</Width>
+            <Alignment>Right</Alignment>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>OSSystem</Label>
+            <Width>10</Width>
+            <Alignment>Left</Alignment>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>OSDisplay</Label>
+            <Width>10</Width>
+            <Alignment>Left</Alignment>
+          </TableColumnHeader>
+          <TableColumnHeader>
+            <Label>Operation</Label>
+            <Alignment>Left</Alignment>
+          </TableColumnHeader>
+        </TableHeaders>
+        <TableRowEntries>
+          <TableRowEntry>
+            <TableColumnItems>
+              <TableColumnItem>
+                <PropertyName>IsSessionActive</PropertyName>
+              </TableColumnItem>
+              <TableColumnItem>
+                <PropertyName>SessionMode</PropertyName>
+              </TableColumnItem>
+              <TableColumnItem>
+                <PropertyName>NestingDepth</PropertyName>
+              </TableColumnItem>
+              <TableColumnItem>
+                <ScriptBlock>
+                  if (-not $_.IsSessionActive) {
+                      '-'
+                  }
+                  elseif ($null -eq $_.Remaining) {
+                      'Indefinite'
+                  }
+                  elseif ($_.Remaining.Days -ge 1) {
+                      '{0}d {1:hh\:mm\:ss}' -f $_.Remaining.Days, $_.Remaining
+                  }
+                  else {
+                      '{0:hh\:mm\:ss}' -f $_.Remaining
+                  }
+                </ScriptBlock>
+              </TableColumnItem>
+              <TableColumnItem>
+                <PropertyName>OSSystemRequired</PropertyName>
+              </TableColumnItem>
+              <TableColumnItem>
+                <PropertyName>OSDisplayRequired</PropertyName>
+              </TableColumnItem>
+              <TableColumnItem>
+                <ScriptBlock>
+                  if ($_.OperationName) { $_.OperationName } else { '-' }
+                </ScriptBlock>
+              </TableColumnItem>
+            </TableColumnItems>
+          </TableRowEntry>
+        </TableRowEntries>
+      </TableControl>
+    </View>
+
+    <!-- Detailed List View: Get-AwakeStatus | Format-List -->
+    <View>
+      <Name>PSAwake.Status.ListView</Name>
+      <ViewSelectedBy>
+        <TypeName>PSAwake.Status</TypeName>
+      </ViewSelectedBy>
+      <ListControl>
+        <ListEntries>
+          <ListEntry>
+            <ListItems>
+              <ListItem>
+                <Label>ProcessId</Label>
+                <PropertyName>ProcessId</PropertyName>
+              </ListItem>
+              <ListItem>
+                <Label>IsSessionActive</Label>
+                <PropertyName>IsSessionActive</PropertyName>
+              </ListItem>
+              <ListItem>
+                <Label>NestingDepth</Label>
+                <PropertyName>NestingDepth</PropertyName>
+              </ListItem>
+              <ListItem>
+                <Label>SessionMode</Label>
+                <PropertyName>SessionMode</PropertyName>
+              </ListItem>
+              <ListItem>
+                <Label>SourceCommand</Label>
+                <PropertyName>SourceCommand</PropertyName>
+              </ListItem>
+              <ListItem>
+                <Label>OperationName</Label>
+                <PropertyName>OperationName</PropertyName>
+              </ListItem>
+              <ListItem>
+                <Label>StartedAt</Label>
+                <PropertyName>StartedAt</PropertyName>
+              </ListItem>
+              <ListItem>
+                <Label>TargetEndTime</Label>
+                <PropertyName>TargetEndTime</PropertyName>
+              </ListItem>
+              <ListItem>
+                <Label>Remaining</Label>
+                <PropertyName>Remaining</PropertyName>
+              </ListItem>
+              <ListItem>
+                <Label>OSSystemRequired</Label>
+                <PropertyName>OSSystemRequired</PropertyName>
+              </ListItem>
+              <ListItem>
+                <Label>OSDisplayRequired</Label>
+                <PropertyName>OSDisplayRequired</PropertyName>
+              </ListItem>
+              <ListItem>
+                <Label>OSAwayMode</Label>
+                <PropertyName>OSAwayMode</PropertyName>
+              </ListItem>
+            </ListItems>
+          </ListEntry>
+        </ListEntries>
+      </ListControl>
+    </View>
+
+  </ViewDefinitions>
+</Configuration>

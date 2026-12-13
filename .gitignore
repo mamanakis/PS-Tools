@@ -1,0 +1,13 @@
+# Compiled offline installer artifacts
+dist/
+
+# Pester NUnit & JaCoCo coverage outputs
+test-results-*.xml
+coverage-*.xml
+testResults*.xml
+
+# Editor & OS metadata
+.vscode/
+Thumbs.db
+.aider*
+*.tmp.*

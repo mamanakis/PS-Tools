@@ -1,0 +1,119 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Types>
+  <Type>
+    <Name>PSAwake.Status</Name>
+    <Members>
+
+      <!-- Ergonomic CLI Alias Properties matching compact Table headers -->
+      <AliasProperty>
+        <Name>Active</Name>
+        <ReferencedMemberName>IsSessionActive</ReferencedMemberName>
+      </AliasProperty>
+      <AliasProperty>
+        <Name>Mode</Name>
+        <ReferencedMemberName>SessionMode</ReferencedMemberName>
+      </AliasProperty>
+      <AliasProperty>
+        <Name>Depth</Name>
+        <ReferencedMemberName>NestingDepth</ReferencedMemberName>
+      </AliasProperty>
+
+      <!-- Computed Script Properties -->
+      <ScriptProperty>
+        <Name>IsAnyAwake</Name>
+        <GetScriptBlock>
+          [bool]($this.IsSessionActive -or $this.OSSystemRequired -or $this.OSDisplayRequired)
+        </GetScriptBlock>
+      </ScriptProperty>
+
+      <ScriptProperty>
+        <Name>IsIndefinite</Name>
+        <GetScriptBlock>
+          [bool]($this.IsSessionActive -and $null -eq $this.TargetEndTime)
+        </GetScriptBlock>
+      </ScriptProperty>
+
+      <ScriptProperty>
+        <Name>Elapsed</Name>
+        <GetScriptBlock>
+          if ($this.IsSessionActive -and $null -ne $this.StartedAt) {
+              $span = (Get-Date) - $this.StartedAt
+              if ($span -lt [timespan]::Zero) { [timespan]::Zero } else { $span }
+          }
+          else {
+              $null
+          }
+        </GetScriptBlock>
+      </ScriptProperty>
+
+      <ScriptProperty>
+        <Name>RemainingFormatted</Name>
+        <GetScriptBlock>
+          if (-not $this.IsSessionActive) {
+              '-'
+          }
+          elseif ($null -eq $this.Remaining) {
+              'Indefinite'
+          }
+          elseif ($this.Remaining.Days -ge 1) {
+              '{0}d {1:hh\:mm\:ss}' -f $this.Remaining.Days, $this.Remaining
+          }
+          else {
+              '{0:hh\:mm\:ss}' -f $this.Remaining
+          }
+        </GetScriptBlock>
+      </ScriptProperty>
+
+      <ScriptProperty>
+        <Name>PromptBadge</Name>
+        <GetScriptBlock>
+          if ($this.IsSessionActive) {
+              if ($this.SessionMode -eq 'System + Display') { '[AWAKE+DISP]' } else { '[AWAKE]' }
+          }
+          elseif ($this.OSDisplayRequired) {
+              '[OS:AWAKE+DISP]'
+          }
+          elseif ($this.OSSystemRequired) {
+              '[OS:AWAKE]'
+          }
+          else {
+              ''
+          }
+        </GetScriptBlock>
+      </ScriptProperty>
+
+      <!-- Named PropertySet: awakestatus | Select-Object Summary -->
+      <PropertySet>
+        <Name>Summary</Name>
+        <ReferencedProperties>
+          <Name>IsSessionActive</Name>
+          <Name>SessionMode</Name>
+          <Name>NestingDepth</Name>
+          <Name>RemainingFormatted</Name>
+          <Name>OSSystemRequired</Name>
+          <Name>OSDisplayRequired</Name>
+        </ReferencedProperties>
+      </PropertySet>
+
+      <!-- Standard Default Member Metadata -->
+      <MemberSet>
+        <Name>PSStandardMembers</Name>
+        <Members>
+          <PropertySet>
+            <Name>DefaultDisplayPropertySet</Name>
+            <ReferencedProperties>
+              <Name>IsSessionActive</Name>
+              <Name>SessionMode</Name>
+              <Name>NestingDepth</Name>
+              <Name>RemainingFormatted</Name>
+              <Name>OSSystemRequired</Name>
+              <Name>OSDisplayRequired</Name>
+              <Name>OperationName</Name>
+            </ReferencedProperties>
+          </PropertySet>
+        </Members>
+      </MemberSet>
+
+    </Members>
+  </Type>
+</Types>
