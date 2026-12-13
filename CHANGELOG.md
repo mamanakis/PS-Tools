@@ -39,7 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial `PSAwake` module release featuring `Start-Awake` (`awake`), `Invoke-WithAwake` (`iawake`), strongly typed C# `[Flags] uint` `ExecutionState` interop, and argument tab-completers.
 
-[Unreleased]: https://github.com/mamanakis/tools/compare/v2.0.0...HEAD
-[2.0.0]: https://github.com/mamanakis/tools/releases/tag/v2.0.0
-[1.1.0]: https://github.com/mamanakis/tools/releases/tag/v1.1.0
-[1.0.0]: https://github.com/mamanakis/tools/releases/tag/v1.0.0
+[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/mamanakis/PS-Tools/releases/tag/v2.0.0
+[1.1.0]: https://github.com/mamanakis/PS-Tools/releases/tag/v1.1.0
+[1.0.0]: https://github.com/mamanakis/PS-Tools/releases/tag/v1.0.0

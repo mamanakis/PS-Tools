@@ -1,6 +1,6 @@
 # PSAwake
 
-[![PSAwake CI](https://github.com/mamanakis/tools/actions/workflows/ci.yml/badge.svg)](https://github.com/mamanakis/tools/actions/workflows/ci.yml)
+[![PSAwake CI](https://github.com/mamanakis/PS-Tools/actions/workflows/ci.yml/badge.svg)](https://github.com/mamanakis/PS-Tools/actions/workflows/ci.yml)
 ![PowerShell 5.1 | 7+](https://img.shields.io/badge/PowerShell-5.1%20%7C%207%2B-5391FE?logo=powershell&logoColor=white)
 ![Platform Windows](https://img.shields.io/badge/Platform-Windows-0078D6?logo=windows&logoColor=white)
 ![License MIT](https://img.shields.io/badge/License-MIT-green)

@@ -70,8 +70,8 @@
                 'PSEdition_Desktop',
                 'PSEdition_Core'
             )
-            LicenseUri   = 'https://github.com/mamanakis/tools/blob/main/LICENSE'
-            ProjectUri   = 'https://github.com/mamanakis/tools'
+            LicenseUri   = 'https://github.com/mamanakis/PS-Tools/blob/main/LICENSE'
+            ProjectUri   = 'https://github.com/mamanakis/PS-Tools'
             ReleaseNotes = 'v2.0.0: Composable stack-based wake-state restoration, Invoke-WithAwake wrapper, unprivileged powrprof.dll Get-AwakeStatus, ETS Types/Format XML views, and SHA-256 offline installer builder.'
         }
     }
