@@ -16,22 +16,39 @@
     Normalizes repository file encodings to match .editorconfig and .gitattributes
     (UTF-8 without BOM + CRLF for PowerShell/XML; UTF-8 without BOM + LF for YAML/Docs/Dotfiles).
 
+.PARAMETER SkipTests
+    Skips Gate 3 (Pester test execution) for fast static verification or recursion-safe testing.
+
 .PARAMETER SkipPackage
     Runs Gates 1-3 without compiling dist\Install-PSAwake.ps1.
 
+.PARAMETER Coverage
+    Enables Pester code coverage analysis across module and build scripts, outputting
+    coverage-local.xml in JaCoCo format.
+
+.PARAMETER MinCoverage
+    Minimum required code coverage percentage (0-100) enforced when -Coverage is specified.
+    Defaults to 85.
+
+.PARAMETER ShowMissed
+    Displays a table of uncovered commands (File, Function, Line, Command) when -Coverage is used.
+
 .PARAMETER Verbosity
     Pester output verbosity level: 'None', 'Normal', 'Detailed', or 'Diagnostic'.
+
+.PARAMETER WorkspacePath
+    Repository workspace root path to validate and build. Defaults to the script directory.
 
 .PARAMETER PassThru
     Emits a structured PSAwake.BuildResult object to the pipeline.
 
 .EXAMPLE
     .\Invoke-Build.ps1 -Format
-    Auto-fixes indentation (such as PSAwake.psd1) and runs all four verification gates.
+    Auto-fixes indentation and runs all four verification gates.
 
 .EXAMPLE
-    .\Invoke-Build.ps1 -Format -SkipPackage -Verbosity Normal
-    Fast pre-commit check: formats PowerShell files, lints, and runs Pester concisely.
+    .\Invoke-Build.ps1 -Coverage -ShowMissed -Verbosity Normal
+    Runs all gates, enforces >= 85% code coverage, and lists any missed commands.
 #>
 [CmdletBinding()]
 [OutputType([pscustomobject])]
@@ -43,11 +60,27 @@ param (
     [switch]$FixEncoding,
 
     [Parameter()]
+    [switch]$SkipTests,
+
+    [Parameter()]
     [switch]$SkipPackage,
+
+    [Parameter()]
+    [switch]$Coverage,
+
+    [Parameter()]
+    [ValidateRange(0, 100)]
+    [int]$MinCoverage = 85,
+
+    [Parameter()]
+    [switch]$ShowMissed,
 
     [Parameter()]
     [ValidateSet('None', 'Normal', 'Detailed', 'Diagnostic')]
     [string]$Verbosity = 'Detailed',
+
+    [Parameter()]
+    [string]$WorkspacePath,
 
     [Parameter()]
     [switch]$PassThru
@@ -66,7 +99,17 @@ function Write-GateBanner {
     Write-Information -MessageData "`n=== $Text ===" -Tags 'Build' -InformationAction Continue
 }
 
-$repoRoot     = $PSScriptRoot
+$targetWorkspace = if (-not [string]::IsNullOrWhiteSpace($WorkspacePath)) {
+    $WorkspacePath
+}
+elseif (-not [string]::IsNullOrWhiteSpace($PSScriptRoot)) {
+    $PSScriptRoot
+}
+else {
+    (Get-Location).ProviderPath
+}
+
+$repoRoot     = (Resolve-Path -LiteralPath $targetWorkspace).ProviderPath
 $settingsPath = Join-Path $repoRoot 'PSScriptAnalyzerSettings.psd1'
 $totalTimer   = [System.Diagnostics.Stopwatch]::StartNew()
 $gateResults  = [System.Collections.Generic.List[pscustomobject]]::new()
@@ -224,39 +267,101 @@ $gateResults.Add([PSCustomObject]@{
     })
 
 # Gate 3: Pester 5+ / 6+ Unit & Integration Suite
-Write-GateBanner -Text 'Gate 3/4: Pester Test Suite'
-$stepTimer.Restart()
+$coveragePercent = $null
 
-$pesterAvailable = Get-Module -Name Pester -ListAvailable |
-    Where-Object { $_.Version -ge [version]'5.0.0' } |
-    Sort-Object -Property Version -Descending |
-    Select-Object -First 1
-
-if (-not $pesterAvailable) {
-    throw 'Pester 5.0+ is required (only legacy 3.x found). Run: Install-Module Pester -Scope CurrentUser -Force -SkipPublisherCheck'
+if ($SkipTests) {
+    Write-GateBanner -Text 'Gate 3/4: Pester Test Suite (Skipped)'
+    $gateResults.Add([PSCustomObject]@{
+            Gate     = '3. Pester'
+            Status   = 'SKIPPED'
+            Detail   = 'Skipped via -SkipTests'
+            Duration = '00:00.00'
+        })
 }
+else {
+    Write-GateBanner -Text 'Gate 3/4: Pester Test Suite'
+    $stepTimer.Restart()
 
-Remove-Module -Name Pester -Force -ErrorAction SilentlyContinue
-Import-Module -Name $pesterAvailable.Path -Force
+    $pesterAvailable = Get-Module -Name Pester -ListAvailable |
+        Where-Object { $_.Version -ge [version]'5.0.0' } |
+        Sort-Object -Property Version -Descending |
+        Select-Object -First 1
 
-$pesterConfig                  = New-PesterConfiguration
-$pesterConfig.Run.Path         = (Join-Path $repoRoot 'PSAwake.Tests.ps1')
-$pesterConfig.Run.PassThru     = $true
-$pesterConfig.Output.Verbosity = $Verbosity
+    if (-not $pesterAvailable) {
+        throw 'Pester 5.0+ is required (only legacy 3.x found). Run: Install-Module Pester -Scope CurrentUser -Force -SkipPublisherCheck'
+    }
 
-$testResult = Invoke-Pester -Configuration $pesterConfig
-$stepTimer.Stop()
+    $legacyPester = Get-Module -Name Pester | Where-Object { $_.Version -lt [version]'5.0.0' }
+    if ($legacyPester) {
+        Remove-Module -ModuleInfo $legacyPester -Force -ErrorAction SilentlyContinue
+    }
+    if (-not (Get-Module -Name Pester | Where-Object { $_.Version -ge [version]'5.0.0' })) {
+        Import-Module -Name $pesterAvailable.Path -Force
+    }
 
-if ($testResult.FailedCount -gt 0) {
-    throw "Gate 3 Failed: $($testResult.FailedCount) of $($testResult.TotalCount) Pester test(s) failed."
+    $pesterConfig                  = New-PesterConfiguration
+    $pesterConfig.Run.Path         = (Join-Path $repoRoot 'PSAwake.Tests.ps1')
+    $pesterConfig.Run.PassThru     = $true
+    $pesterConfig.Output.Verbosity = $Verbosity
+
+    if ($Coverage) {
+        $coveragePaths = @(
+            (Join-Path $repoRoot 'PSAwake.psm1'),
+            (Join-Path $repoRoot 'Build-PSAwakeInstaller.ps1'),
+            (Join-Path $repoRoot 'Invoke-Build.ps1')
+        ) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }
+
+        $pesterConfig.CodeCoverage.Enabled               = $true
+        $pesterConfig.CodeCoverage.Path                  = $coveragePaths
+        $pesterConfig.CodeCoverage.CoveragePercentTarget = $MinCoverage
+        $pesterConfig.CodeCoverage.OutputFormat          = 'JaCoCo'
+        $pesterConfig.CodeCoverage.OutputPath            = (Join-Path $repoRoot 'coverage-local.xml')
+    }
+
+    $testResult = Invoke-Pester -Configuration $pesterConfig
+    $stepTimer.Stop()
+
+    if ($testResult.FailedCount -gt 0) {
+        throw "Gate 3 Failed: $($testResult.FailedCount) of $($testResult.TotalCount) Pester test(s) failed."
+    }
+
+    $gate3Detail = "$($testResult.PassedCount)/$($testResult.TotalCount) tests passed"
+
+    if ($Coverage) {
+        $cc     = $testResult.CodeCoverage
+        $rawCov = if ($null -ne $cc -and $null -ne $cc.PSObject.Properties['CoveragePercent']) {
+            [double]$cc.CoveragePercent
+        }
+        elseif ($null -ne $cc -and $cc.CommandsAnalyzedCount -gt 0) {
+            ([double]$cc.CommandsExecutedCount / [double]$cc.CommandsAnalyzedCount) * 100.0
+        }
+        else {
+            0.0
+        }
+
+        $covPct          = [math]::Round($rawCov, 1)
+        $coveragePercent = $covPct
+        $gate3Detail     = "$($testResult.PassedCount)/$($testResult.TotalCount) passed | $covPct% coverage"
+
+        if ($ShowMissed -and $null -ne $cc -and $cc.MissedCommands) {
+            $missedText = $cc.MissedCommands |
+                Format-Table -Property File, Function, Line, Command -AutoSize |
+                Out-String
+            Write-Information -MessageData $missedText -Tags 'Build' -InformationAction Continue
+        }
+
+        if ($covPct -lt $MinCoverage) {
+            throw "Gate 3 Failed: Code coverage $covPct% is below target $MinCoverage%."
+        }
+    }
+
+    $gateResults.Add([PSCustomObject]@{
+            Gate     = "3. Pester v$($pesterAvailable.Version)"
+            Status   = 'PASSED'
+            Detail   = $gate3Detail
+            Duration = $stepTimer.Elapsed.ToString('mm\:ss\.ff')
+        })
 }
-
-$gateResults.Add([PSCustomObject]@{
-        Gate     = "3. Pester v$($pesterAvailable.Version)"
-        Status   = 'PASSED'
-        Detail   = "$($testResult.PassedCount)/$($testResult.TotalCount) tests passed"
-        Duration = $stepTimer.Elapsed.ToString('mm\:ss\.ff')
-    })
 
 # Gate 4: Offline Installer Compilation
 if (-not $SkipPackage) {
@@ -285,10 +390,11 @@ Write-Information -MessageData $tableText -Tags 'Build' -InformationAction Conti
 
 if ($PassThru) {
     [PSCustomObject]@{
-        PSTypeName    = 'PSAwake.BuildResult'
-        Succeeded     = $true
-        Version       = $manifest.Version.ToString()
-        TotalDuration = $totalTimer.Elapsed
-        Gates         = $gateResults.ToArray()
+        PSTypeName      = 'PSAwake.BuildResult'
+        Succeeded       = $true
+        Version         = $manifest.Version.ToString()
+        CoveragePercent = $coveragePercent
+        TotalDuration   = $totalTimer.Elapsed
+        Gates           = $gateResults.ToArray()
     }
 }

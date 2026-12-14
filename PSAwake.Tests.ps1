@@ -463,6 +463,19 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
             { & $script:buildScriptPath -SourcePath $brokenSrc -OutputPath (Join-Path $brokenSrc 'out.ps1') } |
                 Should -Throw '*Required source file missing*'
         }
+
+        It 'Throws when module script contains invalid PowerShell syntax' {
+            $badSyntaxSrc = Join-Path $TestDrive 'BadSyntaxSource'
+            New-Item -Path $badSyntaxSrc -ItemType Directory -Force | Out-Null
+
+            foreach ($reqFile in @('PSAwake.psd1', 'PSAwake.Types.ps1xml', 'PSAwake.Format.ps1xml')) {
+                Copy-Item -LiteralPath (Join-Path $PSScriptRoot $reqFile) -Destination $badSyntaxSrc -Force
+            }
+            Set-Content -LiteralPath (Join-Path $badSyntaxSrc 'PSAwake.psm1') -Value 'function Broken-Syntax { if ($true) {'
+
+            { & $script:buildScriptPath -SourcePath $badSyntaxSrc -OutputPath (Join-Path $badSyntaxSrc 'out.ps1') } |
+                Should -Throw '*Syntax error(s) in PSAwake.psm1*'
+        }
     }
 
     Context 'Sandboxed Offline Install, Idempotent Profile, and Uninstall' -Skip:($env:OS -ne 'Windows_NT') {
@@ -519,6 +532,332 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
             $cleanedProfile = Get-Content -LiteralPath $coreProfilePath -Raw
             $cleanedProfile | Should -Match 'CUSTOM_USER_SETTING = "KeepMe"'
             $cleanedProfile | Should -Not -Match 'PSAwake Prompt Indicator'
+        }
+    }
+}
+
+Describe '12. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
+    BeforeAll {
+        $script:invokeBuildPath = Join-Path $PSScriptRoot 'Invoke-Build.ps1'
+        $script:sandboxBuildDir = Join-Path $TestDrive 'SandboxRepo'
+        New-Item -Path $script:sandboxBuildDir -ItemType Directory -Force | Out-Null
+
+        $filesToCopy = @(
+            'PSAwake.psd1',
+            'PSAwake.psm1',
+            'PSAwake.Types.ps1xml',
+            'PSAwake.Format.ps1xml',
+            'PSScriptAnalyzerSettings.psd1',
+            'Build-PSAwakeInstaller.ps1',
+            'Invoke-Build.ps1',
+            'README.md',
+            'CHANGELOG.md'
+        )
+        foreach ($f in $filesToCopy) {
+            $src = Join-Path $PSScriptRoot $f
+            if (Test-Path -LiteralPath $src -PathType Leaf) {
+                Copy-Item -LiteralPath $src -Destination $script:sandboxBuildDir -Force
+            }
+        }
+
+        $dummyTests = @(
+            '#Requires -Version 5.1'
+            'BeforeAll {'
+            '    Import-Module (Join-Path $PSScriptRoot ''PSAwake.psd1'') -Force'
+            '}'
+            ''
+            'Describe ''Sandbox Smoke'' {'
+            '    It ''Evaluates commands safely with mocked interop'' {'
+            '        Mock -ModuleName PSAwake Initialize-AwakeInterop {}'
+            '        Mock -ModuleName PSAwake Invoke-Win32SetExecutionState { return [uint32]2147483648 }'
+            '        Mock -ModuleName PSAwake Invoke-Win32GetSystemExecutionState { return [uint32]1 }'
+            '        Start-Awake -Until ''23:59'' -WhatIf'
+            '        $res = Invoke-WithAwake -Name ''Smoke'' -Quiet -ScriptBlock { ''ok'' }'
+            '        $res | Should -Be ''ok'''
+            '        $st = Get-AwakeStatus'
+            '        $st | Should -Not -BeNullOrEmpty'
+            '    }'
+            '}'
+        ) -join "`r`n"
+        Set-Content -LiteralPath (Join-Path $script:sandboxBuildDir 'PSAwake.Tests.ps1') -Value $dummyTests -Encoding UTF8
+    }
+
+    AfterAll {
+        if (Test-Path -LiteralPath $script:manifestPath) {
+            Remove-Module -Name PSAwake -Force -ErrorAction SilentlyContinue
+            if (Get-TypeData -TypeName 'PSAwake.Status') {
+                Remove-TypeData -TypeName 'PSAwake.Status' -ErrorAction SilentlyContinue
+            }
+            Import-Module -Name $script:manifestPath -Force
+        }
+    }
+
+    It 'Executes fast static path with -SkipTests -SkipPackage -PassThru' {
+        $fastResult = & $script:invokeBuildPath `
+            -WorkspacePath $script:sandboxBuildDir `
+            -SkipTests `
+            -SkipPackage `
+            -PassThru `
+            -InformationAction SilentlyContinue
+
+        $fastResult | Should -Not -BeNullOrEmpty
+        $fastResult.Succeeded | Should -BeTrue
+        $fastResult.CoveragePercent | Should -BeNullOrEmpty
+        ($fastResult.Gates | Where-Object { $_.Gate -eq '3. Pester' }).Status | Should -Be 'SKIPPED'
+    }
+
+    It 'Runs -FixEncoding -Format -Coverage -MinCoverage 10 -ShowMissed -PassThru against sandbox workspace' {
+        $sandboxTestPath = Join-Path $script:sandboxBuildDir 'PSAwake.Tests.ps1'
+        $rawSandboxTest = Get-Content -LiteralPath $sandboxTestPath -Raw
+        Set-Content -LiteralPath $sandboxTestPath -Value ($rawSandboxTest + "    `r`n") -Encoding UTF8
+
+        $buildResult = & $script:invokeBuildPath `
+            -WorkspacePath $script:sandboxBuildDir `
+            -FixEncoding `
+            -Format `
+            -Coverage `
+            -MinCoverage 10 `
+            -ShowMissed `
+            -Verbosity None `
+            -PassThru `
+            -InformationAction SilentlyContinue
+
+        $buildResult | Should -Not -BeNullOrEmpty
+        $buildResult.Succeeded | Should -BeTrue
+        $buildResult.CoveragePercent | Should -BeGreaterOrEqual 10
+        Test-Path -LiteralPath (Join-Path $script:sandboxBuildDir 'coverage-local.xml') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $script:sandboxBuildDir 'dist\Install-PSAwake.ps1') | Should -BeTrue
+    }
+
+    It 'Throws when -Coverage falls below -MinCoverage target' {
+        {
+            & $script:invokeBuildPath `
+                -WorkspacePath $script:sandboxBuildDir `
+                -SkipPackage `
+                -Coverage `
+                -MinCoverage 100 `
+                -Verbosity None `
+                -InformationAction SilentlyContinue
+        } | Should -Throw '*below target*'
+    }
+}
+
+Describe '13. Extended Branch Coverage: Start-Awake, Merge Flags, Status, Completers & OnRemove' {
+    BeforeEach {
+        Mock -ModuleName PSAwake Initialize-AwakeInterop {}
+    }
+
+    Context 'Start-Awake Countdown Progress, -Until, Indefinite Loop & Error Paths' {
+        It 'Updates Write-Progress and completes cleanly during a timed countdown' {
+            $script:simulatedNow = [datetime]'2026-12-13 12:00:00'
+            Mock -ModuleName PSAwake Get-Date { return $script:simulatedNow }
+            Mock -ModuleName PSAwake Start-Sleep {
+                $script:simulatedNow = $script:simulatedNow.AddSeconds(3)
+            }
+            Mock -ModuleName PSAwake Write-Progress {}
+            Mock -ModuleName PSAwake Invoke-Win32SetExecutionState { return [uint32]2147483648 }
+
+            Start-Awake -Seconds 2 -Quiet
+
+            Should -Invoke -ModuleName PSAwake Write-Progress -Times 2 -Exactly
+        }
+
+        It 'Runs happy-path -Until countdown and rejects unparseable -Until strings' {
+            $script:untilNow = [datetime]'2026-12-13 16:59:58'
+            Mock -ModuleName PSAwake Get-Date { return $script:untilNow }
+            Mock -ModuleName PSAwake Start-Sleep {
+                $script:untilNow = $script:untilNow.AddSeconds(5)
+            }
+            Mock -ModuleName PSAwake Invoke-Win32SetExecutionState { return [uint32]2147483648 }
+
+            $capturedInfo = $null
+            Start-Awake -Until '17:00:00' -NoProgress -InformationAction SilentlyContinue -InformationVariable capturedInfo
+            $capturedInfo.Count | Should -BeGreaterOrEqual 2
+
+            { Start-Awake -Until 'not-a-valid-time' -WhatIf } | Should -Throw '*Cannot parse -Until*'
+        }
+
+        It 'Executes indefinite loop and restores prior state in finally when interrupted' {
+            $script:stateCalls = [System.Collections.Generic.List[uint32]]::new()
+            Mock -ModuleName PSAwake Invoke-Win32SetExecutionState {
+                $script:stateCalls.Add($RawFlags)
+                return [uint32]2147483648
+            }
+            Mock -ModuleName PSAwake Start-Sleep {
+                throw 'SentinelStopIndefinite'
+            }
+
+            { Start-Awake -Quiet } | Should -Throw '*SentinelStopIndefinite*'
+
+            $script:stateCalls.Count | Should -Be 2
+            $script:stateCalls[0] | Should -Be ([uint32]2147483649)
+            $script:stateCalls[1] | Should -Be ([uint32]2147483648)
+            (Get-AwakeStatus).IsSessionActive | Should -BeFalse
+        }
+
+        It 'Throws terminating error when Enter-AwakeState fails and logs non-terminating error when Exit-AwakeState fails' {
+            Mock -ModuleName PSAwake Invoke-Win32SetExecutionState { return [uint32]0 }
+            { Start-Awake -Seconds 1 -NoProgress -Quiet } | Should -Throw '*Failed to set Windows thread execution state*'
+
+            $script:seq = 0
+            $script:clock = [datetime]'2026-12-13 10:00:00'
+            Mock -ModuleName PSAwake Get-Date { return $script:clock }
+            Mock -ModuleName PSAwake Start-Sleep { $script:clock = $script:clock.AddSeconds(5) }
+            Mock -ModuleName PSAwake Invoke-Win32SetExecutionState {
+                $script:seq++
+                if ($script:seq -eq 1) { return [uint32]2147483648 }
+                return [uint32]0
+            }
+
+            $restoreErrors = $null
+            Start-Awake -Seconds 1 -NoProgress -Quiet -ErrorVariable restoreErrors -ErrorAction SilentlyContinue 2>$null
+            $restoreErrors.Count | Should -BeGreaterOrEqual 1
+            $restoreErrors[0].FullyQualifiedErrorId | Should -Match 'RestoreExecutionStateFailed'
+        }
+    }
+
+    Context 'Enter-AwakeState External Thread Flag Merge' {
+        It 'Merges pre-existing non-PSAwake DisplayRequired flags when stack is empty' {
+            $script:mergeCalls = [System.Collections.Generic.List[uint32]]::new()
+            Mock -ModuleName PSAwake Invoke-Win32SetExecutionState {
+                $script:mergeCalls.Add($RawFlags)
+                if ($script:mergeCalls.Count -eq 1) {
+                    # 0x80000002 = Continuous + DisplayRequired already held on thread
+                    return [uint32]2147483650
+                }
+                return [uint32]2147483651
+            }
+
+            Invoke-WithAwake -Quiet -ScriptBlock { 'merged' } | Should -Be 'merged'
+
+            $script:mergeCalls.Count | Should -Be 3
+            $script:mergeCalls[0] | Should -Be ([uint32]2147483649)
+            $script:mergeCalls[1] | Should -Be ([uint32]2147483651)
+            $script:mergeCalls[2] | Should -Be ([uint32]2147483650)
+        }
+
+        It 'Throws MergeExecutionStateFailed if re-applying merged thread flags returns 0' {
+            $script:attempt = 0
+            Mock -ModuleName PSAwake Invoke-Win32SetExecutionState {
+                $script:attempt++
+                if ($script:attempt -eq 1) { return [uint32]2147483650 }
+                return [uint32]0
+            }
+
+            { Invoke-WithAwake -Quiet -ScriptBlock { 'unreachable' } } |
+                Should -Throw '*Failed to merge existing Windows thread execution state*'
+        }
+    }
+
+    Context 'Get-AwakeStatus Timed Remaining, Quiet Mode & Null OS Fallback' {
+        It 'Computes positive and zero Remaining spans and handles null OS query results' {
+            Mock -ModuleName PSAwake Invoke-Win32GetSystemExecutionState { return $null }
+
+            $nullStatus = Get-AwakeStatus
+            $nullStatus.OSSystemRequired | Should -BeNullOrEmpty
+            $nullStatus.OSDisplayRequired | Should -BeNullOrEmpty
+            $nullStatus.OSAwayMode | Should -BeNullOrEmpty
+            (Get-AwakeStatus -Quiet) | Should -BeFalse
+
+            InModuleScope PSAwake {
+                $futureFrame = [PSCustomObject]@{
+                    Id                = [guid]::NewGuid()
+                    ThreadId          = [System.Environment]::CurrentManagedThreadId
+                    PreviousRawState  = [uint32]2147483648
+                    EffectiveRawState = [uint32]2147483649
+                    Mode              = 'SystemOnly'
+                    SourceCommand     = 'Start-Awake'
+                    OperationName     = 'FutureTimer'
+                    StartedAt         = (Get-Date).AddMinutes(-1)
+                    TargetEndTime     = (Get-Date).AddMinutes(5)
+                }
+                $script:AwakeStack.Push($futureFrame)
+                try {
+                    $stFuture = Get-AwakeStatus
+                    $stFuture.Remaining.TotalSeconds | Should -BeGreaterThan 0
+                    (Get-AwakeStatus -Quiet) | Should -BeTrue
+                }
+                finally {
+                    [void]$script:AwakeStack.Pop()
+                }
+
+                $expiredFrame = [PSCustomObject]@{
+                    Id                = [guid]::NewGuid()
+                    ThreadId          = [System.Environment]::CurrentManagedThreadId
+                    PreviousRawState  = [uint32]2147483648
+                    EffectiveRawState = [uint32]2147483649
+                    Mode              = 'SystemOnly'
+                    SourceCommand     = 'Start-Awake'
+                    OperationName     = 'ExpiredTimer'
+                    StartedAt         = (Get-Date).AddMinutes(-5)
+                    TargetEndTime     = (Get-Date).AddSeconds(-5)
+                }
+                $script:AwakeStack.Push($expiredFrame)
+                try {
+                    $stExpired = Get-AwakeStatus
+                    $stExpired.Remaining | Should -Be ([timespan]::Zero)
+                }
+                finally {
+                    [void]$script:AwakeStack.Pop()
+                }
+            }
+        }
+    }
+
+    Context 'Argument Completers & Module OnRemove Cleanup' {
+        It 'Completes -Minutes, -Hours, -Until, and -FilePath parameters via TabExpansion2' {
+            $minComp = TabExpansion2 -inputScript 'awake -Minutes ' -cursorColumn 15
+            $minComp.CompletionMatches.CompletionText | Should -Contain '30'
+
+            $hrComp = TabExpansion2 -inputScript 'awake -Hours ' -cursorColumn 13
+            $hrComp.CompletionMatches.CompletionText | Should -Contain '8'
+
+            $untilComp = TabExpansion2 -inputScript 'awake -Until ' -cursorColumn 13
+            $untilComp.CompletionMatches.Count | Should -BeGreaterOrEqual 3
+
+            $compDir = Join-Path $TestDrive 'CompleterSandbox'
+            New-Item -Path (Join-Path $compDir 'sub folder') -ItemType Directory -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $compDir 'run.ps1') -Value "'ok'"
+            Set-Content -LiteralPath (Join-Path $compDir 'my batch.cmd') -Value '@echo off'
+            Set-Content -LiteralPath (Join-Path $compDir 'ignore.txt') -Value 'skip'
+
+            Push-Location -LiteralPath $compDir
+            try {
+                $fpComp = TabExpansion2 -inputScript 'iawake -FilePath ' -cursorColumn 17
+                $texts = $fpComp.CompletionMatches.CompletionText
+                $texts | Should -Contain '.\run.ps1'
+                $texts | Should -Contain "'.\my batch.cmd'"
+                $texts | Should -Contain "'sub folder\'"
+                $texts | Should -Not -Contain '.\ignore.txt'
+            }
+            finally {
+                Pop-Location
+            }
+        }
+
+        It 'Clears active stack and restores thread state during module OnRemove' -Skip:($env:OS -ne 'Windows_NT') {
+            InModuleScope PSAwake {
+                Initialize-AwakeInterop
+                $syntheticFrame = [PSCustomObject]@{
+                    Id                = [guid]::NewGuid()
+                    ThreadId          = [System.Environment]::CurrentManagedThreadId
+                    PreviousRawState  = [uint32]2147483648
+                    EffectiveRawState = [uint32]2147483649
+                    Mode              = 'SystemOnly'
+                    SourceCommand     = 'Start-Awake'
+                    OperationName     = 'UnloadTest'
+                    StartedAt         = Get-Date
+                    TargetEndTime     = $null
+                }
+                $script:AwakeStack.Push($syntheticFrame)
+            }
+
+            $mod = Get-Module -Name PSAwake
+            & $mod.OnRemove
+
+            InModuleScope PSAwake {
+                $script:AwakeStack.Count | Should -Be 0
+            }
         }
     }
 }

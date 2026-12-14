@@ -164,6 +164,9 @@ Run all four validation gates locally (Manifest/XML schema, `PSScriptAnalyzer`, 
 
 ```powershell
 .\Invoke-Build.ps1
+
+# Enforce the >= 85% code coverage gate and inspect any uncovered lines
+.\Invoke-Build.ps1 -Coverage -ShowMissed
 ```
 
 ---

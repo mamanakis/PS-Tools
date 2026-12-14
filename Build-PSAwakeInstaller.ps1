@@ -24,16 +24,27 @@
 [OutputType([System.IO.FileInfo])]
 param (
     [Parameter()]
-    [ValidateNotNullOrEmpty()]
-    [string]$SourcePath = $PSScriptRoot,
+    [string]$SourcePath,
 
     [Parameter()]
-    [ValidateNotNullOrEmpty()]
-    [string]$OutputPath = (Join-Path $PSScriptRoot 'dist\Install-PSAwake.ps1')
+    [string]$OutputPath
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+if ([string]::IsNullOrWhiteSpace($SourcePath)) {
+    $SourcePath = if (-not [string]::IsNullOrWhiteSpace($PSScriptRoot)) {
+        $PSScriptRoot
+    }
+    else {
+        (Get-Location).ProviderPath
+    }
+}
+
+if ([string]::IsNullOrWhiteSpace($OutputPath)) {
+    $OutputPath = Join-Path $SourcePath 'dist\Install-PSAwake.ps1'
+}
 
 # 1. Validate source files exist and pass pre-flight checks
 $requiredFiles = @(
