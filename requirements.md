@@ -99,7 +99,7 @@ This specification defines the functional, non-functional, interface, packaging,
   - `-Edition` (`All`, `Desktop`, `Core`)
   - `-Scope` (`CurrentUser`, `AllUsers` with elevation check)
   - `-DocumentsRoot` (sandbox override)
-  - `-AddPromptBadge` (idempotent `$PROFILE` wrapper using `# >>> PSAwake Prompt Indicator >>>` / `# <<< PSAwake Prompt Indicator <<<` markers, preserving existing user profile lines)
+  - `-AddPromptBadge` (idempotent `$PROFILE` wrapper using `# >>> PSAwake Prompt Indicator >>>` / `# <<< PSAwake Prompt Indicator <<<` markers, rendering the badge only when `IsSessionActive` is `$true` and preserving existing user profile lines)
   - `-NoImport` (installs files without importing or calling `Get-AwakeStatus`)
   - `-Uninstall` (removes module directories and cleans only the managed `$PROFILE` block)
   - `-WhatIf` / `-Confirm` (`SupportsShouldProcess = $true`)
