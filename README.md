@@ -42,6 +42,18 @@ PSAwake/
 
 ## Installation
 
+### Quick Web Install (`irm | iex`)
+
+Install the latest release directly from GitHub Releases in Windows PowerShell 5.1 or PowerShell 7+:
+
+```powershell
+# Default CurrentUser install (PS 5.1 + PS 7+)
+irm https://github.com/mamanakis/PS-Tools/releases/latest/download/Install-PSAwake.ps1 | iex
+
+# Install with the live $PROFILE prompt badge enabled
+& ([scriptblock]::Create((irm https://github.com/mamanakis/PS-Tools/releases/latest/download/Install-PSAwake.ps1))) -AddPromptBadge
+```
+
 ### Option A: Single-Script Offline / Workstation Installer (Recommended)
 
 Build (or download from CI artifacts) `Install-PSAwake.ps1` to deploy `PSAwake` across both Windows PowerShell 5.1 and PowerShell 7+ and optionally wire up your `$PROFILE` prompt badge:

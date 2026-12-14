@@ -438,7 +438,7 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
     }
 
     Context 'Build Compilation & Static Verification' {
-        It 'Compiles Install-PSAwake.ps1 with UTF-8 BOM, valid AST, and matching ModuleVersion' {
+        It 'Compiles Install-PSAwake.ps1 as UTF-8 without BOM, valid AST, and matching ModuleVersion' {
             $expectedVersion = (Import-PowerShellDataFile -LiteralPath $script:manifestPath).ModuleVersion
 
             $script:builtArtifact          | Should -Not -BeNullOrEmpty
@@ -446,9 +446,8 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
             Test-Path -LiteralPath $script:distInstaller | Should -BeTrue
 
             $rawBytes = [System.IO.File]::ReadAllBytes($script:distInstaller)
-            $rawBytes[0] | Should -Be 0xEF
-            $rawBytes[1] | Should -Be 0xBB
-            $rawBytes[2] | Should -Be 0xBF
+            $hasBom = ($rawBytes.Length -ge 3 -and $rawBytes[0] -eq 0xEF -and $rawBytes[1] -eq 0xBB -and $rawBytes[2] -eq 0xBF)
+            $hasBom | Should -BeFalse
 
             $tokens = $null
             $errors = $null
@@ -540,6 +539,26 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
             $cleanedProfile = Get-Content -LiteralPath $coreProfilePath -Raw
             $cleanedProfile | Should -Match 'CUSTOM_USER_SETTING = "KeepMe"'
             $cleanedProfile | Should -Not -Match 'PSAwake Prompt Indicator'
+        }
+
+        It 'Runs cleanly via dot-sourced ScriptBlock (irm | iex model) without leaking internal variables or preferences' {
+            $iexDocs = Join-Path $script:sandboxRoot 'IexDocs'
+            $installerRaw = Get-Content -LiteralPath $script:distInstaller -Raw
+            $prevEap = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                Remove-Variable -Name files, targets, moduleVersion -Scope Local -ErrorAction SilentlyContinue
+                $status = . ([scriptblock]::Create($installerRaw)) -DocumentsRoot $iexDocs -Edition All -InformationAction SilentlyContinue
+
+                $status.PSTypeNames | Should -Contain 'PSAwake.Status'
+                (Get-Variable -Name files -Scope Local -ErrorAction SilentlyContinue)         | Should -BeNullOrEmpty
+                (Get-Variable -Name targets -Scope Local -ErrorAction SilentlyContinue)       | Should -BeNullOrEmpty
+                (Get-Variable -Name moduleVersion -Scope Local -ErrorAction SilentlyContinue) | Should -BeNullOrEmpty
+                $ErrorActionPreference | Should -Be 'Continue'
+            }
+            finally {
+                $ErrorActionPreference = $prevEap
+            }
         }
     }
 }

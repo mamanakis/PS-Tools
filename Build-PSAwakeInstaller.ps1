@@ -156,52 +156,63 @@ param (
     [switch]$Uninstall
 )
 
-Set-StrictMode -Version Latest
-$ErrorActionPreference = 'Stop'
+& {
+    param (
+        [string]$Edition,
+        [string]$Scope,
+        [string]$DocumentsRoot,
+        [bool]$AddPromptBadge,
+        [bool]$Uninstall,
+        [System.Management.Automation.PSCmdlet]$CallerCmdlet,
+        [bool]$IsWhatIf
+    )
 
-if ($env:OS -ne 'Windows_NT') {
-    throw 'PSAwake requires a Windows operating system.'
-}
+    Set-StrictMode -Version Latest
+    $ErrorActionPreference = 'Stop'
 
-if ($Scope -eq 'AllUsers') {
-    $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
-    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        throw 'Installing or uninstalling with -Scope AllUsers requires an elevated Administrator session.'
+    if ($env:OS -ne 'Windows_NT') {
+        throw 'PSAwake requires a Windows operating system.'
     }
-}
 
-$moduleVersion = '__MODULE_VERSION__'
-$utf8Bom       = [System.Text.UTF8Encoding]::new($true)
-$docsPath      = $DocumentsRoot
-$progFiles     = $env:ProgramFiles
+    if ($Scope -eq 'AllUsers') {
+        $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+        if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+            throw 'Installing or uninstalling with -Scope AllUsers requires an elevated Administrator session.'
+        }
+    }
 
-$targets = [System.Collections.Generic.List[pscustomobject]]::new()
-if ($Edition -in @('All', 'Desktop')) {
-    $baseMod = if ($Scope -eq 'AllUsers') { Join-Path $progFiles 'WindowsPowerShell\Modules' } else { Join-Path $docsPath 'WindowsPowerShell\Modules' }
-    $targets.Add([PSCustomObject]@{
-        Edition    = 'Desktop (5.1)'
-        ModuleRoot = Join-Path $baseMod 'PSAwake'
-        VersionDir = Join-Path $baseMod "PSAwake\$moduleVersion"
-        Profile    = Join-Path $docsPath 'WindowsPowerShell\Microsoft.PowerShell_profile.ps1'
-    })
-}
-if ($Edition -in @('All', 'Core')) {
-    $baseMod = if ($Scope -eq 'AllUsers') { Join-Path $progFiles 'PowerShell\Modules' } else { Join-Path $docsPath 'PowerShell\Modules' }
-    $targets.Add([PSCustomObject]@{
-        Edition    = 'Core (7+)'
-        ModuleRoot = Join-Path $baseMod 'PSAwake'
-        VersionDir = Join-Path $baseMod "PSAwake\$moduleVersion"
-        Profile    = Join-Path $docsPath 'PowerShell\Microsoft.PowerShell_profile.ps1'
-    })
-}
+    $moduleVersion = '__MODULE_VERSION__'
+    $utf8Bom       = [System.Text.UTF8Encoding]::new($true)
+    $docsPath      = $DocumentsRoot
+    $progFiles     = $env:ProgramFiles
 
-$promptStartMarker = '# >>> PSAwake Prompt Indicator >>>'
-$promptEndMarker   = '# <<< PSAwake Prompt Indicator <<<'
+    $targets = [System.Collections.Generic.List[pscustomobject]]::new()
+    if ($Edition -in @('All', 'Desktop')) {
+        $baseMod = if ($Scope -eq 'AllUsers') { Join-Path $progFiles 'WindowsPowerShell\Modules' } else { Join-Path $docsPath 'WindowsPowerShell\Modules' }
+        $targets.Add([PSCustomObject]@{
+            Edition    = 'Desktop (5.1)'
+            ModuleRoot = Join-Path $baseMod 'PSAwake'
+            VersionDir = Join-Path $baseMod "PSAwake\$moduleVersion"
+            Profile    = Join-Path $docsPath 'WindowsPowerShell\Microsoft.PowerShell_profile.ps1'
+        })
+    }
+    if ($Edition -in @('All', 'Core')) {
+        $baseMod = if ($Scope -eq 'AllUsers') { Join-Path $progFiles 'PowerShell\Modules' } else { Join-Path $docsPath 'PowerShell\Modules' }
+        $targets.Add([PSCustomObject]@{
+            Edition    = 'Core (7+)'
+            ModuleRoot = Join-Path $baseMod 'PSAwake'
+            VersionDir = Join-Path $baseMod "PSAwake\$moduleVersion"
+            Profile    = Join-Path $docsPath 'PowerShell\Microsoft.PowerShell_profile.ps1'
+        })
+    }
 
-$files = [ordered]@{}
+    $promptStartMarker = '# >>> PSAwake Prompt Indicator >>>'
+    $promptEndMarker   = '# <<< PSAwake Prompt Indicator <<<'
+
+    $files = [ordered]@{}
 
 __EMBEDDED_PAYLOADS__
-$promptSnippet = @"
+    $promptSnippet = @"
 $promptStartMarker
 if (-not (Test-Path Variable:\Global:__OriginalPrompt)) {
     `$global:__OriginalPrompt = `$function:prompt
@@ -220,97 +231,98 @@ function global:prompt {
 $promptEndMarker
 "@
 
-if ($Uninstall) {
-    Remove-Module -Name PSAwake -Force -ErrorAction SilentlyContinue
-    if (Get-TypeData -TypeName 'PSAwake.Status') {
-        Remove-TypeData -TypeName 'PSAwake.Status' -ErrorAction SilentlyContinue
-    }
-    foreach ($t in $targets) {
-        if (Test-Path -LiteralPath $t.ModuleRoot) {
-            if ($PSCmdlet.ShouldProcess($t.ModuleRoot, "Remove PSAwake module [$($t.Edition)]")) {
-                Remove-Item -LiteralPath $t.ModuleRoot -Recurse -Force
-                Write-Information "Removed $($t.ModuleRoot)" -InformationAction Continue
-            }
+    if ($Uninstall) {
+        Remove-Module -Name PSAwake -Force -ErrorAction SilentlyContinue
+        if (Get-TypeData -TypeName 'PSAwake.Status') {
+            Remove-TypeData -TypeName 'PSAwake.Status' -ErrorAction SilentlyContinue
         }
-        if ($Scope -eq 'CurrentUser' -and (Test-Path -LiteralPath $t.Profile)) {
-            $rawProfile = Get-Content -LiteralPath $t.Profile -Raw
-            $pattern    = "(?s)\r?\n?$([regex]::Escape($promptStartMarker)).*?$([regex]::Escape($promptEndMarker))\r?\n?"
-            if ($rawProfile -match $pattern) {
-                if ($PSCmdlet.ShouldProcess($t.Profile, 'Remove PSAwake prompt block')) {
-                    $cleaned = [regex]::Replace($rawProfile, $pattern, "`r`n").Trim()
-                    [System.IO.File]::WriteAllText($t.Profile, ($cleaned + "`r`n"), $utf8Bom)
-                    Write-Information "Cleaned PSAwake prompt block from $($t.Profile)" -InformationAction Continue
+        foreach ($t in $targets) {
+            if (Test-Path -LiteralPath $t.ModuleRoot) {
+                if ($CallerCmdlet.ShouldProcess($t.ModuleRoot, "Remove PSAwake module [$($t.Edition)]")) {
+                    Remove-Item -LiteralPath $t.ModuleRoot -Recurse -Force
+                    Write-Information "Removed $($t.ModuleRoot)" -InformationAction Continue
+                }
+            }
+            if ($Scope -eq 'CurrentUser' -and (Test-Path -LiteralPath $t.Profile)) {
+                $rawProfile = Get-Content -LiteralPath $t.Profile -Raw
+                $pattern    = "(?s)\r?\n?$([regex]::Escape($promptStartMarker)).*?$([regex]::Escape($promptEndMarker))\r?\n?"
+                if ($rawProfile -match $pattern) {
+                    if ($CallerCmdlet.ShouldProcess($t.Profile, 'Remove PSAwake prompt block')) {
+                        $cleaned = [regex]::Replace($rawProfile, $pattern, "`r`n").Trim()
+                        [System.IO.File]::WriteAllText($t.Profile, ($cleaned + "`r`n"), $utf8Bom)
+                        Write-Information "Cleaned PSAwake prompt block from $($t.Profile)" -InformationAction Continue
+                    }
                 }
             }
         }
-    }
-    return
-}
-
-foreach ($t in $targets) {
-    if ($PSCmdlet.ShouldProcess($t.VersionDir, "Install PSAwake v$moduleVersion [$($t.Edition)]")) {
-        [void](New-Item -Path $t.VersionDir -ItemType Directory -Force)
-
-        foreach ($fileName in $files.Keys) {
-            $entry      = $files[$fileName]
-            $destFile   = Join-Path $t.VersionDir $fileName
-            $normalized = ($entry.Content -replace "\r?\n", "`r`n").TrimEnd() + "`r`n"
-
-            [System.IO.File]::WriteAllText($destFile, $normalized, $utf8Bom)
-
-            $actualHash = (Get-FileHash -LiteralPath $destFile -Algorithm SHA256).Hash
-            if ($actualHash -ne $entry.Sha256) {
-                throw "SHA-256 integrity mismatch for '$destFile'. Expected $($entry.Sha256), got $actualHash."
-            }
-        }
-
-        $manifestCheck = Test-ModuleManifest -Path (Join-Path $t.VersionDir 'PSAwake.psd1') -ErrorAction Stop
-        Write-Information "Installed & verified $($manifestCheck.Name) v$($manifestCheck.Version) [SHA-256 OK] -> $($t.VersionDir)" -InformationAction Continue
+        return
     }
 
-    if ($AddPromptBadge -and $Scope -eq 'CurrentUser') {
-        if ($PSCmdlet.ShouldProcess($t.Profile, "Configure PSAwake prompt indicator [$($t.Edition)]")) {
-            $profDir = Split-Path -Path $t.Profile -Parent
-            if (-not (Test-Path -LiteralPath $profDir)) {
-                [void](New-Item -Path $profDir -ItemType Directory -Force)
-            }
-
-            $existing = if (Test-Path -LiteralPath $t.Profile) { Get-Content -LiteralPath $t.Profile -Raw } else { '' }
-            $pattern  = "(?s)$([regex]::Escape($promptStartMarker)).*?$([regex]::Escape($promptEndMarker))"
-
-            $updated = if ($existing -match $pattern) {
-                [regex]::Replace($existing, $pattern, $promptSnippet.Replace('$', '$$'))
-            }
-            elseif ([string]::IsNullOrWhiteSpace($existing)) {
-                $promptSnippet + "`r`n"
-            }
-            else {
-                $existing.TrimEnd() + "`r`n`r`n" + $promptSnippet + "`r`n"
-            }
-
-            [System.IO.File]::WriteAllText($t.Profile, $updated, $utf8Bom)
-            Write-Information "Configured live prompt indicator in $($t.Profile)" -InformationAction Continue
-        }
-    }
-}
-
-if (-not $WhatIfPreference -and $targets.Count -gt 0) {
-    $preferredTarget = $targets[0]
     foreach ($t in $targets) {
-        if (($PSEdition -eq 'Core' -and $t.Edition -like 'Core*') -or
-            ($PSEdition -ne 'Core' -and $t.Edition -like 'Desktop*')) {
-            $preferredTarget = $t
-            break
+        if ($CallerCmdlet.ShouldProcess($t.VersionDir, "Install PSAwake v$moduleVersion [$($t.Edition)]")) {
+            [void](New-Item -Path $t.VersionDir -ItemType Directory -Force)
+
+            foreach ($fileName in $files.Keys) {
+                $entry      = $files[$fileName]
+                $destFile   = Join-Path $t.VersionDir $fileName
+                $normalized = ($entry.Content -replace "\r?\n", "`r`n").TrimEnd() + "`r`n"
+
+                [System.IO.File]::WriteAllText($destFile, $normalized, $utf8Bom)
+
+                $actualHash = (Get-FileHash -LiteralPath $destFile -Algorithm SHA256).Hash
+                if ($actualHash -ne $entry.Sha256) {
+                    throw "SHA-256 integrity mismatch for '$destFile'. Expected $($entry.Sha256), got $actualHash."
+                }
+            }
+
+            $manifestCheck = Test-ModuleManifest -Path (Join-Path $t.VersionDir 'PSAwake.psd1') -ErrorAction Stop
+            Write-Information "Installed & verified $($manifestCheck.Name) v$($manifestCheck.Version) [SHA-256 OK] -> $($t.VersionDir)" -InformationAction Continue
+        }
+
+        if ($AddPromptBadge -and $Scope -eq 'CurrentUser') {
+            if ($CallerCmdlet.ShouldProcess($t.Profile, "Configure PSAwake prompt indicator [$($t.Edition)]")) {
+                $profDir = Split-Path -Path $t.Profile -Parent
+                if (-not (Test-Path -LiteralPath $profDir)) {
+                    [void](New-Item -Path $profDir -ItemType Directory -Force)
+                }
+
+                $existing = if (Test-Path -LiteralPath $t.Profile) { Get-Content -LiteralPath $t.Profile -Raw } else { '' }
+                $pattern  = "(?s)$([regex]::Escape($promptStartMarker)).*?$([regex]::Escape($promptEndMarker))"
+
+                $updated = if ($existing -match $pattern) {
+                    [regex]::Replace($existing, $pattern, $promptSnippet.Replace('$', '$$'))
+                }
+                elseif ([string]::IsNullOrWhiteSpace($existing)) {
+                    $promptSnippet + "`r`n"
+                }
+                else {
+                    $existing.TrimEnd() + "`r`n`r`n" + $promptSnippet + "`r`n"
+                }
+
+                [System.IO.File]::WriteAllText($t.Profile, $updated, $utf8Bom)
+                Write-Information "Configured live prompt indicator in $($t.Profile)" -InformationAction Continue
+            }
         }
     }
-    $installedManifest = Join-Path -Path $preferredTarget.VersionDir -ChildPath 'PSAwake.psd1'
-    Remove-Module -Name PSAwake -Force -ErrorAction SilentlyContinue
-    if (Get-TypeData -TypeName 'PSAwake.Status') {
-        Remove-TypeData -TypeName 'PSAwake.Status' -ErrorAction SilentlyContinue
+
+    if (-not $IsWhatIf -and $targets.Count -gt 0) {
+        $preferredTarget = $targets[0]
+        foreach ($t in $targets) {
+            if (($PSEdition -eq 'Core' -and $t.Edition -like 'Core*') -or
+                ($PSEdition -ne 'Core' -and $t.Edition -like 'Desktop*')) {
+                $preferredTarget = $t
+                break
+            }
+        }
+        $installedManifest = Join-Path -Path $preferredTarget.VersionDir -ChildPath 'PSAwake.psd1'
+        Remove-Module -Name PSAwake -Force -ErrorAction SilentlyContinue
+        if (Get-TypeData -TypeName 'PSAwake.Status') {
+            Remove-TypeData -TypeName 'PSAwake.Status' -ErrorAction SilentlyContinue
+        }
+        Import-Module -Name $installedManifest -Force
+        Get-AwakeStatus
     }
-    Import-Module -Name $installedManifest -Force
-    Get-AwakeStatus
-}
+} -Edition $Edition -Scope $Scope -DocumentsRoot $DocumentsRoot -AddPromptBadge ([bool]$AddPromptBadge) -Uninstall ([bool]$Uninstall) -CallerCmdlet $PSCmdlet -IsWhatIf ([bool]$WhatIfPreference)
 '@
 
 $compiledScript = $installerTemplate.
@@ -336,7 +348,8 @@ if ($outDir -and -not (Test-Path -LiteralPath $outDir)) {
     [void](New-Item -Path $outDir -ItemType Directory -Force)
 }
 
-[System.IO.File]::WriteAllText($OutputPath, $compiledNormalized, $utf8Bom)
+$utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+[System.IO.File]::WriteAllText($OutputPath, $compiledNormalized, $utf8NoBom)
 $installerFile = Get-Item -LiteralPath $OutputPath
 $installerHash = (Get-FileHash -LiteralPath $installerFile.FullName -Algorithm SHA256).Hash
 
