@@ -560,6 +560,35 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
                 $ErrorActionPreference = $prevEap
             }
         }
+
+        It 'Installs module files without importing PSAwake or running Get-AwakeStatus when -NoImport is specified' {
+            $noImportDocs = Join-Path $script:sandboxRoot 'NoImportDocs'
+            $ver = (Import-PowerShellDataFile -LiteralPath $script:manifestPath).ModuleVersion
+
+            Remove-Module -Name PSAwake -Force -ErrorAction SilentlyContinue
+            if (Get-TypeData -TypeName 'PSAwake.Status') {
+                Remove-TypeData -TypeName 'PSAwake.Status' -ErrorAction SilentlyContinue
+            }
+
+            try {
+                $result = & $script:distInstaller -DocumentsRoot $noImportDocs -Edition All -NoImport -InformationAction SilentlyContinue
+
+                $result | Should -BeNullOrEmpty
+                (Get-Module -Name PSAwake) | Should -BeNullOrEmpty
+
+                $desktopVerDir = Join-Path $noImportDocs "WindowsPowerShell\Modules\PSAwake\$ver"
+                $coreVerDir = Join-Path $noImportDocs "PowerShell\Modules\PSAwake\$ver"
+
+                foreach ($dir in @($desktopVerDir, $coreVerDir)) {
+                    Test-Path -LiteralPath $dir | Should -BeTrue
+                    $m = Test-ModuleManifest -Path (Join-Path $dir 'PSAwake.psd1') -ErrorAction Stop
+                    $m.Version.ToString() | Should -Be $ver
+                }
+            }
+            finally {
+                Import-Module -Name $script:manifestPath -Force
+            }
+        }
     }
 }
 

@@ -132,6 +132,11 @@ $installerTemplate = @'
 .PARAMETER AddPromptBadge
     Idempotently adds or updates the PSAwake status badge wrapper in target $PROFILE files.
 
+.PARAMETER NoImport
+    Skips importing PSAwake and running Get-AwakeStatus after installing files to disk.
+    Useful for AllSigned code-signing workflows, silent provisioning, in-place upgrades,
+    and cross-edition staging.
+
 .PARAMETER Uninstall
     Removes PSAwake module directories and cleans up the managed $PROFILE prompt block.
 #>
@@ -153,6 +158,9 @@ param (
     [switch]$AddPromptBadge,
 
     [Parameter()]
+    [switch]$NoImport,
+
+    [Parameter()]
     [switch]$Uninstall
 )
 
@@ -162,6 +170,7 @@ param (
         [string]$Scope,
         [string]$DocumentsRoot,
         [bool]$AddPromptBadge,
+        [bool]$NoImport,
         [bool]$Uninstall,
         [System.Management.Automation.PSCmdlet]$CallerCmdlet,
         [bool]$IsWhatIf
@@ -305,7 +314,7 @@ $promptEndMarker
         }
     }
 
-    if (-not $IsWhatIf -and $targets.Count -gt 0) {
+    if (-not $IsWhatIf -and -not $NoImport -and $targets.Count -gt 0) {
         $preferredTarget = $targets[0]
         foreach ($t in $targets) {
             if (($PSEdition -eq 'Core' -and $t.Edition -like 'Core*') -or
@@ -314,15 +323,18 @@ $promptEndMarker
                 break
             }
         }
+
         $installedManifest = Join-Path -Path $preferredTarget.VersionDir -ChildPath 'PSAwake.psd1'
         Remove-Module -Name PSAwake -Force -ErrorAction SilentlyContinue
         if (Get-TypeData -TypeName 'PSAwake.Status') {
             Remove-TypeData -TypeName 'PSAwake.Status' -ErrorAction SilentlyContinue
         }
+
         Import-Module -Name $installedManifest -Force
         Get-AwakeStatus
     }
-} -Edition $Edition -Scope $Scope -DocumentsRoot $DocumentsRoot -AddPromptBadge ([bool]$AddPromptBadge) -Uninstall ([bool]$Uninstall) -CallerCmdlet $PSCmdlet -IsWhatIf ([bool]$WhatIfPreference)
+
+} -Edition $Edition -Scope $Scope -DocumentsRoot $DocumentsRoot -AddPromptBadge ([bool]$AddPromptBadge) -NoImport ([bool]$NoImport) -Uninstall ([bool]$Uninstall) -CallerCmdlet $PSCmdlet -IsWhatIf ([bool]$WhatIfPreference)
 '@
 
 $compiledScript = $installerTemplate.
