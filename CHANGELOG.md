@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-13
+
+### Added
+- **Installer `-NoImport` Switch:** Added `-NoImport` to `Install-PSAwake.ps1` to stage module files without importing `PSAwake` or running `Get-AwakeStatus` (ideal for `AllSigned` workflows and silent provisioning).
+- **Automated GitHub Release Workflow (`.github/workflows/release.yml`):** Added tag-triggered verification, versioned `.zip` packaging, `SHA256SUMS.txt` generation, and idempotent GitHub Release publishing.
+- **Code Coverage & Build Gate Enhancements:** Added `-Coverage`, `-MinCoverage`, `-ShowMissed`, `-FixEncoding`, `-Format`, and `-PassThru` options to `Invoke-Build.ps1`.
+- **Timezone, DST, & Culture Test Coverage:** Expanded `PSAwake.Tests.ps1` with cross-timezone, DST spring-forward/fall-back, leap-year, ISO-8601 UTC/offset, and non-US culture test suites.
+
+### Changed
+- **Web Install (`irm | iex`) Isolation:** Wrapped `Install-PSAwake.ps1` execution in an isolated scriptblock scope so dot-sourced web installs do not leak internal variables or `$ErrorActionPreference`.
+
 ## [2.0.0] - 2026-12-13
 
 ### Added
@@ -39,7 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial `PSAwake` module release featuring `Start-Awake` (`awake`), `Invoke-WithAwake` (`iawake`), strongly typed C# `[Flags] uint` `ExecutionState` interop, and argument tab-completers.
 
-[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/mamanakis/PS-Tools/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/mamanakis/PS-Tools/releases/tag/v2.0.0
 [1.1.0]: https://github.com/mamanakis/PS-Tools/releases/tag/v1.1.0
 [1.0.0]: https://github.com/mamanakis/PS-Tools/releases/tag/v1.0.0

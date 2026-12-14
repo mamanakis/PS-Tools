@@ -3,7 +3,7 @@
     RootModule           = 'PSAwake.psm1'
 
     # Version number of this module
-    ModuleVersion        = '2.0.0'
+    ModuleVersion        = '2.1.0'
 
     # Supported PSEditions (Windows PowerShell 5.1 Desktop & PowerShell 7+ Core)
     CompatiblePSEditions = @('Desktop', 'Core')
@@ -72,7 +72,7 @@
             )
             LicenseUri   = 'https://github.com/mamanakis/PS-Tools/blob/main/LICENSE'
             ProjectUri   = 'https://github.com/mamanakis/PS-Tools'
-            ReleaseNotes = 'v2.0.0: Composable stack-based wake-state restoration, Invoke-WithAwake wrapper, unprivileged powrprof.dll Get-AwakeStatus, ETS Types/Format XML views, and SHA-256 offline installer builder.'
+            ReleaseNotes = 'v2.1.0: Added -NoImport and irm|iex scope isolation to Install-PSAwake.ps1, hardened timezone/DST/ISO-8601/culture handling, and added coverage-enforced build gates and automated GitHub Releases.'
         }
     }
 }
