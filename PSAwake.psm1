@@ -1,10 +1,38 @@
 #Requires -Version 5.1
 Set-StrictMode -Version Latest
 
-# Stack of active wake-lock frames for nested same-thread tracking
-$script:AwakeStack = [System.Collections.Generic.Stack[pscustomobject]]::new()
+# Thread-local stacks of active wake-lock frames keyed by ManagedThreadId
+$script:AwakeStacks = [System.Collections.Concurrent.ConcurrentDictionary[int, System.Collections.Generic.Stack[pscustomobject]]]::new()
 
 #region Private Helpers
+
+function Get-AwakeThreadStack {
+    [CmdletBinding()]
+    [OutputType([System.Collections.Generic.Stack[pscustomobject]])]
+    param(
+        [Parameter()]
+        [switch]$Create
+    )
+
+    $threadId = [System.Environment]::CurrentManagedThreadId
+    if ($Create) {
+        return $script:AwakeStacks.GetOrAdd(
+            $threadId,
+            [System.Func[int, System.Collections.Generic.Stack[pscustomobject]]]{
+                param($key)
+                $null = $key
+                [System.Collections.Generic.Stack[pscustomobject]]::new()
+            }
+        )
+    }
+
+    $existing = $null
+    if ($script:AwakeStacks.TryGetValue($threadId, [ref]$existing)) {
+        return $existing
+    }
+
+    return $null
+}
 
 function Initialize-AwakeInterop {
     [CmdletBinding()]
@@ -173,7 +201,8 @@ function Resolve-AwakeUntil {
         }
 
         $timeOfDay = $parsedTime.TimeOfDay
-        $localCandidate = [datetime]::SpecifyKind($Now.Date.Add($timeOfDay), [System.DateTimeKind]::Unspecified)
+        $targetZoneNow = [System.TimeZoneInfo]::ConvertTime($Now, $effectiveTz)
+        $localCandidate = [datetime]::SpecifyKind($targetZoneNow.Date.Add($timeOfDay), [System.DateTimeKind]::Unspecified)
 
         if ($effectiveTz.IsInvalidTime($localCandidate)) {
             $ex = [System.ArgumentException]::new(
@@ -187,7 +216,7 @@ function Resolve-AwakeUntil {
         $candidateDto = [datetimeoffset]::new($localCandidate, $effectiveTz.GetUtcOffset($localCandidate))
 
         if ($candidateDto -le $Now) {
-            $nextLocal = [datetime]::SpecifyKind($Now.Date.AddDays(1).Add($timeOfDay), [System.DateTimeKind]::Unspecified)
+            $nextLocal = [datetime]::SpecifyKind($targetZoneNow.Date.AddDays(1).Add($timeOfDay), [System.DateTimeKind]::Unspecified)
             if ($effectiveTz.IsInvalidTime($nextLocal)) {
                 $ex = [System.ArgumentException]::new(
                     "-Until time '$Until' falls inside a Daylight Saving Time spring-forward gap in '$($effectiveTz.Id)'."
@@ -290,13 +319,13 @@ function Resolve-AwakeFilePath {
 
     $item = Get-Item -LiteralPath $FilePath -ErrorAction Stop
     if ($item.PSIsContainer) {
-        $ex = [System.ArgumentException]::new("Path '$FilePath' is a directory. Specify a .ps1, .cmd, .bat, or .exe file.")
+        $ex = [System.ArgumentException]::new("Path '$FilePath' is a directory. Specify a .ps1, .cmd, .bat, .exe, or .com file.")
         throw [System.Management.Automation.ErrorRecord]::new(
             $ex, 'AwakePathIsDirectory', [System.Management.Automation.ErrorCategory]::InvalidArgument, $FilePath
         )
     }
 
-    $allowedExtensions = @('.ps1', '.cmd', '.bat', '.exe')
+    $allowedExtensions = @('.ps1', '.cmd', '.bat', '.exe', '.com')
     if ($item.Extension.ToLowerInvariant() -notin $allowedExtensions) {
         $ex = [System.ArgumentException]::new(
             "Unsupported file extension '$($item.Extension)'. Allowed extensions: $($allowedExtensions -join ', ')."
@@ -353,11 +382,12 @@ function Enter-AwakeState {
     # 0x80000001 = Continuous + SystemRequired | 0x80000003 = Continuous + SystemRequired + DisplayRequired
     $requestedFlags = if ($DisplayOn) { [uint32]2147483651 } else { [uint32]2147483649 }
     $currentThread = [System.Environment]::CurrentManagedThreadId
+    $threadStack = Get-AwakeThreadStack -Create
 
-    # Preserve stronger flags from any outer PSAwake frame on the same thread
+    # Preserve stronger flags from any outer PSAwake frame on the current thread
     $effectiveFlags = $requestedFlags
-    if ($script:AwakeStack.Count -gt 0 -and $script:AwakeStack.Peek().ThreadId -eq $currentThread) {
-        $effectiveFlags = $effectiveFlags -bor $script:AwakeStack.Peek().EffectiveRawState
+    if ($threadStack.Count -gt 0) {
+        $effectiveFlags = $effectiveFlags -bor $threadStack.Peek().EffectiveRawState
     }
 
     $previousRaw = Invoke-Win32SetExecutionState -RawFlags $effectiveFlags
@@ -377,10 +407,14 @@ function Enter-AwakeState {
         $effectiveFlags = $effectiveFlags -bor $preservedMask
         $reapply = Invoke-Win32SetExecutionState -RawFlags $effectiveFlags
         if ($reapply -eq 0) {
-            $winEx = [System.ComponentModel.Win32Exception]::new(
-                [System.Runtime.InteropServices.Marshal]::GetLastWin32Error(),
-                'Failed to merge existing Windows thread execution state flags.'
-            )
+            $mergeErrCode = [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()
+            $rollbackFlags = ([uint32]$previousRaw) -bor [uint32]2147483648
+            $rollbackResult = Invoke-Win32SetExecutionState -RawFlags $rollbackFlags
+            $errMessage = 'Failed to merge existing Windows thread execution state flags.'
+            if ($rollbackResult -eq 0) {
+                $errMessage = "$errMessage Best-effort rollback to prior state (0x$($rollbackFlags.ToString('X8'))) also failed."
+            }
+            $winEx = [System.ComponentModel.Win32Exception]::new($mergeErrCode, $errMessage)
             throw [System.Management.Automation.ErrorRecord]::new(
                 $winEx, 'MergeExecutionStateFailed', [System.Management.Automation.ErrorCategory]::InvalidOperation, $effectiveFlags
             )
@@ -407,7 +441,7 @@ function Enter-AwakeState {
         TargetEndTimeUtc  = $targetUtc
     }
 
-    $script:AwakeStack.Push($frame)
+    $threadStack.Push($frame)
     return $frame
 }
 
@@ -419,8 +453,30 @@ function Exit-AwakeState {
         [pscustomobject]$Frame
     )
 
-    if ($script:AwakeStack.Count -gt 0 -and $script:AwakeStack.Peek().Id -eq $Frame.Id) {
-        [void]$script:AwakeStack.Pop()
+    $currentThread = [System.Environment]::CurrentManagedThreadId
+    if ($Frame.ThreadId -ne $currentThread) {
+        $ex = [System.InvalidOperationException]::new(
+            "Cannot exit wake-lock frame '$($Frame.Id)' from thread $currentThread; frame is owned by thread $($Frame.ThreadId)."
+        )
+        throw [System.Management.Automation.ErrorRecord]::new(
+            $ex, 'CrossThreadAwakeExit', [System.Management.Automation.ErrorCategory]::InvalidOperation, $Frame
+        )
+    }
+
+    $threadStack = Get-AwakeThreadStack
+    if ($null -eq $threadStack -or $threadStack.Count -eq 0 -or $threadStack.Peek().Id -ne $Frame.Id) {
+        $ex = [System.InvalidOperationException]::new(
+            "Cannot exit wake-lock frame '$($Frame.Id)' because it is not the active top frame on thread $currentThread."
+        )
+        throw [System.Management.Automation.ErrorRecord]::new(
+            $ex, 'InvalidAwakeFrameOwnership', [System.Management.Automation.ErrorCategory]::InvalidOperation, $Frame
+        )
+    }
+
+    [void]$threadStack.Pop()
+    if ($threadStack.Count -eq 0) {
+        $removed = $null
+        [void]$script:AwakeStacks.TryRemove($currentThread, [ref]$removed)
     }
 
     # Restore exact prior continuous state (ensuring ES_CONTINUOUS bit 0x80000000 is present)
@@ -452,7 +508,7 @@ function Get-AwakeStatus {
     to determine whether any process on Windows is currently blocking idle sleep or display off.
 
 .PARAMETER Quiet
-    Returns a boolean ($true if either this session or the OS currently holds a wake request).
+    Returns a boolean ($true if the current session holds an active wake lock, $false otherwise).
 
 .EXAMPLE
     Get-AwakeStatus
@@ -483,12 +539,14 @@ function Get-AwakeStatus {
     $osDisplayAwake = if ($null -ne $sysRaw) { [bool]($sysRaw -band 0x00000002) } else { $null }
     $osAwayMode = if ($null -ne $sysRaw) { [bool]($sysRaw -band 0x00000040) } else { $null }
 
-    $isActive = ($script:AwakeStack.Count -gt 0)
+    $threadStack = Get-AwakeThreadStack
+    $stackCount = if ($null -ne $threadStack) { $threadStack.Count } else { 0 }
+    $isActive = ($stackCount -gt 0)
     if ($Quiet) {
-        return [bool]($isActive -or $osSystemAwake -or $osDisplayAwake)
+        return [bool]$isActive
     }
 
-    $topFrame = if ($isActive) { $script:AwakeStack.Peek() } else { $null }
+    $topFrame = if ($isActive) { $threadStack.Peek() } else { $null }
     $remaining = if ($isActive -and $null -ne $topFrame.TargetEndTime) {
         $endUtc = if ($null -ne $topFrame.PSObject.Properties['TargetEndTimeUtc'] -and $null -ne $topFrame.TargetEndTimeUtc) {
             $topFrame.TargetEndTimeUtc
@@ -507,7 +565,7 @@ function Get-AwakeStatus {
         PSTypeName        = 'PSAwake.Status'
         ProcessId         = $PID
         IsSessionActive   = $isActive
-        NestingDepth      = $script:AwakeStack.Count
+        NestingDepth      = $stackCount
         SessionMode       = if ($isActive) { $topFrame.Mode } else { 'Inactive' }
         SourceCommand     = if ($isActive) { $topFrame.SourceCommand } else { $null }
         OperationName     = if ($isActive) { $topFrame.OperationName } else { $null }
@@ -687,7 +745,7 @@ function Invoke-WithAwake {
     ScriptBlock to execute while keeping the session awake.
 
 .PARAMETER FilePath
-    Literal path to an existing .ps1, .cmd, .bat, or .exe file to execute while awake.
+    Literal path to an existing .ps1, .cmd, .bat, .exe, or .com file to execute while awake.
 
 .PARAMETER Name
     Friendly non-sensitive label displayed in -WhatIf / -Confirm prompts and status output.
@@ -858,7 +916,7 @@ Register-ArgumentCompleter -CommandName @('Invoke-WithAwake', 'iawake') -Paramet
     $cleanWord = if ($wordToComplete) { $wordToComplete.Trim('"', "'") } else { '' }
     $search = if ($cleanWord) { "$cleanWord*" } else { '*' }
     Get-ChildItem -Path $search -ErrorAction SilentlyContinue |
-        Where-Object { $_.PSIsContainer -or $_.Extension -in '.ps1', '.exe', '.bat', '.cmd' } |
+        Where-Object { $_.PSIsContainer -or $_.Extension -in '.ps1', '.exe', '.bat', '.cmd', '.com' } |
         ForEach-Object {
             $rel = Resolve-Path -LiteralPath $_.FullName -Relative -ErrorAction SilentlyContinue
             if (-not $rel) { $rel = ".\$($_.Name)" }
@@ -874,14 +932,16 @@ Register-ArgumentCompleter -CommandName @('Invoke-WithAwake', 'iawake') -Paramet
 }
 
 $MyInvocation.MyCommand.ScriptBlock.Module.OnRemove = {
-    if ($script:AwakeStack.Count -gt 0 -and ('AwakeInterop.PowerManagement' -as [type])) {
-        $frames = $script:AwakeStack.ToArray()
-        $baseFrame = $frames[$frames.Length - 1]
-        if ($baseFrame.ThreadId -eq [System.Environment]::CurrentManagedThreadId) {
+    $currentThread = [System.Environment]::CurrentManagedThreadId
+    $threadStack = $null
+    if ($script:AwakeStacks.TryRemove($currentThread, [ref]$threadStack) -and $threadStack.Count -gt 0) {
+        if ('AwakeInterop.PowerManagement' -as [type]) {
+            $frames = $threadStack.ToArray()
+            $baseFrame = $frames[$frames.Length - 1]
             $restore = ([uint32]$baseFrame.PreviousRawState) -bor [uint32]2147483648
             [void][AwakeInterop.PowerManagement]::SetThreadExecutionState([AwakeInterop.ExecutionState]$restore)
         }
-        $script:AwakeStack.Clear()
+        $threadStack.Clear()
     }
 }
 

@@ -269,23 +269,57 @@ $promptEndMarker
 
     foreach ($t in $targets) {
         if ($CallerCmdlet.ShouldProcess($t.VersionDir, "Install PSAwake v$moduleVersion [$($t.Edition)]")) {
-            [void](New-Item -Path $t.VersionDir -ItemType Directory -Force)
+            [void](New-Item -Path $t.ModuleRoot -ItemType Directory -Force)
 
-            foreach ($fileName in $files.Keys) {
-                $entry      = $files[$fileName]
-                $destFile   = Join-Path $t.VersionDir $fileName
-                $normalized = ($entry.Content -replace "\r?\n", "`r`n").TrimEnd() + "`r`n"
+            $stageId   = [guid]::NewGuid().ToString('N')
+            $stageDir  = Join-Path $t.ModuleRoot ".staging-$moduleVersion-$stageId"
+            $backupDir = Join-Path $t.ModuleRoot ".backup-$moduleVersion-$stageId"
 
-                [System.IO.File]::WriteAllText($destFile, $normalized, $utf8Bom)
+            try {
+                [void](New-Item -Path $stageDir -ItemType Directory -Force)
 
-                $actualHash = (Get-FileHash -LiteralPath $destFile -Algorithm SHA256).Hash
-                if ($actualHash -ne $entry.Sha256) {
-                    throw "SHA-256 integrity mismatch for '$destFile'. Expected $($entry.Sha256), got $actualHash."
+                foreach ($fileName in $files.Keys) {
+                    $entry      = $files[$fileName]
+                    $destFile   = Join-Path $stageDir $fileName
+                    $normalized = ($entry.Content -replace "\r?\n", "`r`n").TrimEnd() + "`r`n"
+
+                    [System.IO.File]::WriteAllText($destFile, $normalized, $utf8Bom)
+
+                    $actualHash = (Get-FileHash -LiteralPath $destFile -Algorithm SHA256).Hash
+                    if ($actualHash -ne $entry.Sha256) {
+                        throw "SHA-256 integrity mismatch for '$destFile'. Expected $($entry.Sha256), got $actualHash."
+                    }
                 }
-            }
 
-            $manifestCheck = Test-ModuleManifest -Path (Join-Path $t.VersionDir 'PSAwake.psd1') -ErrorAction Stop
-            Write-Information "Installed & verified $($manifestCheck.Name) v$($manifestCheck.Version) [SHA-256 OK] -> $($t.VersionDir)" -InformationAction Continue
+                $manifestCheck = Test-ModuleManifest -Path (Join-Path $stageDir 'PSAwake.psd1') -ErrorAction Stop
+
+                $hadExisting = Test-Path -LiteralPath $t.VersionDir
+                if ($hadExisting) {
+                    Move-Item -LiteralPath $t.VersionDir -Destination $backupDir -Force
+                }
+
+                try {
+                    Move-Item -LiteralPath $stageDir -Destination $t.VersionDir -Force
+                }
+                catch {
+                    if ($hadExisting -and (Test-Path -LiteralPath $backupDir) -and -not (Test-Path -LiteralPath $t.VersionDir)) {
+                        Move-Item -LiteralPath $backupDir -Destination $t.VersionDir -Force -ErrorAction SilentlyContinue
+                    }
+                    throw
+                }
+
+                if ($hadExisting -and (Test-Path -LiteralPath $backupDir)) {
+                    Remove-Item -LiteralPath $backupDir -Recurse -Force -ErrorAction SilentlyContinue
+                }
+
+                Write-Information "Installed & verified $($manifestCheck.Name) v$($manifestCheck.Version) [SHA-256 OK] -> $($t.VersionDir)" -InformationAction Continue
+            }
+            catch {
+                if (Test-Path -LiteralPath $stageDir) {
+                    Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+                }
+                throw
+            }
         }
 
         if ($AddPromptBadge -and $Scope -eq 'CurrentUser') {

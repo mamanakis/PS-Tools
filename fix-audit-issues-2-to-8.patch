@@ -1,0 +1,678 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -12,27 +12,22 @@
+ 
+ jobs:
+   lint:
+-    name: Auto-Format, PSScriptAnalyzer & Manifest Check
++    name: Format Check, PSScriptAnalyzer & Manifest Check
+     runs-on: windows-latest
+     permissions:
+-      contents: write
++      contents: read
+     steps:
+       - name: Checkout repository
+-        uses: actions/checkout@v7
+-        with:
+-          ref: ${{ github.head_ref || github.ref_name }}
++        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+ 
+       - name: Install PSScriptAnalyzer
+         shell: pwsh
+         run: |
+-          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+-          Install-Module -Name PSScriptAnalyzer -MinimumVersion 1.22.0 -Scope CurrentUser -Force
+-
+-      - name: Auto-Fix PowerShell Indentation & Commit Changes
+-        shell: pwsh
+-        env:
+-          EVENT_NAME: ${{ github.event_name }}
+-          SAME_REPO_PR: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
++          $ErrorActionPreference = 'Stop'
++          Install-Module -Name PSScriptAnalyzer -RequiredVersion '1.23.0' -Repository PSGallery -Scope CurrentUser -Force
++
++      - name: Verify PowerShell Formatting (Non-Mutating)
++        shell: pwsh
+         run: |
+           $ErrorActionPreference = 'Stop'
+ 
+@@ -45,41 +40,21 @@
+               '.\Invoke-Build.ps1'
+           ) | Where-Object { Test-Path -LiteralPath $_ }
+ 
+-          $modifiedFiles = [System.Collections.Generic.List[string]]::new()
++          $unformattedFiles = [System.Collections.Generic.List[string]]::new()
+ 
+           foreach ($relPath in $formatTargets) {
+               $fullPath = Convert-Path -LiteralPath $relPath
+-              $rawBytes = [System.IO.File]::ReadAllBytes($fullPath)
+-
+-              $hasBom = (
+-                  $rawBytes.Length -ge 3 -and
+-                  $rawBytes[0] -eq 0xEF -and
+-                  $rawBytes[1] -eq 0xBB -and
+-                  $rawBytes[2] -eq 0xBF
+-              )
+-
+-              $encoding = [System.Text.UTF8Encoding]::new($hasBom)
+-
+               $original = ((Get-Content -LiteralPath $fullPath -Raw) -replace "\r?\n", "`r`n").TrimEnd() + "`r`n"
+               $formatted = Invoke-Formatter -ScriptDefinition $original -Settings .\PSScriptAnalyzerSettings.psd1
+               $formatted = ($formatted -replace "\r?\n", "`r`n").TrimEnd() + "`r`n"
+ 
+               if ($formatted -cne $original) {
+-                  [System.IO.File]::WriteAllText($fullPath, $formatted, $encoding)
+-                  $modifiedFiles.Add($relPath)
+-                  Write-Host "Auto-formatted indentation in $relPath" -ForegroundColor Yellow
+-              }
+-          }
+-
+-          $canPush = ($env:EVENT_NAME -eq 'push') -or ($env:EVENT_NAME -eq 'pull_request' -and $env:SAME_REPO_PR -eq 'true')
+-          if ($modifiedFiles.Count -gt 0 -and $canPush) {
+-              git config user.name "github-actions[bot]"
+-              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+-              git add -- $modifiedFiles
+-              git commit -m "style: auto-format PowerShell indentation"
+-              git push
+-              "### :wrench: Auto-Formatted Indentation`nCommitted formatting fixes for: ``$($modifiedFiles -join '``, ``')``." |
+-                  Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
++                  $unformattedFiles.Add($relPath)
++              }
++          }
++
++          if ($unformattedFiles.Count -gt 0) {
++              throw "Formatting drift detected in: $($unformattedFiles -join ', '). Run '.\Invoke-Build.ps1 -Format' locally and commit the result."
+           }
+ 
+       - name: Validate Module Manifest & Run PSScriptAnalyzer
+@@ -127,9 +102,7 @@
+ 
+     steps:
+       - name: Checkout repository
+-        uses: actions/checkout@v7
+-        with:
+-          ref: ${{ github.head_ref || github.ref_name }}
++        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+ 
+       - name: Run Pester Suite & Enforce Coverage (${{ matrix.name }})
+         shell: pwsh
+@@ -146,14 +119,13 @@
+           try {
+               [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+               Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser -ErrorAction SilentlyContinue | Out-Null
+-              Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+-
+-              if (-not (Get-Module -Name Pester -ListAvailable | Where-Object { $_.Version -ge [version]'5.5.0' })) {
+-                  Install-Module -Name Pester -MinimumVersion 5.5.0 -Scope CurrentUser -Force -SkipPublisherCheck
++              $pesterVersion = [version]'5.7.1'
++              if (-not (Get-Module -Name Pester -ListAvailable | Where-Object { $_.Version -eq $pesterVersion })) {
++                  Install-Module -Name Pester -RequiredVersion $pesterVersion.ToString() -Repository PSGallery -Scope CurrentUser -Force
+               }
+ 
+               Remove-Module -Name Pester -Force -ErrorAction SilentlyContinue
+-              Import-Module -Name Pester -MinimumVersion 5.5.0 -Force
++              Import-Module -Name Pester -RequiredVersion $pesterVersion.ToString() -Force
+ 
+               $minCoverage = 85
+ 
+@@ -227,7 +199,7 @@
+ 
+       - name: Upload Test & Coverage Artifacts
+         if: always()
+-        uses: actions/upload-artifact@v7
++        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+         with:
+           name: pester-artifacts-${{ matrix.tag }}
+           path: |
+@@ -241,9 +213,7 @@
+     runs-on: windows-latest
+     steps:
+       - name: Checkout repository
+-        uses: actions/checkout@v7
+-        with:
+-          ref: ${{ github.head_ref || github.ref_name }}
++        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+ 
+       - name: Compile & Smoke-Test Install-PSAwake.ps1
+         shell: pwsh
+@@ -258,7 +228,7 @@
+           .\dist\Install-PSAwake.ps1 -Edition Core
+ 
+       - name: Upload Offline Installer Artifact
+-        uses: actions/upload-artifact@v7
++        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+         with:
+           name: PSAwake-Offline-Installer
+           path: |
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -27,7 +27,7 @@
+ 
+     steps:
+       - name: Checkout tagged commit
+-        uses: actions/checkout@v7
++        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+ 
+       - name: Validate Tag Version, Lint & Pester (${{ matrix.shell }})
+         shell: pwsh
+@@ -53,8 +53,7 @@
+ 
+           # 2. Run PSScriptAnalyzer once on the primary Core leg
+           if ($env:RUN_LINT -eq 'true') {
+-              Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+-              Install-Module -Name PSScriptAnalyzer -MinimumVersion 1.22.0 -Scope CurrentUser -Force
++              Install-Module -Name PSScriptAnalyzer -RequiredVersion '1.23.0' -Repository PSGallery -Scope CurrentUser -Force
+ 
+               $targets = @(
+                   '.\PSAwake.psm1',
+@@ -80,14 +79,13 @@
+           try {
+               [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+               Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser -ErrorAction SilentlyContinue | Out-Null
+-              Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+-
+-              if (-not (Get-Module -Name Pester -ListAvailable | Where-Object { $_.Version -ge [version]'5.5.0' })) {
+-                  Install-Module -Name Pester -MinimumVersion 5.5.0 -Scope CurrentUser -Force -SkipPublisherCheck
++              $pesterVersion = [version]'5.7.1'
++              if (-not (Get-Module -Name Pester -ListAvailable | Where-Object { $_.Version -eq $pesterVersion })) {
++                  Install-Module -Name Pester -RequiredVersion $pesterVersion.ToString() -Repository PSGallery -Scope CurrentUser -Force
+               }
+ 
+               Remove-Module -Name Pester -Force -ErrorAction SilentlyContinue
+-              Import-Module -Name Pester -MinimumVersion 5.5.0 -Force
++              Import-Module -Name Pester -RequiredVersion $pesterVersion.ToString() -Force
+ 
+               $config                  = New-PesterConfiguration
+               $config.Run.Path         = '.\PSAwake.Tests.ps1'
+@@ -114,12 +112,13 @@
+     name: Build Assets & Publish GitHub Release
+     needs: verify
+     runs-on: windows-latest
++    environment: release
+     permissions:
+       contents: write
+ 
+     steps:
+       - name: Checkout tagged commit
+-        uses: actions/checkout@v7
++        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+ 
+       - name: Compile Release Assets & Checksums
+         shell: pwsh
+diff --git a/Build-PSAwakeInstaller.ps1 b/Build-PSAwakeInstaller.ps1
+--- a/Build-PSAwakeInstaller.ps1
++++ b/Build-PSAwakeInstaller.ps1
+@@ -269,23 +269,57 @@
+ 
+     foreach ($t in $targets) {
+         if ($CallerCmdlet.ShouldProcess($t.VersionDir, "Install PSAwake v$moduleVersion [$($t.Edition)]")) {
+-            [void](New-Item -Path $t.VersionDir -ItemType Directory -Force)
+-
+-            foreach ($fileName in $files.Keys) {
+-                $entry      = $files[$fileName]
+-                $destFile   = Join-Path $t.VersionDir $fileName
+-                $normalized = ($entry.Content -replace "\r?\n", "`r`n").TrimEnd() + "`r`n"
+-
+-                [System.IO.File]::WriteAllText($destFile, $normalized, $utf8Bom)
+-
+-                $actualHash = (Get-FileHash -LiteralPath $destFile -Algorithm SHA256).Hash
+-                if ($actualHash -ne $entry.Sha256) {
+-                    throw "SHA-256 integrity mismatch for '$destFile'. Expected $($entry.Sha256), got $actualHash."
+-                }
+-            }
+-
+-            $manifestCheck = Test-ModuleManifest -Path (Join-Path $t.VersionDir 'PSAwake.psd1') -ErrorAction Stop
+-            Write-Information "Installed & verified $($manifestCheck.Name) v$($manifestCheck.Version) [SHA-256 OK] -> $($t.VersionDir)" -InformationAction Continue
++            [void](New-Item -Path $t.ModuleRoot -ItemType Directory -Force)
++
++            $stageId   = [guid]::NewGuid().ToString('N')
++            $stageDir  = Join-Path $t.ModuleRoot ".staging-$moduleVersion-$stageId"
++            $backupDir = Join-Path $t.ModuleRoot ".backup-$moduleVersion-$stageId"
++
++            try {
++                [void](New-Item -Path $stageDir -ItemType Directory -Force)
++
++                foreach ($fileName in $files.Keys) {
++                    $entry      = $files[$fileName]
++                    $destFile   = Join-Path $stageDir $fileName
++                    $normalized = ($entry.Content -replace "\r?\n", "`r`n").TrimEnd() + "`r`n"
++
++                    [System.IO.File]::WriteAllText($destFile, $normalized, $utf8Bom)
++
++                    $actualHash = (Get-FileHash -LiteralPath $destFile -Algorithm SHA256).Hash
++                    if ($actualHash -ne $entry.Sha256) {
++                        throw "SHA-256 integrity mismatch for '$destFile'. Expected $($entry.Sha256), got $actualHash."
++                    }
++                }
++
++                $manifestCheck = Test-ModuleManifest -Path (Join-Path $stageDir 'PSAwake.psd1') -ErrorAction Stop
++
++                $hadExisting = Test-Path -LiteralPath $t.VersionDir
++                if ($hadExisting) {
++                    Move-Item -LiteralPath $t.VersionDir -Destination $backupDir -Force
++                }
++
++                try {
++                    Move-Item -LiteralPath $stageDir -Destination $t.VersionDir -Force
++                }
++                catch {
++                    if ($hadExisting -and (Test-Path -LiteralPath $backupDir) -and -not (Test-Path -LiteralPath $t.VersionDir)) {
++                        Move-Item -LiteralPath $backupDir -Destination $t.VersionDir -Force -ErrorAction SilentlyContinue
++                    }
++                    throw
++                }
++
++                if ($hadExisting -and (Test-Path -LiteralPath $backupDir)) {
++                    Remove-Item -LiteralPath $backupDir -Recurse -Force -ErrorAction SilentlyContinue
++                }
++
++                Write-Information "Installed & verified $($manifestCheck.Name) v$($manifestCheck.Version) [SHA-256 OK] -> $($t.VersionDir)" -InformationAction Continue
++            }
++            catch {
++                if (Test-Path -LiteralPath $stageDir) {
++                    Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
++                }
++                throw
++            }
+         }
+ 
+         if ($AddPromptBadge -and $Scope -eq 'CurrentUser') {
+diff --git a/PSAwake.psm1 b/PSAwake.psm1
+--- a/PSAwake.psm1
++++ b/PSAwake.psm1
+@@ -1,10 +1,38 @@
+ #Requires -Version 5.1
+ Set-StrictMode -Version Latest
+ 
+-# Stack of active wake-lock frames for nested same-thread tracking
+-$script:AwakeStack = [System.Collections.Generic.Stack[pscustomobject]]::new()
++# Thread-local stacks of active wake-lock frames keyed by ManagedThreadId
++$script:AwakeStacks = [System.Collections.Concurrent.ConcurrentDictionary[int, System.Collections.Generic.Stack[pscustomobject]]]::new()
+ 
+ #region Private Helpers
++
++function Get-AwakeThreadStack {
++    [CmdletBinding()]
++    [OutputType([System.Collections.Generic.Stack[pscustomobject]])]
++    param(
++        [Parameter()]
++        [switch]$Create
++    )
++
++    $threadId = [System.Environment]::CurrentManagedThreadId
++    if ($Create) {
++        return $script:AwakeStacks.GetOrAdd(
++            $threadId,
++            [System.Func[int, System.Collections.Generic.Stack[pscustomobject]]]{
++                param($key)
++                $null = $key
++                [System.Collections.Generic.Stack[pscustomobject]]::new()
++            }
++        )
++    }
++
++    $existing = $null
++    if ($script:AwakeStacks.TryGetValue($threadId, [ref]$existing)) {
++        return $existing
++    }
++
++    return $null
++}
+ 
+ function Initialize-AwakeInterop {
+     [CmdletBinding()]
+@@ -173,7 +201,8 @@
+         }
+ 
+         $timeOfDay = $parsedTime.TimeOfDay
+-        $localCandidate = [datetime]::SpecifyKind($Now.Date.Add($timeOfDay), [System.DateTimeKind]::Unspecified)
++        $targetZoneNow = [System.TimeZoneInfo]::ConvertTime($Now, $effectiveTz)
++        $localCandidate = [datetime]::SpecifyKind($targetZoneNow.Date.Add($timeOfDay), [System.DateTimeKind]::Unspecified)
+ 
+         if ($effectiveTz.IsInvalidTime($localCandidate)) {
+             $ex = [System.ArgumentException]::new(
+@@ -187,7 +216,7 @@
+         $candidateDto = [datetimeoffset]::new($localCandidate, $effectiveTz.GetUtcOffset($localCandidate))
+ 
+         if ($candidateDto -le $Now) {
+-            $nextLocal = [datetime]::SpecifyKind($Now.Date.AddDays(1).Add($timeOfDay), [System.DateTimeKind]::Unspecified)
++            $nextLocal = [datetime]::SpecifyKind($targetZoneNow.Date.AddDays(1).Add($timeOfDay), [System.DateTimeKind]::Unspecified)
+             if ($effectiveTz.IsInvalidTime($nextLocal)) {
+                 $ex = [System.ArgumentException]::new(
+                     "-Until time '$Until' falls inside a Daylight Saving Time spring-forward gap in '$($effectiveTz.Id)'."
+@@ -290,13 +319,13 @@
+ 
+     $item = Get-Item -LiteralPath $FilePath -ErrorAction Stop
+     if ($item.PSIsContainer) {
+-        $ex = [System.ArgumentException]::new("Path '$FilePath' is a directory. Specify a .ps1, .cmd, .bat, or .exe file.")
++        $ex = [System.ArgumentException]::new("Path '$FilePath' is a directory. Specify a .ps1, .cmd, .bat, .exe, or .com file.")
+         throw [System.Management.Automation.ErrorRecord]::new(
+             $ex, 'AwakePathIsDirectory', [System.Management.Automation.ErrorCategory]::InvalidArgument, $FilePath
+         )
+     }
+ 
+-    $allowedExtensions = @('.ps1', '.cmd', '.bat', '.exe')
++    $allowedExtensions = @('.ps1', '.cmd', '.bat', '.exe', '.com')
+     if ($item.Extension.ToLowerInvariant() -notin $allowedExtensions) {
+         $ex = [System.ArgumentException]::new(
+             "Unsupported file extension '$($item.Extension)'. Allowed extensions: $($allowedExtensions -join ', ')."
+@@ -353,11 +382,12 @@
+     # 0x80000001 = Continuous + SystemRequired | 0x80000003 = Continuous + SystemRequired + DisplayRequired
+     $requestedFlags = if ($DisplayOn) { [uint32]2147483651 } else { [uint32]2147483649 }
+     $currentThread = [System.Environment]::CurrentManagedThreadId
+-
+-    # Preserve stronger flags from any outer PSAwake frame on the same thread
++    $threadStack = Get-AwakeThreadStack -Create
++
++    # Preserve stronger flags from any outer PSAwake frame on the current thread
+     $effectiveFlags = $requestedFlags
+-    if ($script:AwakeStack.Count -gt 0 -and $script:AwakeStack.Peek().ThreadId -eq $currentThread) {
+-        $effectiveFlags = $effectiveFlags -bor $script:AwakeStack.Peek().EffectiveRawState
++    if ($threadStack.Count -gt 0) {
++        $effectiveFlags = $effectiveFlags -bor $threadStack.Peek().EffectiveRawState
+     }
+ 
+     $previousRaw = Invoke-Win32SetExecutionState -RawFlags $effectiveFlags
+@@ -377,10 +407,14 @@
+         $effectiveFlags = $effectiveFlags -bor $preservedMask
+         $reapply = Invoke-Win32SetExecutionState -RawFlags $effectiveFlags
+         if ($reapply -eq 0) {
+-            $winEx = [System.ComponentModel.Win32Exception]::new(
+-                [System.Runtime.InteropServices.Marshal]::GetLastWin32Error(),
+-                'Failed to merge existing Windows thread execution state flags.'
+-            )
++            $mergeErrCode = [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()
++            $rollbackFlags = ([uint32]$previousRaw) -bor [uint32]2147483648
++            $rollbackResult = Invoke-Win32SetExecutionState -RawFlags $rollbackFlags
++            $errMessage = 'Failed to merge existing Windows thread execution state flags.'
++            if ($rollbackResult -eq 0) {
++                $errMessage = "$errMessage Best-effort rollback to prior state (0x$($rollbackFlags.ToString('X8'))) also failed."
++            }
++            $winEx = [System.ComponentModel.Win32Exception]::new($mergeErrCode, $errMessage)
+             throw [System.Management.Automation.ErrorRecord]::new(
+                 $winEx, 'MergeExecutionStateFailed', [System.Management.Automation.ErrorCategory]::InvalidOperation, $effectiveFlags
+             )
+@@ -407,7 +441,7 @@
+         TargetEndTimeUtc  = $targetUtc
+     }
+ 
+-    $script:AwakeStack.Push($frame)
++    $threadStack.Push($frame)
+     return $frame
+ }
+ 
+@@ -419,8 +453,30 @@
+         [pscustomobject]$Frame
+     )
+ 
+-    if ($script:AwakeStack.Count -gt 0 -and $script:AwakeStack.Peek().Id -eq $Frame.Id) {
+-        [void]$script:AwakeStack.Pop()
++    $currentThread = [System.Environment]::CurrentManagedThreadId
++    if ($Frame.ThreadId -ne $currentThread) {
++        $ex = [System.InvalidOperationException]::new(
++            "Cannot exit wake-lock frame '$($Frame.Id)' from thread $currentThread; frame is owned by thread $($Frame.ThreadId)."
++        )
++        throw [System.Management.Automation.ErrorRecord]::new(
++            $ex, 'CrossThreadAwakeExit', [System.Management.Automation.ErrorCategory]::InvalidOperation, $Frame
++        )
++    }
++
++    $threadStack = Get-AwakeThreadStack
++    if ($null -eq $threadStack -or $threadStack.Count -eq 0 -or $threadStack.Peek().Id -ne $Frame.Id) {
++        $ex = [System.InvalidOperationException]::new(
++            "Cannot exit wake-lock frame '$($Frame.Id)' because it is not the active top frame on thread $currentThread."
++        )
++        throw [System.Management.Automation.ErrorRecord]::new(
++            $ex, 'InvalidAwakeFrameOwnership', [System.Management.Automation.ErrorCategory]::InvalidOperation, $Frame
++        )
++    }
++
++    [void]$threadStack.Pop()
++    if ($threadStack.Count -eq 0) {
++        $removed = $null
++        [void]$script:AwakeStacks.TryRemove($currentThread, [ref]$removed)
+     }
+ 
+     # Restore exact prior continuous state (ensuring ES_CONTINUOUS bit 0x80000000 is present)
+@@ -452,7 +508,7 @@
+     to determine whether any process on Windows is currently blocking idle sleep or display off.
+ 
+ .PARAMETER Quiet
+-    Returns a boolean ($true if either this session or the OS currently holds a wake request).
++    Returns a boolean ($true if the current session holds an active wake lock, $false otherwise).
+ 
+ .EXAMPLE
+     Get-AwakeStatus
+@@ -483,12 +539,14 @@
+     $osDisplayAwake = if ($null -ne $sysRaw) { [bool]($sysRaw -band 0x00000002) } else { $null }
+     $osAwayMode = if ($null -ne $sysRaw) { [bool]($sysRaw -band 0x00000040) } else { $null }
+ 
+-    $isActive = ($script:AwakeStack.Count -gt 0)
++    $threadStack = Get-AwakeThreadStack
++    $stackCount = if ($null -ne $threadStack) { $threadStack.Count } else { 0 }
++    $isActive = ($stackCount -gt 0)
+     if ($Quiet) {
+-        return [bool]($isActive -or $osSystemAwake -or $osDisplayAwake)
+-    }
+-
+-    $topFrame = if ($isActive) { $script:AwakeStack.Peek() } else { $null }
++        return [bool]$isActive
++    }
++
++    $topFrame = if ($isActive) { $threadStack.Peek() } else { $null }
+     $remaining = if ($isActive -and $null -ne $topFrame.TargetEndTime) {
+         $endUtc = if ($null -ne $topFrame.PSObject.Properties['TargetEndTimeUtc'] -and $null -ne $topFrame.TargetEndTimeUtc) {
+             $topFrame.TargetEndTimeUtc
+@@ -507,7 +565,7 @@
+         PSTypeName        = 'PSAwake.Status'
+         ProcessId         = $PID
+         IsSessionActive   = $isActive
+-        NestingDepth      = $script:AwakeStack.Count
++        NestingDepth      = $stackCount
+         SessionMode       = if ($isActive) { $topFrame.Mode } else { 'Inactive' }
+         SourceCommand     = if ($isActive) { $topFrame.SourceCommand } else { $null }
+         OperationName     = if ($isActive) { $topFrame.OperationName } else { $null }
+@@ -687,7 +745,7 @@
+     ScriptBlock to execute while keeping the session awake.
+ 
+ .PARAMETER FilePath
+-    Literal path to an existing .ps1, .cmd, .bat, or .exe file to execute while awake.
++    Literal path to an existing .ps1, .cmd, .bat, .exe, or .com file to execute while awake.
+ 
+ .PARAMETER Name
+     Friendly non-sensitive label displayed in -WhatIf / -Confirm prompts and status output.
+@@ -858,7 +916,7 @@
+     $cleanWord = if ($wordToComplete) { $wordToComplete.Trim('"', "'") } else { '' }
+     $search = if ($cleanWord) { "$cleanWord*" } else { '*' }
+     Get-ChildItem -Path $search -ErrorAction SilentlyContinue |
+-        Where-Object { $_.PSIsContainer -or $_.Extension -in '.ps1', '.exe', '.bat', '.cmd' } |
++        Where-Object { $_.PSIsContainer -or $_.Extension -in '.ps1', '.exe', '.bat', '.cmd', '.com' } |
+         ForEach-Object {
+             $rel = Resolve-Path -LiteralPath $_.FullName -Relative -ErrorAction SilentlyContinue
+             if (-not $rel) { $rel = ".\$($_.Name)" }
+@@ -874,14 +932,16 @@
+ }
+ 
+ $MyInvocation.MyCommand.ScriptBlock.Module.OnRemove = {
+-    if ($script:AwakeStack.Count -gt 0 -and ('AwakeInterop.PowerManagement' -as [type])) {
+-        $frames = $script:AwakeStack.ToArray()
+-        $baseFrame = $frames[$frames.Length - 1]
+-        if ($baseFrame.ThreadId -eq [System.Environment]::CurrentManagedThreadId) {
++    $currentThread = [System.Environment]::CurrentManagedThreadId
++    $threadStack = $null
++    if ($script:AwakeStacks.TryRemove($currentThread, [ref]$threadStack) -and $threadStack.Count -gt 0) {
++        if ('AwakeInterop.PowerManagement' -as [type]) {
++            $frames = $threadStack.ToArray()
++            $baseFrame = $frames[$frames.Length - 1]
+             $restore = ([uint32]$baseFrame.PreviousRawState) -bor [uint32]2147483648
+             [void][AwakeInterop.PowerManagement]::SetThreadExecutionState([AwakeInterop.ExecutionState]$restore)
+         }
+-        $script:AwakeStack.Clear()
++        $threadStack.Clear()
+     }
+ }
+ 
+diff --git a/PSAwake.Tests.ps1 b/PSAwake.Tests.ps1
+--- a/PSAwake.Tests.ps1
++++ b/PSAwake.Tests.ps1
+@@ -199,6 +199,15 @@
+ 
+         $res = Invoke-WithAwake -FilePath $goodScript -ArgumentList 99 -Quiet
+         $res | Should -Be 'Result:99'
++    }
++
++    It 'Accepts .com files in Resolve-AwakeFilePath' {
++        $comFile = Join-Path $TestDrive 'legacy.com'
++        Set-Content -LiteralPath $comFile -Value 'dummy'
++
++        InModuleScope PSAwake -Parameters @{ ComFile = $comFile } {
++            Resolve-AwakeFilePath -FilePath $ComFile | Should -Be $ComFile
++        }
+     }
+ }
+ 
+@@ -686,16 +695,22 @@
+             $script:mergeCalls[2] | Should -Be ([uint32]2147483650)
+         }
+ 
+-        It 'Throws MergeExecutionStateFailed if re-applying merged thread flags returns 0' {
+-            $script:attempt = 0
++        It 'Rolls back to PreviousRawState and throws MergeExecutionStateFailed if re-applying merged flags returns 0' {
++            $script:mergeFailCalls = [System.Collections.Generic.List[uint32]]::new()
+             Mock -ModuleName PSAwake Invoke-Win32SetExecutionState {
+-                $script:attempt++
+-                if ($script:attempt -eq 1) { return [uint32]2147483650 }
+-                return [uint32]0
++                $script:mergeFailCalls.Add($RawFlags)
++                if ($script:mergeFailCalls.Count -eq 1) { return [uint32]2147483650 }
++                if ($script:mergeFailCalls.Count -eq 2) { return [uint32]0 }
++                return [uint32]2147483649
+             }
+ 
+             { Invoke-WithAwake -Quiet -ScriptBlock { 'unreachable' } } |
+                 Should -Throw '*Failed to merge existing Windows thread execution state*'
++
++            $script:mergeFailCalls.Count | Should -Be 3
++            $script:mergeFailCalls[0] | Should -Be ([uint32]2147483649)
++            $script:mergeFailCalls[1] | Should -Be ([uint32]2147483651)
++            $script:mergeFailCalls[2] | Should -Be ([uint32]2147483650)
+         }
+     }
+ 
+@@ -721,14 +736,15 @@
+                     StartedAt         = (Get-Date).AddMinutes(-1)
+                     TargetEndTime     = (Get-Date).AddMinutes(5)
+                 }
+-                $script:AwakeStack.Push($futureFrame)
++                $threadStack = Get-AwakeThreadStack -Create
++                $threadStack.Push($futureFrame)
+                 try {
+                     $stFuture = Get-AwakeStatus
+                     $stFuture.Remaining.TotalSeconds | Should -BeGreaterThan 0
+                     (Get-AwakeStatus -Quiet) | Should -BeTrue
+                 }
+                 finally {
+-                    [void]$script:AwakeStack.Pop()
++                    [void]$threadStack.Pop()
+                 }
+ 
+                 $expiredFrame = [PSCustomObject]@{
+@@ -742,15 +758,22 @@
+                     StartedAt         = (Get-Date).AddMinutes(-5)
+                     TargetEndTime     = (Get-Date).AddSeconds(-5)
+                 }
+-                $script:AwakeStack.Push($expiredFrame)
++                $threadStack.Push($expiredFrame)
+                 try {
+                     $stExpired = Get-AwakeStatus
+                     $stExpired.Remaining | Should -Be ([timespan]::Zero)
+                 }
+                 finally {
+-                    [void]$script:AwakeStack.Pop()
+-                }
+-            }
++                    [void]$threadStack.Pop()
++                }
++            }
++        }
++
++        It 'Returns $false for Get-AwakeStatus -Quiet when only another OS process holds a wake lock' {
++            Mock -ModuleName PSAwake Invoke-Win32GetSystemExecutionState { return [uint32]3 }
++
++            (Get-AwakeStatus -Quiet) | Should -BeFalse
++            (Get-AwakeStatus).IsAnyAwake | Should -BeTrue
+         }
+     }
+ 
+@@ -799,14 +822,52 @@
+                     StartedAt         = Get-Date
+                     TargetEndTime     = $null
+                 }
+-                $script:AwakeStack.Push($syntheticFrame)
++                (Get-AwakeThreadStack -Create).Push($syntheticFrame)
+             }
+ 
+             $mod = Get-Module -Name PSAwake
+             & $mod.OnRemove
+ 
+             InModuleScope PSAwake {
+-                $script:AwakeStack.Count | Should -Be 0
++                (Get-AwakeThreadStack) | Should -BeNullOrEmpty
++            }
++        }
++
++        It 'Rejects cross-thread Exit-AwakeState and invalid frame ownership tokens' {
++            InModuleScope PSAwake {
++                $foreignFrame = [PSCustomObject]@{
++                    Id                = [guid]::NewGuid()
++                    ThreadId          = ([System.Environment]::CurrentManagedThreadId + 99999)
++                    PreviousRawState  = [uint32]2147483648
++                    EffectiveRawState = [uint32]2147483649
++                }
++
++                $crossErr = $null
++                try {
++                    Exit-AwakeState -Frame $foreignFrame
++                }
++                catch {
++                    $crossErr = $_
++                }
++                $crossErr | Should -Not -BeNullOrEmpty
++                $crossErr.FullyQualifiedErrorId | Should -Be 'CrossThreadAwakeExit'
++
++                $orphanFrame = [PSCustomObject]@{
++                    Id                = [guid]::NewGuid()
++                    ThreadId          = [System.Environment]::CurrentManagedThreadId
++                    PreviousRawState  = [uint32]2147483648
++                    EffectiveRawState = [uint32]2147483649
++                }
++
++                $ownerErr = $null
++                try {
++                    Exit-AwakeState -Frame $orphanFrame
++                }
++                catch {
++                    $ownerErr = $_
++                }
++                $ownerErr | Should -Not -BeNullOrEmpty
++                $ownerErr.FullyQualifiedErrorId | Should -Be 'InvalidAwakeFrameOwnership'
+             }
+         }
+     }
+@@ -949,6 +1010,14 @@
+                 $nextDay5pm | Should -Be ([datetimeoffset]'2026-11-01T17:00:00-07:00')
+                 $nextDay5pm.Hour   | Should -Be 17
+                 $nextDay5pm.Offset | Should -Be ([timespan]::FromHours(-7))
++
++                # Cross-date boundary: 2026-12-14T02:00:00Z is still 2026-12-13 19:00 in Mountain Standard Time (-07:00)
++                $utcNextDayNow = [datetimeoffset]'2026-12-14T02:00:00Z'
++                $mstSameEvening = Resolve-AwakeUntil -Until '21:00' -Now $utcNextDayNow -TimeZone $mst
++                $mstSameEvening | Should -Be ([datetimeoffset]'2026-12-13T21:00:00-07:00')
++
++                $mstNextAfternoon = Resolve-AwakeUntil -Until '17:00' -Now $utcNextDayNow -TimeZone $mst
++                $mstNextAfternoon | Should -Be ([datetimeoffset]'2026-12-14T17:00:00-07:00')
+             }
+         }
+ 
