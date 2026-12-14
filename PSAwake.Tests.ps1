@@ -1,9 +1,13 @@
-﻿#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
+#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
 
 BeforeAll {
     $script:manifestPath = Join-Path $PSScriptRoot 'PSAwake.psd1'
     $script:formatPath = Join-Path $PSScriptRoot 'PSAwake.Format.ps1xml'
     $script:typesPath = Join-Path $PSScriptRoot 'PSAwake.Types.ps1xml'
+    Remove-Module -Name PSAwake -Force -ErrorAction SilentlyContinue
+    if (Get-TypeData -TypeName 'PSAwake.Status') {
+        Remove-TypeData -TypeName 'PSAwake.Status' -ErrorAction SilentlyContinue
+    }
     Import-Module $script:manifestPath -Force
 }
 
@@ -536,113 +540,7 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
     }
 }
 
-Describe '12. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
-    BeforeAll {
-        $script:invokeBuildPath = Join-Path $PSScriptRoot 'Invoke-Build.ps1'
-        $script:sandboxBuildDir = Join-Path $TestDrive 'SandboxRepo'
-        New-Item -Path $script:sandboxBuildDir -ItemType Directory -Force | Out-Null
-
-        $filesToCopy = @(
-            'PSAwake.psd1',
-            'PSAwake.psm1',
-            'PSAwake.Types.ps1xml',
-            'PSAwake.Format.ps1xml',
-            'PSScriptAnalyzerSettings.psd1',
-            'Build-PSAwakeInstaller.ps1',
-            'Invoke-Build.ps1',
-            'README.md',
-            'CHANGELOG.md'
-        )
-        foreach ($f in $filesToCopy) {
-            $src = Join-Path $PSScriptRoot $f
-            if (Test-Path -LiteralPath $src -PathType Leaf) {
-                Copy-Item -LiteralPath $src -Destination $script:sandboxBuildDir -Force
-            }
-        }
-
-        $dummyTests = @(
-            '#Requires -Version 5.1'
-            'BeforeAll {'
-            '    Import-Module (Join-Path $PSScriptRoot ''PSAwake.psd1'') -Force'
-            '}'
-            ''
-            'Describe ''Sandbox Smoke'' {'
-            '    It ''Evaluates commands safely with mocked interop'' {'
-            '        Mock -ModuleName PSAwake Initialize-AwakeInterop {}'
-            '        Mock -ModuleName PSAwake Invoke-Win32SetExecutionState { return [uint32]2147483648 }'
-            '        Mock -ModuleName PSAwake Invoke-Win32GetSystemExecutionState { return [uint32]1 }'
-            '        Start-Awake -Until ''23:59'' -WhatIf'
-            '        $res = Invoke-WithAwake -Name ''Smoke'' -Quiet -ScriptBlock { ''ok'' }'
-            '        $res | Should -Be ''ok'''
-            '        $st = Get-AwakeStatus'
-            '        $st | Should -Not -BeNullOrEmpty'
-            '    }'
-            '}'
-        ) -join "`r`n"
-        Set-Content -LiteralPath (Join-Path $script:sandboxBuildDir 'PSAwake.Tests.ps1') -Value $dummyTests -Encoding UTF8
-    }
-
-    AfterAll {
-        if (Test-Path -LiteralPath $script:manifestPath) {
-            Remove-Module -Name PSAwake -Force -ErrorAction SilentlyContinue
-            if (Get-TypeData -TypeName 'PSAwake.Status') {
-                Remove-TypeData -TypeName 'PSAwake.Status' -ErrorAction SilentlyContinue
-            }
-            Import-Module -Name $script:manifestPath -Force
-        }
-    }
-
-    It 'Executes fast static path with -SkipTests -SkipPackage -PassThru' {
-        $fastResult = & $script:invokeBuildPath `
-            -WorkspacePath $script:sandboxBuildDir `
-            -SkipTests `
-            -SkipPackage `
-            -PassThru `
-            -InformationAction SilentlyContinue
-
-        $fastResult | Should -Not -BeNullOrEmpty
-        $fastResult.Succeeded | Should -BeTrue
-        $fastResult.CoveragePercent | Should -BeNullOrEmpty
-        ($fastResult.Gates | Where-Object { $_.Gate -eq '3. Pester' }).Status | Should -Be 'SKIPPED'
-    }
-
-    It 'Runs -FixEncoding -Format -Coverage -MinCoverage 10 -ShowMissed -PassThru against sandbox workspace' {
-        $sandboxTestPath = Join-Path $script:sandboxBuildDir 'PSAwake.Tests.ps1'
-        $rawSandboxTest = Get-Content -LiteralPath $sandboxTestPath -Raw
-        Set-Content -LiteralPath $sandboxTestPath -Value ($rawSandboxTest + "    `r`n") -Encoding UTF8
-
-        $buildResult = & $script:invokeBuildPath `
-            -WorkspacePath $script:sandboxBuildDir `
-            -FixEncoding `
-            -Format `
-            -Coverage `
-            -MinCoverage 10 `
-            -ShowMissed `
-            -Verbosity None `
-            -PassThru `
-            -InformationAction SilentlyContinue
-
-        $buildResult | Should -Not -BeNullOrEmpty
-        $buildResult.Succeeded | Should -BeTrue
-        $buildResult.CoveragePercent | Should -BeGreaterOrEqual 10
-        Test-Path -LiteralPath (Join-Path $script:sandboxBuildDir 'coverage-local.xml') | Should -BeTrue
-        Test-Path -LiteralPath (Join-Path $script:sandboxBuildDir 'dist\Install-PSAwake.ps1') | Should -BeTrue
-    }
-
-    It 'Throws when -Coverage falls below -MinCoverage target' {
-        {
-            & $script:invokeBuildPath `
-                -WorkspacePath $script:sandboxBuildDir `
-                -SkipPackage `
-                -Coverage `
-                -MinCoverage 100 `
-                -Verbosity None `
-                -InformationAction SilentlyContinue
-        } | Should -Throw '*below target*'
-    }
-}
-
-Describe '13. Extended Branch Coverage: Start-Awake, Merge Flags, Status, Completers & OnRemove' {
+Describe '12. Extended Branch Coverage: Start-Awake, Merge Flags, Status, Completers & OnRemove' {
     BeforeEach {
         Mock -ModuleName PSAwake Initialize-AwakeInterop {}
     }
@@ -859,5 +757,127 @@ Describe '13. Extended Branch Coverage: Start-Awake, Merge Flags, Status, Comple
                 $script:AwakeStack.Count | Should -Be 0
             }
         }
+    }
+}
+
+Describe '13. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
+    BeforeAll {
+        $script:invokeBuildPath = Join-Path $PSScriptRoot 'Invoke-Build.ps1'
+        $script:sandboxBuildDir = Join-Path $TestDrive 'SandboxRepo'
+        New-Item -Path $script:sandboxBuildDir -ItemType Directory -Force | Out-Null
+
+        $filesToCopy = @(
+            'PSAwake.psd1',
+            'PSAwake.psm1',
+            'PSAwake.Types.ps1xml',
+            'PSAwake.Format.ps1xml',
+            'PSScriptAnalyzerSettings.psd1',
+            'Build-PSAwakeInstaller.ps1',
+            'Invoke-Build.ps1',
+            'README.md',
+            'CHANGELOG.md'
+        )
+        foreach ($f in $filesToCopy) {
+            $src = Join-Path $PSScriptRoot $f
+            if (Test-Path -LiteralPath $src -PathType Leaf) {
+                Copy-Item -LiteralPath $src -Destination $script:sandboxBuildDir -Force
+            }
+        }
+
+        $dummyTests = @(
+            '#Requires -Version 5.1'
+            'BeforeAll {'
+            '    Remove-Module -Name PSAwake -Force -ErrorAction SilentlyContinue'
+            '    if (Get-TypeData -TypeName ''PSAwake.Status'') {'
+            '        Remove-TypeData -TypeName ''PSAwake.Status'' -ErrorAction SilentlyContinue'
+            '    }'
+            '    Import-Module (Join-Path $PSScriptRoot ''PSAwake.psd1'') -Force'
+            '}'
+            ''
+            'Describe ''Sandbox Smoke'' {'
+            '    It ''Evaluates commands safely with mocked interop'' {'
+            '        Mock -ModuleName PSAwake Initialize-AwakeInterop {}'
+            '        Mock -ModuleName PSAwake Invoke-Win32SetExecutionState { return [uint32]2147483648 }'
+            '        Mock -ModuleName PSAwake Invoke-Win32GetSystemExecutionState { return [uint32]1 }'
+            '        Start-Awake -Until ''23:59'' -WhatIf'
+            '        $res = Invoke-WithAwake -Name ''Smoke'' -Quiet -ScriptBlock { ''ok'' }'
+            '        $res | Should -Be ''ok'''
+            '        $st = Get-AwakeStatus'
+            '        $st | Should -Not -BeNullOrEmpty'
+            '    }'
+            '}'
+        ) -join "`r`n"
+        Set-Content -LiteralPath (Join-Path $script:sandboxBuildDir 'PSAwake.Tests.ps1') -Value $dummyTests -Encoding UTF8
+    }
+
+    AfterAll {
+        if (Test-Path -LiteralPath $script:manifestPath) {
+            Remove-Module -Name PSAwake -Force -ErrorAction SilentlyContinue
+            if (Get-TypeData -TypeName 'PSAwake.Status') {
+                Remove-TypeData -TypeName 'PSAwake.Status' -ErrorAction SilentlyContinue
+            }
+            Import-Module -Name $script:manifestPath -Force
+        }
+    }
+
+    It 'Executes fast static path with -SkipTests -SkipPackage -PassThru' {
+        $fastResult = & $script:invokeBuildPath `
+            -WorkspacePath $script:sandboxBuildDir `
+            -SkipTests `
+            -SkipPackage `
+            -PassThru `
+            -InformationAction SilentlyContinue
+
+        $fastResult | Should -Not -BeNullOrEmpty
+        $fastResult.Succeeded | Should -BeTrue
+        $fastResult.CoveragePercent | Should -BeNullOrEmpty
+        ($fastResult.Gates | Where-Object { $_.Gate -eq '3. Pester' }).Status | Should -Be 'SKIPPED'
+    }
+
+    It 'Runs all 4 gates with -FixEncoding -Format -PassThru against sandbox workspace' {
+        $sandboxTestPath = Join-Path $script:sandboxBuildDir 'PSAwake.Tests.ps1'
+        $rawSandboxTest = Get-Content -LiteralPath $sandboxTestPath -Raw
+        Set-Content -LiteralPath $sandboxTestPath -Value ($rawSandboxTest + "    `r`n") -Encoding UTF8
+
+        $fullResult = & $script:invokeBuildPath `
+            -WorkspacePath $script:sandboxBuildDir `
+            -FixEncoding `
+            -Format `
+            -Verbosity None `
+            -PassThru `
+            -InformationAction SilentlyContinue
+
+        $fullResult | Should -Not -BeNullOrEmpty
+        $fullResult.Succeeded | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $script:sandboxBuildDir 'dist\Install-PSAwake.ps1') | Should -BeTrue
+    }
+
+    It 'Runs -Coverage -MinCoverage 10 -ShowMissed -PassThru against sandbox workspace' {
+        $buildResult = & $script:invokeBuildPath `
+            -WorkspacePath $script:sandboxBuildDir `
+            -SkipPackage `
+            -Coverage `
+            -MinCoverage 10 `
+            -ShowMissed `
+            -Verbosity None `
+            -PassThru `
+            -InformationAction SilentlyContinue
+
+        $buildResult | Should -Not -BeNullOrEmpty
+        $buildResult.Succeeded | Should -BeTrue
+        $buildResult.CoveragePercent | Should -BeGreaterOrEqual 10
+        Test-Path -LiteralPath (Join-Path $script:sandboxBuildDir 'coverage-local.xml') | Should -BeTrue
+    }
+
+    It 'Throws when -Coverage falls below -MinCoverage target' {
+        {
+            & $script:invokeBuildPath `
+                -WorkspacePath $script:sandboxBuildDir `
+                -SkipPackage `
+                -Coverage `
+                -MinCoverage 100 `
+                -Verbosity None `
+                -InformationAction SilentlyContinue
+        } | Should -Throw '*below target*'
     }
 }

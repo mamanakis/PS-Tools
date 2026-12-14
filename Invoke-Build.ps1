@@ -343,8 +343,18 @@ else {
         $coveragePercent = $covPct
         $gate3Detail     = "$($testResult.PassedCount)/$($testResult.TotalCount) passed | $covPct% coverage"
 
-        if ($ShowMissed -and $null -ne $cc -and $cc.MissedCommands) {
-            $missedText = $cc.MissedCommands |
+        $missedList = if ($null -ne $cc -and $null -ne $cc.PSObject.Properties['CommandsMissed']) {
+            $cc.CommandsMissed
+        }
+        elseif ($null -ne $cc -and $null -ne $cc.PSObject.Properties['MissedCommands']) {
+            $cc.MissedCommands
+        }
+        else {
+            $null
+        }
+
+        if ($ShowMissed -and $missedList) {
+            $missedText = $missedList |
                 Format-Table -Property File, Function, Line, Command -AutoSize |
                 Out-String
             Write-Information -MessageData $missedText -Tags 'Build' -InformationAction Continue

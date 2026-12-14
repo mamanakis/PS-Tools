@@ -1,4 +1,4 @@
-﻿@{
+@{
     # Script module file associated with this manifest
     RootModule           = 'PSAwake.psm1'
 

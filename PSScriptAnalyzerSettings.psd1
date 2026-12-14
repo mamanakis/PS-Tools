@@ -1,4 +1,4 @@
-﻿@{
+@{
     # Fail CI on Errors and Warnings
     Severity = @(
         'Error',

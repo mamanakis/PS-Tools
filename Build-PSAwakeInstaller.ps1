@@ -1,4 +1,4 @@
-﻿#Requires -Version 5.1
+#Requires -Version 5.1
 <#
 .SYNOPSIS
     Compiles Install-PSAwake.ps1 directly from PSAwake repository source files.
