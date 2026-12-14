@@ -43,8 +43,12 @@ Describe '1. -WhatIf Safety & Secret Redaction' {
 
 Describe '2. Timed Operation & Single Win32 Acquisition' {
     BeforeEach {
+        $script:timedNow = [datetimeoffset]'2026-12-13T12:00:00+00:00'
         Mock -ModuleName PSAwake Initialize-AwakeInterop {}
-        Mock -ModuleName PSAwake Start-Sleep {}
+        Mock -ModuleName PSAwake Get-AwakeNow { return $script:timedNow }
+        Mock -ModuleName PSAwake Start-Sleep {
+            $script:timedNow = $script:timedNow.AddSeconds(3)
+        }
         Mock -ModuleName PSAwake Write-Progress {}
     }
 
@@ -147,7 +151,7 @@ Describe '4. Nested Invoke-WithAwake Composability' {
 Describe '5 & 6. -Until Time-Only vs. Full Timestamp Semantics' {
     It 'Rolls time-only input to tomorrow if past, or keeps today if future' {
         InModuleScope PSAwake {
-            $refNow = [datetime]'2026-12-13 18:00:00'
+            $refNow = [datetimeoffset]'2026-12-13T18:00:00+00:00'
 
             $rolled = Resolve-AwakeUntil -Until '17:00' -Now $refNow
             $rolled.Date | Should -Be ([datetime]'2026-12-14').Date
@@ -547,8 +551,8 @@ Describe '12. Extended Branch Coverage: Start-Awake, Merge Flags, Status, Comple
 
     Context 'Start-Awake Countdown Progress, -Until, Indefinite Loop & Error Paths' {
         It 'Updates Write-Progress and completes cleanly during a timed countdown' {
-            $script:simulatedNow = [datetime]'2026-12-13 12:00:00'
-            Mock -ModuleName PSAwake Get-Date { return $script:simulatedNow }
+            $script:simulatedNow = [datetimeoffset]'2026-12-13T12:00:00+00:00'
+            Mock -ModuleName PSAwake Get-AwakeNow { return $script:simulatedNow }
             Mock -ModuleName PSAwake Start-Sleep {
                 $script:simulatedNow = $script:simulatedNow.AddSeconds(3)
             }
@@ -561,8 +565,8 @@ Describe '12. Extended Branch Coverage: Start-Awake, Merge Flags, Status, Comple
         }
 
         It 'Runs happy-path -Until countdown and rejects unparseable -Until strings' {
-            $script:untilNow = [datetime]'2026-12-13 16:59:58'
-            Mock -ModuleName PSAwake Get-Date { return $script:untilNow }
+            $script:untilNow = [datetimeoffset]'2026-12-13T16:59:58+00:00'
+            Mock -ModuleName PSAwake Get-AwakeNow { return $script:untilNow }
             Mock -ModuleName PSAwake Start-Sleep {
                 $script:untilNow = $script:untilNow.AddSeconds(5)
             }
@@ -598,8 +602,8 @@ Describe '12. Extended Branch Coverage: Start-Awake, Merge Flags, Status, Comple
             { Start-Awake -Seconds 1 -NoProgress -Quiet } | Should -Throw '*Failed to set Windows thread execution state*'
 
             $script:seq = 0
-            $script:clock = [datetime]'2026-12-13 10:00:00'
-            Mock -ModuleName PSAwake Get-Date { return $script:clock }
+            $script:clock = [datetimeoffset]'2026-12-13T10:00:00+00:00'
+            Mock -ModuleName PSAwake Get-AwakeNow { return $script:clock }
             Mock -ModuleName PSAwake Start-Sleep { $script:clock = $script:clock.AddSeconds(5) }
             Mock -ModuleName PSAwake Invoke-Win32SetExecutionState {
                 $script:seq++
@@ -760,7 +764,239 @@ Describe '12. Extended Branch Coverage: Start-Awake, Merge Flags, Status, Comple
     }
 }
 
-Describe '13. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
+Describe '13. Time, Timezone, DST, and Culture Edge Cases' {
+    Context 'Cross-Timezone Runner Independence' {
+        It 'Anchors time-only -Until to $Now date across offsets (<Label>)' -TestCases @(
+            @{ Label = 'UTC-7 (GitHub runner regression)'; NowIso = '2026-12-13T18:00:00-07:00'; ExpectedOffset = '-07:00' }
+            @{ Label = 'UTC+0'; NowIso = '2026-12-13T18:00:00+00:00'; ExpectedOffset = '00:00' }
+            @{ Label = 'UTC+5:30 (IST)'; NowIso = '2026-12-13T18:00:00+05:30'; ExpectedOffset = '05:30' }
+            @{ Label = 'UTC+14 (Line Islands)'; NowIso = '2026-12-13T18:00:00+14:00'; ExpectedOffset = '14:00' }
+        ) {
+            param($Label, $NowIso, $ExpectedOffset)
+            $null = $Label
+            InModuleScope PSAwake -Parameters @{ NowIso = $NowIso; ExpectedOffset = $ExpectedOffset } {
+                $refNow = [datetimeoffset]::Parse($NowIso, [System.Globalization.CultureInfo]::InvariantCulture)
+                $expectedSpan = [timespan]::Parse($ExpectedOffset, [System.Globalization.CultureInfo]::InvariantCulture)
+
+                $rolled = Resolve-AwakeUntil -Until '17:00' -Now $refNow
+                $rolled.Date   | Should -Be ([datetime]'2026-12-14').Date
+                $rolled.Hour   | Should -Be 17
+                $rolled.Offset | Should -Be $expectedSpan
+
+                $sameDay = Resolve-AwakeUntil -Until '21:30' -Now $refNow
+                $sameDay.Date   | Should -Be ([datetime]'2026-12-13').Date
+                $sameDay.Hour   | Should -Be 21
+                $sameDay.Minute | Should -Be 30
+                $sameDay.Offset | Should -Be $expectedSpan
+            }
+        }
+    }
+
+    Context 'Midnight, Millisecond, and Year-End Boundaries' {
+        It 'Handles 23:59:59.950 -> 00:00, exact midnight equality, and Dec 31 -> Jan 1 rollover' {
+            InModuleScope PSAwake {
+                $justBeforeMidnight = [datetimeoffset]'2026-12-13T23:59:59.950+00:00'
+                $nextMidnight = Resolve-AwakeUntil -Until '00:00' -Now $justBeforeMidnight
+                $nextMidnight | Should -Be ([datetimeoffset]'2026-12-14T00:00:00+00:00')
+                ($nextMidnight - $justBeforeMidnight).TotalMilliseconds | Should -Be 50
+
+                $exactMidnight = [datetimeoffset]'2026-12-14T00:00:00.000+00:00'
+                $rolledMidnight = Resolve-AwakeUntil -Until '00:00' -Now $exactMidnight
+                $rolledMidnight | Should -Be ([datetimeoffset]'2026-12-15T00:00:00+00:00')
+
+                $yearEnd = [datetimeoffset]'2026-12-31T23:45:00-07:00'
+                $newYear = Resolve-AwakeUntil -Until '00:15' -Now $yearEnd
+                $newYear | Should -Be ([datetimeoffset]'2027-01-01T00:15:00-07:00')
+            }
+        }
+    }
+
+    Context 'Leap Year and Invalid Calendar/Clock Values' {
+        It 'Rolls correctly across Feb 28/29 in leap and non-leap years' {
+            InModuleScope PSAwake {
+                $leapFeb28 = Resolve-AwakeUntil -Until '01:00' -Now ([datetimeoffset]'2028-02-28T23:00:00Z')
+                $leapFeb28.Date | Should -Be ([datetime]'2028-02-29').Date
+
+                $leapFeb29 = Resolve-AwakeUntil -Until '01:00' -Now ([datetimeoffset]'2028-02-29T23:00:00Z')
+                $leapFeb29.Date | Should -Be ([datetime]'2028-03-01').Date
+
+                $nonLeapFeb28 = Resolve-AwakeUntil -Until '01:00' -Now ([datetimeoffset]'2026-02-28T23:00:00Z')
+                $nonLeapFeb28.Date | Should -Be ([datetime]'2026-03-01').Date
+            }
+        }
+
+        It 'Rejects invalid calendar date and out-of-range clock strings with InvalidUntilFormat (<BadInput>)' -TestCases @(
+            @{ BadInput = '2026-02-29 12:00' }
+            @{ BadInput = '25:00' }
+            @{ BadInput = '13:30 PM' }
+        ) {
+            param($BadInput)
+            InModuleScope PSAwake -Parameters @{ BadInput = $BadInput } {
+                $err = $null
+                try {
+                    $null = Resolve-AwakeUntil -Until $BadInput -Now ([datetimeoffset]'2026-02-01T10:00:00Z')
+                }
+                catch {
+                    $err = $_
+                }
+                $err | Should -Not -BeNullOrEmpty
+                $err.FullyQualifiedErrorId | Should -Be 'InvalidUntilFormat'
+            }
+        }
+    }
+
+    Context 'ISO-8601 Explicit UTC (Z) and Numeric Offset (+/-HH:mm) Parsing' {
+        It 'Compares instants accurately across UTC and explicit offsets' {
+            InModuleScope PSAwake {
+                $refNow = [datetimeoffset]'2026-12-13T18:00:00-07:00'
+
+                $futureUtc = Resolve-AwakeUntil -Until '2026-12-14T02:00:00Z' -Now $refNow
+                ($futureUtc.UtcDateTime - $refNow.UtcDateTime).TotalHours | Should -Be 1
+                $futureUtc | Should -Be ([datetimeoffset]'2026-12-13T19:00:00-07:00')
+
+                $futureOffset = Resolve-AwakeUntil -Until '2026-12-14T07:30:00+05:30' -Now $refNow
+                ($futureOffset.UtcDateTime - $refNow.UtcDateTime).TotalHours | Should -Be 1
+                $futureOffset | Should -Be ([datetimeoffset]'2026-12-13T19:00:00-07:00')
+
+                $pastErr = $null
+                try {
+                    $null = Resolve-AwakeUntil -Until '2026-12-14T00:30:00Z' -Now $refNow
+                }
+                catch {
+                    $pastErr = $_
+                }
+                $pastErr | Should -Not -BeNullOrEmpty
+                $pastErr.FullyQualifiedErrorId | Should -Be 'PastUntilTimestamp'
+            }
+        }
+    }
+
+    Context 'DST Transitions (Mountain Standard Time)' -Skip:($env:OS -ne 'Windows_NT') {
+        It 'Rejects spring-forward gap times with InvalidDstUntilTime and preserves wall-clock hour across fall-back' {
+            InModuleScope PSAwake {
+                $mst = [System.TimeZoneInfo]::FindSystemTimeZoneById('Mountain Standard Time')
+
+                $gapErr = $null
+                try {
+                    $null = Resolve-AwakeUntil -Until '2026-03-08 02:30' -Now ([datetimeoffset]'2026-03-08T01:00:00-07:00') -TimeZone $mst
+                }
+                catch {
+                    $gapErr = $_
+                }
+                $gapErr | Should -Not -BeNullOrEmpty
+                $gapErr.FullyQualifiedErrorId | Should -Be 'InvalidDstUntilTime'
+
+                $timeOnlyGapErr = $null
+                try {
+                    $null = Resolve-AwakeUntil -Until '02:30' -Now ([datetimeoffset]'2026-03-08T01:30:00-07:00') -TimeZone $mst
+                }
+                catch {
+                    $timeOnlyGapErr = $_
+                }
+                $timeOnlyGapErr | Should -Not -BeNullOrEmpty
+                $timeOnlyGapErr.FullyQualifiedErrorId | Should -Be 'InvalidDstUntilTime'
+
+                $preFallBack = [datetimeoffset]'2026-10-31T18:00:00-06:00'
+                $nextDay5pm = Resolve-AwakeUntil -Until '17:00' -Now $preFallBack -TimeZone $mst
+                $nextDay5pm | Should -Be ([datetimeoffset]'2026-11-01T17:00:00-07:00')
+                $nextDay5pm.Hour   | Should -Be 17
+                $nextDay5pm.Offset | Should -Be ([timespan]::FromHours(-7))
+            }
+        }
+
+        It 'Keeps a 1-hour Start-Awake countdown accurate across a DST fall-back clock jump' {
+            # Sequence: 01:30 MDT (-06:00) -> 01:00 MST (-07:00, +30 real min) -> 01:30 MST (-07:00, +60 real min)
+            $script:dstTicks = @(
+                [datetimeoffset]'2026-11-01T01:30:00-06:00',
+                [datetimeoffset]'2026-11-01T01:00:00-07:00',
+                [datetimeoffset]'2026-11-01T01:30:00-07:00'
+            )
+            $script:dstIndex = 0
+            $script:sleepCount = 0
+
+            Mock -ModuleName PSAwake Initialize-AwakeInterop {}
+            Mock -ModuleName PSAwake Invoke-Win32SetExecutionState { return [uint32]2147483648 }
+            Mock -ModuleName PSAwake Get-AwakeNow { return $script:dstTicks[$script:dstIndex] }
+            Mock -ModuleName PSAwake Start-Sleep {
+                $script:sleepCount++
+                if ($script:dstIndex -lt ($script:dstTicks.Length - 1)) {
+                    $script:dstIndex++
+                }
+            }
+
+            Start-Awake -Hours 1 -NoProgress -Quiet
+
+            $script:sleepCount | Should -Be 2
+        }
+    }
+
+    Context 'Non-US Culture and Calendar Resilience' {
+        It 'Formats and parses deterministically under culture <CultureName>' -TestCases @(
+            @{ CultureName = 'en-GB' }
+            @{ CultureName = 'fi-FI' }
+            @{ CultureName = 'de-DE' }
+            @{ CultureName = 'ar-SA' }
+        ) {
+            param($CultureName)
+            $origCulture = [System.Threading.Thread]::CurrentThread.CurrentCulture
+            $origUiCulture = [System.Threading.Thread]::CurrentThread.CurrentUICulture
+            try {
+                $targetCulture = [System.Globalization.CultureInfo]::GetCultureInfo($CultureName)
+                [System.Threading.Thread]::CurrentThread.CurrentCulture = $targetCulture
+                [System.Threading.Thread]::CurrentThread.CurrentUICulture = $targetCulture
+
+                InModuleScope PSAwake {
+                    Format-AwakeDuration -Duration ([timespan]::new(1, 2, 3, 4)) | Should -Be '1d 02:03:04'
+
+                    $refNow = [datetimeoffset]'2026-12-13T12:00:00+00:00'
+                    $isoTarget = Resolve-AwakeUntil -Until '2027-02-01 17:00' -Now $refNow
+                    $isoTarget.Year  | Should -Be 2027
+                    $isoTarget.Month | Should -Be 2
+                    $isoTarget.Day   | Should -Be 1
+                    $isoTarget.Hour  | Should -Be 17
+
+                    $ampmTarget = Resolve-AwakeUntil -Until '5:30 PM' -Now $refNow
+                    $ampmTarget.Hour   | Should -Be 17
+                    $ampmTarget.Minute | Should -Be 30
+                }
+
+                $script:cultureClock = [datetimeoffset]'2026-12-13T12:00:00+00:00'
+                Mock -ModuleName PSAwake Initialize-AwakeInterop {}
+                Mock -ModuleName PSAwake Invoke-Win32SetExecutionState { return [uint32]2147483648 }
+                Mock -ModuleName PSAwake Get-AwakeNow { return $script:cultureClock }
+                Mock -ModuleName PSAwake Start-Sleep { $script:cultureClock = $script:cultureClock.AddSeconds(5) }
+
+                $cultureInfo = $null
+                Start-Awake -Seconds 2 -NoProgress -InformationAction SilentlyContinue -InformationVariable cultureInfo
+                $cultureInfo[0].MessageData | Should -Match '2026-12-13 12:00:02'
+
+                $statusObj = [PSCustomObject]@{
+                    PSTypeName        = 'PSAwake.Status'
+                    ProcessId         = $PID
+                    IsSessionActive   = $true
+                    NestingDepth      = 1
+                    SessionMode       = 'SystemOnly'
+                    SourceCommand     = 'Start-Awake'
+                    OperationName     = 'CultureCheck'
+                    StartedAt         = ([datetimeoffset]'2026-12-13T12:00:00+00:00').LocalDateTime
+                    TargetEndTime     = ([datetimeoffset]'2026-12-14T14:00:00+00:00').LocalDateTime
+                    Remaining         = [timespan]::FromHours(26)
+                    OSSystemRequired  = $true
+                    OSDisplayRequired = $false
+                    OSAwayMode        = $false
+                }
+
+                $statusObj.RemainingFormatted | Should -Be '1d 02:00:00'
+            }
+            finally {
+                [System.Threading.Thread]::CurrentThread.CurrentCulture = $origCulture
+                [System.Threading.Thread]::CurrentThread.CurrentUICulture = $origUiCulture
+            }
+        }
+    }
+}
+
+Describe '14. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
     BeforeAll {
         $script:invokeBuildPath = Join-Path $PSScriptRoot 'Invoke-Build.ps1'
         $script:sandboxBuildDir = Join-Path $TestDrive 'SandboxRepo'

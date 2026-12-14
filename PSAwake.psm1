@@ -79,6 +79,13 @@ function Invoke-Win32GetSystemExecutionState {
     return $sysFlags
 }
 
+function Get-AwakeNow {
+    [CmdletBinding()]
+    [OutputType([datetimeoffset])]
+    param()
+    return [datetimeoffset]::Now
+}
+
 function Format-AwakeDuration {
     [CmdletBinding()]
     [OutputType([string])]
@@ -94,15 +101,16 @@ function Format-AwakeDuration {
         $Duration = [timespan]::Zero
     }
 
+    $inv = [System.Globalization.CultureInfo]::InvariantCulture
     $timePart = if ($IncludeMilliseconds) {
-        '{0:hh\:mm\:ss\.ff}' -f $Duration
+        [string]::Format($inv, '{0:hh\:mm\:ss\.ff}', $Duration)
     }
     else {
-        '{0:hh\:mm\:ss}' -f $Duration
+        [string]::Format($inv, '{0:hh\:mm\:ss}', $Duration)
     }
 
     if ($Duration.Days -ge 1) {
-        return ('{0}d {1}' -f $Duration.Days, $timePart)
+        return [string]::Format($inv, '{0}d {1}', $Duration.Days, $timePart)
     }
 
     return $timePart
@@ -110,23 +118,129 @@ function Format-AwakeDuration {
 
 function Resolve-AwakeUntil {
     [CmdletBinding()]
-    [OutputType([datetime])]
+    [OutputType([datetimeoffset])]
     param(
         [Parameter(Mandatory = $true)]
         [string]$Until,
 
         [Parameter()]
-        [datetime]$Now = (Get-Date)
+        [datetimeoffset]$Now = (Get-AwakeNow),
+
+        [Parameter()]
+        [System.TimeZoneInfo]$TimeZone = [System.TimeZoneInfo]::Local
     )
 
-    # Time-only pattern (e.g., "17:00", "09:30:15", "5:30 PM", "5pm")
-    $isTimeOnly = $Until -match '^\s*\d{1,2}(:\d{2}(:\d{2}(\.\d+)?)?\s*([AaPp][Mm])?|\s*[AaPp][Mm])\s*$'
+    $inv = [System.Globalization.CultureInfo]::InvariantCulture
+    $cur = [System.Globalization.CultureInfo]::CurrentCulture
+    $trimmed = $Until.Trim()
 
-    $parsed = [datetime]::MinValue
-    $styles = [System.Globalization.DateTimeStyles]::AssumeLocal
-    $ok = [datetime]::TryParse($Until, [System.Globalization.CultureInfo]::CurrentCulture, $styles, [ref]$parsed)
-    if (-not $ok) {
-        $ok = [datetime]::TryParse($Until, [System.Globalization.CultureInfo]::InvariantCulture, $styles, [ref]$parsed)
+    # Use explicit -TimeZone when supplied; otherwise align with $Now.Offset if it differs from host Local
+    $effectiveTz = $TimeZone
+    if (-not $PSBoundParameters.ContainsKey('TimeZone')) {
+        $localOffsetAtNow = [System.TimeZoneInfo]::Local.GetUtcOffset($Now.DateTime)
+        if ($Now.Offset -ne $localOffsetAtNow) {
+            $effectiveTz = [System.TimeZoneInfo]::CreateCustomTimeZone(
+                'PSAwakeOffset', $Now.Offset, 'PSAwakeOffset', 'PSAwakeOffset'
+            )
+        }
+    }
+
+    # Time-only pattern (e.g., "17:00", "00:00", "23:59:59", "5:30 PM", "5pm")
+    $isTimeOnly = $trimmed -match '^\d{1,2}(:\d{2}(:\d{2}(\.\d+)?)?\s*([AaPp][Mm])?|\s*[AaPp][Mm])$'
+
+    if ($isTimeOnly) {
+        $parsedTime = [datetime]::MinValue
+        $timeStyles = [System.Globalization.DateTimeStyles]::NoCurrentDateDefault
+        $ok = $true
+        if ($trimmed -match '(?i)[ap]m$' -and $trimmed -match '^(\d{1,2})') {
+            $hourVal = [int]$Matches[1]
+            if ($hourVal -lt 1 -or $hourVal -gt 12) {
+                $ok = $false
+            }
+        }
+        if ($ok) {
+            $ok = [datetime]::TryParse($trimmed, $inv, $timeStyles, [ref]$parsedTime)
+            if (-not $ok) {
+                $ok = [datetime]::TryParse($trimmed, $cur, $timeStyles, [ref]$parsedTime)
+            }
+        }
+
+        if (-not $ok) {
+            $ex = [System.ArgumentException]::new("Cannot parse -Until value '$Until' as a valid local time or timestamp.")
+            throw [System.Management.Automation.ErrorRecord]::new(
+                $ex, 'InvalidUntilFormat', [System.Management.Automation.ErrorCategory]::InvalidArgument, $Until
+            )
+        }
+
+        $timeOfDay = $parsedTime.TimeOfDay
+        $localCandidate = [datetime]::SpecifyKind($Now.Date.Add($timeOfDay), [System.DateTimeKind]::Unspecified)
+
+        if ($effectiveTz.IsInvalidTime($localCandidate)) {
+            $ex = [System.ArgumentException]::new(
+                "-Until time '$Until' falls inside a Daylight Saving Time spring-forward gap in '$($effectiveTz.Id)'."
+            )
+            throw [System.Management.Automation.ErrorRecord]::new(
+                $ex, 'InvalidDstUntilTime', [System.Management.Automation.ErrorCategory]::InvalidArgument, $Until
+            )
+        }
+
+        $candidateDto = [datetimeoffset]::new($localCandidate, $effectiveTz.GetUtcOffset($localCandidate))
+
+        if ($candidateDto -le $Now) {
+            $nextLocal = [datetime]::SpecifyKind($Now.Date.AddDays(1).Add($timeOfDay), [System.DateTimeKind]::Unspecified)
+            if ($effectiveTz.IsInvalidTime($nextLocal)) {
+                $ex = [System.ArgumentException]::new(
+                    "-Until time '$Until' falls inside a Daylight Saving Time spring-forward gap in '$($effectiveTz.Id)'."
+                )
+                throw [System.Management.Automation.ErrorRecord]::new(
+                    $ex, 'InvalidDstUntilTime', [System.Management.Automation.ErrorCategory]::InvalidArgument, $Until
+                )
+            }
+            $candidateDto = [datetimeoffset]::new($nextLocal, $effectiveTz.GetUtcOffset($nextLocal))
+        }
+
+        return $candidateDto
+    }
+
+    # Full date/time with explicit UTC ('Z') or numeric offset (+/-HH:mm)
+    $hasExplicitOffset = $trimmed -match '(?i)(Z|[+-]\d{2}:?\d{2})$'
+    if ($hasExplicitOffset) {
+        $parsedDto = [datetimeoffset]::MinValue
+        $dtoStyles = [System.Globalization.DateTimeStyles]::RoundtripKind
+        $ok = [datetimeoffset]::TryParse($trimmed, $inv, $dtoStyles, [ref]$parsedDto)
+        if (-not $ok) {
+            $ex = [System.ArgumentException]::new("Cannot parse -Until value '$Until' as a valid local time or timestamp.")
+            throw [System.Management.Automation.ErrorRecord]::new(
+                $ex, 'InvalidUntilFormat', [System.Management.Automation.ErrorCategory]::InvalidArgument, $Until
+            )
+        }
+
+        if ($parsedDto -le $Now) {
+            $ex = [System.ArgumentOutOfRangeException]::new(
+                'Until', $Until, "-Until timestamp '$Until' is in the past. Specify a future local date/time or a time-of-day string (e.g., '17:00')."
+            )
+            throw [System.Management.Automation.ErrorRecord]::new(
+                $ex, 'PastUntilTimestamp', [System.Management.Automation.ErrorCategory]::InvalidArgument, $Until
+            )
+        }
+
+        return $parsedDto.ToOffset($Now.Offset)
+    }
+
+    # Full date/time without explicit offset: prefer InvariantCulture for ISO YYYY-MM-DD prefixes
+    $parsedDt = [datetime]::MinValue
+    $dtStyles = [System.Globalization.DateTimeStyles]::None
+    if ($trimmed -match '^\d{4}-\d{2}-\d{2}') {
+        $ok = [datetime]::TryParse($trimmed, $inv, $dtStyles, [ref]$parsedDt)
+        if (-not $ok) {
+            $ok = [datetime]::TryParse($trimmed, $cur, $dtStyles, [ref]$parsedDt)
+        }
+    }
+    else {
+        $ok = [datetime]::TryParse($trimmed, $cur, $dtStyles, [ref]$parsedDt)
+        if (-not $ok) {
+            $ok = [datetime]::TryParse($trimmed, $inv, $dtStyles, [ref]$parsedDt)
+        }
     }
 
     if (-not $ok) {
@@ -136,40 +250,27 @@ function Resolve-AwakeUntil {
         )
     }
 
-    if ($isTimeOnly) {
-        $parsed = $Now.Date.Add($parsed.TimeOfDay)
+    $unspecifiedDt = [datetime]::SpecifyKind($parsedDt, [System.DateTimeKind]::Unspecified)
+    if ($effectiveTz.IsInvalidTime($unspecifiedDt)) {
+        $ex = [System.ArgumentException]::new(
+            "-Until timestamp '$Until' falls inside a Daylight Saving Time spring-forward gap in '$($effectiveTz.Id)'."
+        )
+        throw [System.Management.Automation.ErrorRecord]::new(
+            $ex, 'InvalidDstUntilTime', [System.Management.Automation.ErrorCategory]::InvalidArgument, $Until
+        )
     }
 
-    if ($parsed -le $Now) {
-        if ($isTimeOnly) {
-            $parsed = $parsed.AddDays(1)
-        }
-        else {
-            $ex = [System.ArgumentOutOfRangeException]::new(
-                'Until', $Until, "-Until timestamp '$Until' is in the past. Specify a future local date/time or a time-of-day string (e.g., '17:00')."
-            )
-            throw [System.Management.Automation.ErrorRecord]::new(
-                $ex, 'PastUntilTimestamp', [System.Management.Automation.ErrorCategory]::InvalidArgument, $Until
-            )
-        }
+    $resolvedDto = [datetimeoffset]::new($unspecifiedDt, $effectiveTz.GetUtcOffset($unspecifiedDt))
+    if ($resolvedDto -le $Now) {
+        $ex = [System.ArgumentOutOfRangeException]::new(
+            'Until', $Until, "-Until timestamp '$Until' is in the past. Specify a future local date/time or a time-of-day string (e.g., '17:00')."
+        )
+        throw [System.Management.Automation.ErrorRecord]::new(
+            $ex, 'PastUntilTimestamp', [System.Management.Automation.ErrorCategory]::InvalidArgument, $Until
+        )
     }
 
-
-    if ($parsed -le $Now) {
-        if ($isTimeOnly) {
-            $parsed = $parsed.AddDays(1)
-        }
-        else {
-            $ex = [System.ArgumentOutOfRangeException]::new(
-                'Until', $Until, "-Until timestamp '$Until' is in the past. Specify a future local date/time or a time-of-day string (e.g., '17:00')."
-            )
-            throw [System.Management.Automation.ErrorRecord]::new(
-                $ex, 'PastUntilTimestamp', [System.Management.Automation.ErrorCategory]::InvalidArgument, $Until
-            )
-        }
-    }
-
-    return $parsed
+    return $resolvedDto
 }
 
 function Resolve-AwakeFilePath {
@@ -246,7 +347,7 @@ function Enter-AwakeState {
         [string]$OperationName = $null,
 
         [Parameter()]
-        [Nullable[datetime]]$TargetEndTime = $null
+        [Nullable[datetimeoffset]]$TargetEndTime = $null
     )
 
     # 0x80000001 = Continuous + SystemRequired | 0x80000003 = Continuous + SystemRequired + DisplayRequired
@@ -286,6 +387,10 @@ function Enter-AwakeState {
         }
     }
 
+    $nowDto = Get-AwakeNow
+    $targetLocal = if ($null -ne $TargetEndTime) { $TargetEndTime.LocalDateTime } else { $null }
+    $targetUtc = if ($null -ne $TargetEndTime) { $TargetEndTime.UtcDateTime } else { $null }
+
     $isDisplayEffective = [bool]($effectiveFlags -band 0x00000002)
     $frame = [PSCustomObject]@{
         Id                = [guid]::NewGuid()
@@ -296,8 +401,10 @@ function Enter-AwakeState {
         Mode              = if ($isDisplayEffective) { 'System + Display' } else { 'SystemOnly' }
         SourceCommand     = $SourceCommand
         OperationName     = $OperationName
-        StartedAt         = Get-Date
-        TargetEndTime     = $TargetEndTime
+        StartedAt         = $nowDto.LocalDateTime
+        StartedAtUtc      = $nowDto.UtcDateTime
+        TargetEndTime     = $targetLocal
+        TargetEndTimeUtc  = $targetUtc
     }
 
     $script:AwakeStack.Push($frame)
@@ -383,7 +490,13 @@ function Get-AwakeStatus {
 
     $topFrame = if ($isActive) { $script:AwakeStack.Peek() } else { $null }
     $remaining = if ($isActive -and $null -ne $topFrame.TargetEndTime) {
-        $span = $topFrame.TargetEndTime - (Get-Date)
+        $endUtc = if ($null -ne $topFrame.PSObject.Properties['TargetEndTimeUtc'] -and $null -ne $topFrame.TargetEndTimeUtc) {
+            $topFrame.TargetEndTimeUtc
+        }
+        else {
+            $topFrame.TargetEndTime.ToUniversalTime()
+        }
+        $span = $endUtc - (Get-AwakeNow).UtcDateTime
         if ($span.TotalSeconds -gt 0) { [timespan]::FromSeconds([math]::Ceiling($span.TotalSeconds)) } else { [timespan]::Zero }
     }
     else {
@@ -479,7 +592,7 @@ function Start-Awake {
         [switch]$Quiet
     )
 
-    $now = Get-Date
+    $now = Get-AwakeNow
     $endTime = $null
 
     if ($PSCmdlet.ParameterSetName -eq 'Until') {
@@ -489,17 +602,18 @@ function Start-Awake {
         catch {
             $PSCmdlet.ThrowTerminatingError($_)
         }
-        $totalSeconds = [math]::Ceiling(($endTime - $now).TotalSeconds)
+        $totalSeconds = [math]::Ceiling(($endTime.UtcDateTime - $now.UtcDateTime).TotalSeconds)
     }
     else {
-        $totalSeconds = ([long]$Hours * 3600) + ([long]$Minutes * 60) + [long]$Seconds
+        $totalSeconds = ([long]$Hours * 3600L) + ([long]$Minutes * 60L) + [long]$Seconds
         if ($totalSeconds -gt 0) {
             $endTime = $now.AddSeconds($totalSeconds)
         }
     }
 
+    $inv = [System.Globalization.CultureInfo]::InvariantCulture
     $modeText = if ($DisplayOn) { 'System + Display' } else { 'System only (screen can sleep)' }
-    $targetDesc = if ($endTime) { "until $($endTime.ToString('yyyy-MM-dd HH:mm:ss'))" } else { 'indefinitely' }
+    $targetDesc = if ($null -ne $endTime) { "until $($endTime.ToString('yyyy-MM-dd HH:mm:ss', $inv))" } else { 'indefinitely' }
 
     if (-not $PSCmdlet.ShouldProcess("Windows Idle Power State ($modeText)", "Keep awake $targetDesc")) {
         return
@@ -516,18 +630,19 @@ function Start-Awake {
     $hasInfoPref = $PSBoundParameters.ContainsKey('InformationAction')
 
     try {
-        if ($endTime) {
-            Write-AwakeInfo -Message "Awake [$($frame.Mode)] until $($endTime.ToString('yyyy-MM-dd h:mm:ss tt')). Press Ctrl+C to cancel..." -Quiet $Quiet.IsPresent -RespectCallerPreference $hasInfoPref
+        if ($null -ne $endTime) {
+            $endUtc = $endTime.UtcDateTime
+            Write-AwakeInfo -Message "Awake [$($frame.Mode)] until $($endTime.ToString('yyyy-MM-dd HH:mm:ss', $inv)). Press Ctrl+C to cancel..." -Quiet $Quiet.IsPresent -RespectCallerPreference $hasInfoPref
 
-            while ((Get-Date) -lt $endTime) {
-                $remainingSpan = $endTime - (Get-Date)
+            while ((Get-AwakeNow).UtcDateTime -lt $endUtc) {
+                $remainingSpan = $endUtc - (Get-AwakeNow).UtcDateTime
                 $remainingSec = [math]::Max(0, [math]::Ceiling($remainingSpan.TotalSeconds))
 
                 if (-not $NoProgress -and $totalSeconds -gt 0) {
                     $elapsed = $totalSeconds - $remainingSec
                     $percent = [math]::Min(100, [math]::Max(0, [int](($elapsed / $totalSeconds) * 100)))
                     $fmtRem = Format-AwakeDuration -Duration $remainingSpan
-                    $status = "$fmtRem remaining (Ends $($endTime.ToString('h:mm:ss tt')))"
+                    $status = "$fmtRem remaining (Ends $($endTime.ToString('HH:mm:ss', $inv)))"
                     Write-Progress -Activity "Awake [$($frame.Mode)]" -Status $status -PercentComplete $percent
                 }
 
@@ -543,7 +658,7 @@ function Start-Awake {
         }
     }
     finally {
-        if (-not $NoProgress -and $endTime) {
+        if (-not $NoProgress -and $null -ne $endTime) {
             Write-Progress -Activity "Awake [$($frame.Mode)]" -Completed
         }
 
@@ -720,12 +835,13 @@ Register-ArgumentCompleter -CommandName @('Start-Awake', 'awake') -ParameterName
 Register-ArgumentCompleter -CommandName @('Start-Awake', 'awake') -ParameterName 'Until' -ScriptBlock {
     param($commandName, $parameterName, $wordToComplete)
     $null = $commandName, $parameterName
-    $now = Get-Date
+    $inv = [System.Globalization.CultureInfo]::InvariantCulture
+    $now = Get-AwakeNow
     $candidates = @(
         @{ Val = '12:00'; Tip = 'Noon local time (12:00 PM)' }
         @{ Val = '17:00'; Tip = 'End of workday local time (5:00 PM)' }
-        @{ Val = ($now.AddHours(1).ToString('HH:00')); Tip = 'Next hour mark' }
-        @{ Val = ($now.AddHours(2).ToString('HH:mm')); Tip = '2 hours from now' }
+        @{ Val = ($now.AddHours(1).ToString('HH:00', $inv)); Tip = 'Next hour mark' }
+        @{ Val = ($now.AddHours(2).ToString('HH:mm', $inv)); Tip = '2 hours from now' }
         @{ Val = '23:59'; Tip = 'End of day (11:59 PM)' }
     )
     foreach ($c in $candidates) {
