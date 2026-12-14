@@ -136,6 +136,25 @@ function Resolve-AwakeUntil {
         )
     }
 
+    if ($isTimeOnly) {
+        $parsed = $Now.Date.Add($parsed.TimeOfDay)
+    }
+
+    if ($parsed -le $Now) {
+        if ($isTimeOnly) {
+            $parsed = $parsed.AddDays(1)
+        }
+        else {
+            $ex = [System.ArgumentOutOfRangeException]::new(
+                'Until', $Until, "-Until timestamp '$Until' is in the past. Specify a future local date/time or a time-of-day string (e.g., '17:00')."
+            )
+            throw [System.Management.Automation.ErrorRecord]::new(
+                $ex, 'PastUntilTimestamp', [System.Management.Automation.ErrorCategory]::InvalidArgument, $Until
+            )
+        }
+    }
+
+
     if ($parsed -le $Now) {
         if ($isTimeOnly) {
             $parsed = $parsed.AddDays(1)
