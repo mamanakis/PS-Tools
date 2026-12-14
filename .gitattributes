@@ -14,3 +14,4 @@
 .gitignore     text eol=lf
 .gitattributes text eol=lf
 .editorconfig  text eol=lf
+.githooks/*    text eol=lf

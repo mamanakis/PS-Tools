@@ -12,7 +12,7 @@
     GUID                 = 'a4f8c9e2-7b31-4d9a-9c15-8e2f6b4019d3'
 
     # Author of this module
-    Author               = 'PSAwake Maintainer'
+    Author               = 'Michael Mamanakis'
 
     # Description of the functionality provided by this module
     Description          = 'Composable pure-PowerShell Win32 utility to prevent idle Windows sleep and display timeout.'

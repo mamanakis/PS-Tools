@@ -47,7 +47,7 @@ jobs:
 
           $modifiedFiles = [System.Collections.Generic.List[string]]::new()
 
-                    foreach ($relPath in $formatTargets) {
+          foreach ($relPath in $formatTargets) {
               $fullPath = Convert-Path -LiteralPath $relPath
               $rawBytes = [System.IO.File]::ReadAllBytes($fullPath)
 
@@ -224,3 +224,44 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
               throw "CI test/coverage check failed under $($env:MATRIX_SHELL)."
           }
+
+      - name: Upload Test & Coverage Artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pester-artifacts-${{ matrix.tag }}
+          path: |
+            test-results-${{ matrix.tag }}.xml
+            coverage-${{ matrix.tag }}.xml
+          retention-days: 14
+
+  package:
+    name: Build Offline Installer
+    needs: [ lint, test ]
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+
+      - name: Compile & Smoke-Test Install-PSAwake.ps1
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $artifact = .\Build-PSAwakeInstaller.ps1 -OutputPath .\dist\Install-PSAwake.ps1
+          Get-FileHash -LiteralPath $artifact.FullName -Algorithm SHA256 |
+              Select-Object -ExpandProperty Hash |
+              Out-File -FilePath .\dist\Install-PSAwake.ps1.sha256 -Encoding ascii
+
+          .\dist\Install-PSAwake.ps1 -AddPromptBadge -WhatIf
+          .\dist\Install-PSAwake.ps1 -Edition Core
+
+      - name: Upload Offline Installer Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: PSAwake-Offline-Installer
+          path: |
+            dist/Install-PSAwake.ps1
+            dist/Install-PSAwake.ps1.sha256
+          retention-days: 30

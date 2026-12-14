@@ -58,20 +58,7 @@
                 <PropertyName>NestingDepth</PropertyName>
               </TableColumnItem>
               <TableColumnItem>
-                <ScriptBlock>
-                  if (-not $_.IsSessionActive) {
-                      '-'
-                  }
-                  elseif ($null -eq $_.Remaining) {
-                      'Indefinite'
-                  }
-                  elseif ($_.Remaining.Days -ge 1) {
-                      '{0}d {1:hh\:mm\:ss}' -f $_.Remaining.Days, $_.Remaining
-                  }
-                  else {
-                      '{0:hh\:mm\:ss}' -f $_.Remaining
-                  }
-                </ScriptBlock>
+                <PropertyName>RemainingFormatted</PropertyName>
               </TableColumnItem>
               <TableColumnItem>
                 <PropertyName>OSSystemRequired</PropertyName>

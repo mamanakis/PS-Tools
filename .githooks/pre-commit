@@ -6,7 +6,7 @@ pwsh -NoLogo -NoProfile -NonInteractive -Command '
         if (-not (Test-Path -LiteralPath $rel)) { continue }
         $full   = Convert-Path -LiteralPath $rel
         $bytes  = [System.IO.File]::ReadAllBytes($full)
-        $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes -eq 0xBB -and $bytes -eq 0xBF)
+        $hasBom = ($bytes.Length -ge 3 -and [System.BitConverter]::ToString($bytes, 0, 3) -eq "EF-BB-BF")
         $orig   = ((Get-Content -LiteralPath $full -Raw) -replace "\r?\n", "`r`n").TrimEnd() + "`r`n"
         $fmt    = ((Invoke-Formatter -ScriptDefinition $orig -Settings .\PSScriptAnalyzerSettings.psd1) -replace "\r?\n", "`r`n").TrimEnd() + "`r`n"
         if ($fmt -cne $orig) {

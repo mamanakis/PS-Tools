@@ -720,11 +720,19 @@ Register-ArgumentCompleter -CommandName @('Start-Awake', 'awake') -ParameterName
 Register-ArgumentCompleter -CommandName @('Invoke-WithAwake', 'iawake') -ParameterName 'FilePath' -ScriptBlock {
     param($commandName, $parameterName, $wordToComplete)
     $null = $commandName, $parameterName
-    $search = if ($wordToComplete) { "$wordToComplete*" } else { '*' }
+    $cleanWord = if ($wordToComplete) { $wordToComplete.Trim('"', "'") } else { '' }
+    $search = if ($cleanWord) { "$cleanWord*" } else { '*' }
     Get-ChildItem -Path $search -ErrorAction SilentlyContinue |
         Where-Object { $_.PSIsContainer -or $_.Extension -in '.ps1', '.exe', '.bat', '.cmd' } |
         ForEach-Object {
-            $path = if ($_.PSIsContainer) { "$($_.Name)\" } else { ".\$($_.Name)" }
+            $rel = Resolve-Path -LiteralPath $_.FullName -Relative -ErrorAction SilentlyContinue
+            if (-not $rel) { $rel = ".\$($_.Name)" }
+            $path = if ($_.PSIsContainer) {
+                ($rel -replace '^\.\\', '') + '\'
+            }
+            else {
+                $rel
+            }
             $quoted = if ($path -match '\s') { "'$path'" } else { $path }
             [System.Management.Automation.CompletionResult]::new($quoted, $_.Name, 'ProviderItem', $_.FullName)
         }

@@ -62,7 +62,7 @@ Build (or download from CI artifacts) `Install-PSAwake.ps1` to deploy `PSAwake` 
 Place the runtime files (`PSAwake.psd1`, `PSAwake.psm1`, `PSAwake.Types.ps1xml`, `PSAwake.Format.ps1xml`) inside your user `Modules` path for zero-overhead lazy-loading:
 
 ```powershell
-\$modDir = Join-Path (\$env:PSModulePath -split ';' | Select-Object -First 1) 'PSAwake\2.0.0'
+$modDir = Join-Path ($env:PSModulePath -split ';' | Select-Object -First 1) 'PSAwake\2.0.0'
 New-Item -Path $modDir -ItemType Directory -Force
 Copy-Item .\PSAwake.psd1, .\PSAwake.psm1, .\PSAwake.Types.ps1xml, .\PSAwake.Format.ps1xml -Destination $modDir
 Import-Module PSAwake -Force
@@ -139,14 +139,14 @@ Using `-AddPromptBadge` with `Install-PSAwake.ps1` (or pasting the snippet below
 
 ```powershell
 if (-not (Test-Path Variable:\Global:__OriginalPrompt)) {
-    \$global:__OriginalPrompt = \$function:prompt
+    $global:__OriginalPrompt = $function:prompt
 }
 
 function global:prompt {
     try {
         $st = Get-AwakeStatus -ErrorAction SilentlyContinue
-        if (\$st -and \$st.PromptBadge) {
-            \$color = if (\$st.IsSessionActive) { 'Green' } else { 'DarkYellow' }
+        if ($st -and $st.PromptBadge) {
+            $color = if ($st.IsSessionActive) { 'Green' } else { 'DarkYellow' }
             Write-Host "$($st.PromptBadge) " -NoNewline -ForegroundColor $color
         }
     }
