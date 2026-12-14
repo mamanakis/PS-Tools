@@ -229,9 +229,8 @@ if (-not (Test-Path Variable:\Global:__OriginalPrompt)) {
 function global:prompt {
     try {
         `$st = Get-AwakeStatus -ErrorAction SilentlyContinue
-        if (`$st -and `$st.PromptBadge) {
-            `$color = if (`$st.IsSessionActive) { 'Green' } else { 'DarkYellow' }
-            Write-Host "`$(`$st.PromptBadge) " -NoNewline -ForegroundColor `$color
+        if (`$st -and `$st.IsSessionActive -and `$st.PromptBadge) {
+            Write-Host "`$(`$st.PromptBadge) " -NoNewline -ForegroundColor Green
         }
     }
     catch {}
