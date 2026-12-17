@@ -4,6 +4,23 @@ BeforeAll {
     $script:manifestPath = Join-Path $PSScriptRoot 'PSAwake.psd1'
     $script:formatPath = Join-Path $PSScriptRoot 'PSAwake.Format.ps1xml'
     $script:typesPath = Join-Path $PSScriptRoot 'PSAwake.Types.ps1xml'
+
+    function Read-ManifestHashtable {
+        [CmdletBinding()]
+        [OutputType([hashtable])]
+        param (
+            [Parameter(Mandatory = $true)]
+            [string]$Path
+        )
+        $tokens = $null
+        $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tokens, [ref]$errors)
+        $null = $tokens
+        $null = $errors
+        $htAst = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.HashtableAst] }, $false)
+        return $htAst.SafeGetValue()
+    }
+
     Remove-Module -Name PSAwake -Force -ErrorAction SilentlyContinue
     if (Get-TypeData -TypeName 'PSAwake.Status') {
         Remove-TypeData -TypeName 'PSAwake.Status' -ErrorAction SilentlyContinue
@@ -236,7 +253,7 @@ Describe '10. Module Manifest & Format.ps1xml Validation' {
             $manifest.ExportedAliases.Keys     | Should -HaveCount 4
 
             # Verify rawpsd1 contains no '*' wildcards that degrade PowerShell auto-discovery
-            $rawData = Import-PowerShellDataFile -LiteralPath $script:manifestPath
+            $rawData = Read-ManifestHashtable -Path $script:manifestPath
             $rawData.FunctionsToExport | Should -Not -Contain '*'
             $rawData.AliasesToExport   | Should -Not -Contain '*'
             $rawData.CmdletsToExport   | Should -BeNullOrEmpty
@@ -335,7 +352,7 @@ Describe '10. Module Manifest & Format.ps1xml Validation' {
         It 'Parses as valid XML and registers PSAwake.Status TypeData via manifest' {
             { [xml](Get-Content -LiteralPath $script:typesPath -Raw -ErrorAction Stop) } | Should -Not -Throw
 
-            $rawData = Import-PowerShellDataFile -LiteralPath $script:manifestPath
+            $rawData = Read-ManifestHashtable -Path $script:manifestPath
             $rawData.TypesToProcess | Should -Contain 'PSAwake.Types.ps1xml'
 
             $typeData = Get-TypeData -TypeName 'PSAwake.Status'
@@ -439,7 +456,7 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
 
     Context 'Build Compilation & Static Verification' {
         It 'Compiles Install-PSAwake.ps1 as UTF-8 without BOM, valid AST, and matching ModuleVersion' {
-            $expectedVersion = (Import-PowerShellDataFile -LiteralPath $script:manifestPath).ModuleVersion
+            $expectedVersion = (Read-ManifestHashtable -Path $script:manifestPath).ModuleVersion
 
             $script:builtArtifact          | Should -Not -BeNullOrEmpty
             $script:builtArtifact.FullName | Should -Be $script:distInstaller
@@ -506,7 +523,7 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
             # Final installer output should be a live PSAwake.Status object
             $status.PSTypeNames | Should -Contain 'PSAwake.Status'
 
-            $ver = (Import-PowerShellDataFile -LiteralPath $script:manifestPath).ModuleVersion
+            $ver = (Read-ManifestHashtable -Path $script:manifestPath).ModuleVersion
             $desktopVerDir = Join-Path $script:fakeDocuments "WindowsPowerShell\Modules\PSAwake\$ver"
             $coreVerDir = Join-Path $script:fakeDocuments "PowerShell\Modules\PSAwake\$ver"
 
@@ -563,7 +580,7 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
 
         It 'Installs module files without importing PSAwake or running Get-AwakeStatus when -NoImport is specified' {
             $noImportDocs = Join-Path $script:sandboxRoot 'NoImportDocs'
-            $ver = (Import-PowerShellDataFile -LiteralPath $script:manifestPath).ModuleVersion
+            $ver = (Read-ManifestHashtable -Path $script:manifestPath).ModuleVersion
 
             Remove-Module -Name PSAwake -Force -ErrorAction SilentlyContinue
             if (Get-TypeData -TypeName 'PSAwake.Status') {
@@ -786,6 +803,7 @@ Describe '12. Extended Branch Coverage: Start-Awake, Merge Flags, Status, Comple
         }
 
         It 'Clears active stack and restores thread state during module OnRemove' -Skip:($env:OS -ne 'Windows_NT') {
+            Mock -ModuleName PSAwake Invoke-Win32SetExecutionState { return [uint32]2147483648 }
             InModuleScope PSAwake {
                 Initialize-AwakeInterop
                 $syntheticFrame = [PSCustomObject]@{

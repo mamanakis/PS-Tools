@@ -278,7 +278,14 @@ $promptEndMarker
 
                 [System.IO.File]::WriteAllText($destFile, $normalized, $utf8Bom)
 
-                $actualHash = (Get-FileHash -LiteralPath $destFile -Algorithm SHA256).Hash
+                $shaAlg = [System.Security.Cryptography.SHA256]::Create()
+                try {
+                    $fileBytes = [System.IO.File]::ReadAllBytes($destFile)
+                    $actualHash = ([System.BitConverter]::ToString($shaAlg.ComputeHash($fileBytes))).Replace('-', '')
+                }
+                finally {
+                    $shaAlg.Dispose()
+                }
                 if ($actualHash -ne $entry.Sha256) {
                     throw "SHA-256 integrity mismatch for '$destFile'. Expected $($entry.Sha256), got $actualHash."
                 }
@@ -363,7 +370,14 @@ if ($outDir -and -not (Test-Path -LiteralPath $outDir)) {
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 [System.IO.File]::WriteAllText($OutputPath, $compiledNormalized, $utf8NoBom)
 $installerFile = Get-Item -LiteralPath $OutputPath
-$installerHash = (Get-FileHash -LiteralPath $installerFile.FullName -Algorithm SHA256).Hash
+$outSha256 = [System.Security.Cryptography.SHA256]::Create()
+try {
+    $outBytes = [System.IO.File]::ReadAllBytes($installerFile.FullName)
+    $installerHash = ([System.BitConverter]::ToString($outSha256.ComputeHash($outBytes))).Replace('-', '')
+}
+finally {
+    $outSha256.Dispose()
+}
 
 Write-Information "Built $($installerFile.FullName) (v$version | SHA-256: $installerHash)" -InformationAction Continue
 return $installerFile
