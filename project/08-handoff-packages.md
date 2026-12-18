@@ -1,10 +1,10 @@
 # 08 — Persisted Handoff Packages
 
 **Artifact ID:** HND-001  
-**Version:** v0.4  
+**Version:** v0.6  
 **Date:** 2026-12-17  
 **Primary Owner:** Project Manager (`project-manager`) & Originating Federated Roles  
-**Status:** Active — `PM-001` & `TEST-002` Completed  
+**Status:** Active — `DEC-003` Approved; `WP-003` In Progress  
 
 ---
 
@@ -18,7 +18,9 @@
 | `QR-001` | `project-planner`, `software-test-engineer` | `quality-reviewer` | VER-001, CHK-001, CHK-002, FND-001–FND-003 |
 | `PM-001` | `quality-reviewer` | `project-manager` (`mamanakis`) | DEC-001, DEC-002, ADR-001, FND-001 |
 | `TEST-002` | `project-manager` | `software-test-engineer` | TC-001, TC-002, ASM-003, FND-002, FND-003 |
-| `PLAN-002` | `project-manager` | `project-planner` | PLN-001, VER-001, OUT-001, OUT-002, WP-001, WP-002 |
+| `PLAN-002` | `project-manager` | `project-planner` | PLN-001, WP-003, DEP-003, IMP-002, RSK-004 |
+| `TEST-003` | `project-manager` | `software-test-engineer` | TC-001, TC-002, IMP-002, ASM-002 |
+| `PM-002` | `project-planner` | `project-manager` (`mamanakis`) | DEC-003, DEP-003, WP-003, RSK-004, FND-004 |
 
 ---
 
@@ -353,50 +355,150 @@ Escalate to `project-manager` or `mamanakis` if `validate_projectos.py` reports 
 
 ---
 
-## Handoff Package — `PLAN-002` (Staged)
+## Handoff Package — `PLAN-002` (Completed)
 
 **Handoff ID:** PLAN-002  
-**Title:** Plan Increment 2 backlog & scope after Increment 1 gate closure  
+**Title:** Reconcile `to-do.md` audit patches `#2`–`#8` & stage `WP-003` release hygiene  
 **From role:** `project-manager`  
 **To role:** `project-planner`  
-**Date / artifact baseline:** 2026-12-17; `GOV-001` v0.3, `PLN-001` v0.3, `VER-001` v0.4  
+**Date / artifact baseline:** 2026-12-17; `GOV-001` v0.3, `PLN-001` v0.3, `VER-001` v0.4, `to-do.md`  
 
 ### 1. Objective
-Define Increment 2 candidate work packages and dependency gates in `PLN-001` following closure of Increment 1 (`WP-001`, `WP-002`, `TC-001`, `TC-002`).
+Reconcile `PLN-001` with merged audit remediation patches `#2`–`#8` (`IMP-002`) and stage bounded work package `WP-003` + `DEP-003` for the remaining `to-do.md` items (`#1` branch consolidation and `#2` GitHub `release` environment creation).
 
 ### 2. Authoritative inputs
 | Artifact | Version/date | Relevant section | Purpose |
 |---|---|---|---|
 | `GOV-001` | v0.3 / 2026-12-17 | Sections 1–2 | Approved Increment 1 outcomes & owner (`mamanakis`) |
 | `PLN-001` | v0.3 / 2026-12-17 | Sections 1–4 | Current backlog & implementation baseline |
-| `VER-001` | v0.4 / 2026-12-17 | Sections 1–3 | Verified `TC-001` & `TC-002` evidence |
+| `to-do.md` | 2026-12-17 | All | Audit patches `#2`–`#8` & open release/branch tasks |
 
 ### 3. Confirmed facts
-- `DEC-001` and `DEC-002` are approved by `mamanakis` with `PSAwake` v2.1.0 as the sole Increment 1 deliverable.
-- `TC-001` and `TC-002` (both PowerShell 7 and Windows PowerShell 5.1) are verified.
+- Commit `6841cc4` merged `origin/fix/concurrent` into `projectOS/init` with patches `#2`–`#8` and the concurrent-runspace Pester test block (`#3`).
+- `to-do.md` items `#1` (branch consolidation) and `#2` (GitHub `release` environment) remain open human/admin actions.
 
 ### 4. Assumptions to validate
-- Increment 2 priorities will be confirmed with `mamanakis` before implementation begins.
+- `ASM-002`: Merged audit patches pass all 4 `Invoke-Build.ps1 -Coverage` gates on both PS 5.1 and PS 7.
 
 ### 5. Scope
-**Included:** Increment 2 work package scoping and dependency mapping in `project/06-backlog-and-increment-plan.md` (`PLN-001`).  
-**Excluded:** Modifying `PSAwake` v2.1.0 runtime code or self-approving Increment 2 scope.
+**Included:** Recording `IMP-002`, `DEP-003`, and `WP-003` in `PLN-001` v0.4.  
+**Excluded:** Running `git push` / `git merge` into `main` or modifying GitHub repository settings without `DEC-003` approval.
 
 ### 6. Required output
-Updated `project/06-backlog-and-increment-plan.md` (`PLN-001`) with Increment 2 work packages and any required `DEC-###` gates.
+Updated `project/06-backlog-and-increment-plan.md` (`PLN-001` v0.4) — **Completed**.
 
 ### 7. Acceptance criteria
 - `python project/tools/validate_projectos.py --root .` exits `0`.
-- Every proposed Increment 2 `WP-###` has bounded In/Out scope and testable acceptance criteria.
+- `WP-003` has bounded In/Out scope and testable acceptance criteria.
 
 ### 8. Constraints
 - Preserve `PSAwake` v2.1.0 runtime and public cmdlet contracts (`INT-002`–`INT-004`).
 
 ### 9. Risks and dependencies
-- Requires `mamanakis` disposition for any new Increment 2 scope (`DEC-###`).
+- `DEP-003` / `DEC-003` / `RSK-004`.
 
 ### 10. Escalation triggers
-Escalate to `project-manager` and `mamanakis` if Increment 2 proposals affect `PSAwake` v2.1.0 compatibility or require new architectural contracts.
+Escalate to `project-manager` and `mamanakis` if audit patches introduce regressions on PS 5.1 or PS 7.
 
 ### 11. Expected next handoff
-`project-manager` (`PM-002`) for Increment 2 scope decision or `systems-engineer` (`SE-002`) for requirements refinement.
+`software-test-engineer` (`TEST-003`) for dual-edition re-verification and `project-manager` (`PM-002`) for `DEC-003` disposition.
+
+---
+
+## Handoff Package — `TEST-003` (Completed)
+
+**Handoff ID:** TEST-003  
+**Title:** Re-verify `TC-001` & PS 5.1/7 `TC-002` after concurrent-runspace & audit patch merge  
+**From role:** `project-manager`  
+**To role:** `software-test-engineer`  
+**Date / artifact baseline:** 2026-12-17; `REQ-001` v0.3, `ARC-001` v0.4, `PLN-001` v0.4  
+
+### 1. Objective
+Verify that `PSAwake` v2.1.0 with merged audit patches `#2`–`#8` and the concurrent-runspace Pester test block passes `Invoke-Build.ps1 -Coverage` on both `pwsh` and `powershell.exe` 5.1 (`TC-002`) and that reconciled governance artifacts pass `validate_projectos.py` (`TC-001`).
+
+### 2. Authoritative inputs
+| Artifact | Version/date | Relevant section | Purpose |
+|---|---|---|---|
+| `REQ-001` | v0.3 / 2026-12-17 | Sections 2, 4 | Updated `RQ-005`–`RQ-008` |
+| `ARC-001` | v0.4 / 2026-12-17 | Sections 2–4 | Hardened `ADR-003` & `CMP-002`–`CMP-005` |
+
+### 3. Confirmed facts
+- `pwsh` passed all 4 gates: `64/64` tests, `88.7%` coverage, `0` warnings, `58.8 KB` installer.
+- `powershell.exe` (5.1) passed all 4 gates: `64/64` tests, `88.7%` coverage, `0` warnings, `58.8 KB` installer.
+
+### 4. Assumptions to validate
+- `ASM-002` re-validated after commit `6841cc4`.
+
+### 5. Scope
+**Included:** Executing `TC-001` and dual-edition `TC-002`, and recording results in `VER-001` v0.5.  
+**Excluded:** Modifying `PSAwake` runtime code or pushing branches to GitHub.
+
+### 6. Required output
+Updated `project/07-verification-evidence.md` (`VER-001` v0.5) — **Completed**.
+
+### 7. Acceptance criteria
+- `validate_projectos.py` exits `0` (`errors=0, warnings=0`).
+- `Invoke-Build.ps1 -Coverage` passes Gates 1–4 with `0` warnings and `>= 85%` coverage on both PS 5.1 and PS 7.
+
+### 8. Constraints
+- Do not mutate host OS power state.
+
+### 9. Risks and dependencies
+- `RSK-004` / `FND-004` (open release environment & branch consolidation).
+
+### 10. Escalation triggers
+Escalate if any concurrent-runspace test flakes or fails under PS 5.1 or PS 7.
+
+### 11. Expected next handoff
+`project-manager` (`PM-002`) for `DEC-003` disposition by `mamanakis`.
+
+---
+
+## Handoff Package — `PM-002` (In Progress — Current)
+
+**Handoff ID:** PM-002  
+**Title:** Execute `DEC-003` / `WP-003` (`to-do.md` `#1` branch merge & `#2` GitHub `release` environment)  
+**From role:** `project-planner`  
+**To role:** `project-manager` (`mamanakis`)  
+**Date / artifact baseline:** 2026-12-17; `DRL-001` v0.5, `PLN-001` v0.5, `VER-001` v0.6  
+
+### 1. Objective
+Obtain binding Human Project Owner (`mamanakis`) disposition on **`DEC-003`** to execute **`WP-003`**: (1) consolidate verified branch `projectOS/init` into `main` and prune merged `origin/fix/concurrent` (`to-do.md` `#1`), and (2) create the protected GitHub `release` environment with required reviewers under Settings -> Environments (`to-do.md` `#2`).
+
+### 2. Authoritative inputs
+| Artifact | Version/date | Relevant section | Purpose |
+|---|---|---|---|
+| `DRL-001` | v0.4 / 2026-12-17 | Sections 1, 3 | `DEC-003` options & `RSK-004` |
+| `PLN-001` | v0.4 / 2026-12-17 | Sections 2–4 | `DEP-003`, `WP-003`, `IMP-002` |
+| `VER-001` | v0.5 / 2026-12-17 | Sections 1–3 | Verified `64/64` (`88.7%`) PS 5.1/7 evidence & `FND-004` |
+
+### 3. Confirmed facts
+- `mamanakis` approved **`DEC-003` (Option A)** to execute `WP-003`.
+- All code and test items from `to-do.md` (patches `#2`–`#8` and `#3` concurrent-runspace Pester tests) are merged and verified on both PS 5.1 and PS 7 (`64/64`, `88.7%` coverage, `0` warnings).
+- `.github/workflows/release.yml` already specifies `environment: release`; `gh auth status` returned `403 Forbidden` (invalid keyring token), so `#2` requires `gh auth refresh` or manual setup in GitHub Settings -> Environments.
+
+### 4. Assumptions to validate
+- `mamanakis` has GitHub repository administrator permissions to create the `release` environment and merge into `main`.
+
+### 5. Scope
+**Included:** Recording `mamanakis` disposition on `DEC-003` and executing `WP-003` (branch consolidation + GitHub `release` environment creation).  
+**Excluded:** Unapproved `git push` / `git tag` operations or Increment 2 feature implementation.
+
+### 6. Required output
+Updated `DRL-001` (`DEC-003` disposition, `RSK-004` closed), `PLN-001` (`DEP-003` & `WP-003` closed), and `VER-001` (`FND-004` closed).
+
+### 7. Acceptance criteria
+- `DEC-003` disposition recorded by `mamanakis`.
+- `main` branch contains the verified `PSAwake` v2.1.0 + `projectOS` baseline and GitHub `release` environment has required reviewers configured.
+
+### 8. Constraints
+- No automated role may push to `main`, create release tags, or alter GitHub repository settings without explicit human approval.
+
+### 9. Risks and dependencies
+- `RSK-004`, `DEP-003`, `FND-004`.
+
+### 10. Escalation triggers
+Escalate to `mamanakis` if merge conflicts arise with `origin/no-display-line-when-not-awake` or if branch protection rules block fast-forward merge to `main`.
+
+### 11. Expected next handoff
+`project-planner` (`PLAN-003`) for Increment 2 backlog planning once `WP-003` is closed.

@@ -11,3 +11,6 @@ testResults*.xml
 Thumbs.db
 .aider*
 *.tmp.*
+
+# Development files
+to-do.md

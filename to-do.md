@@ -1,8 +1,8 @@
 Note: After pushing to GitHub, create a release environment under Settings → Environments with required reviewers so release.yml's environment: release gate is enforced.
 ## to-do
-#1 fix the branch
-#2 create release environment in github
-#3 add concurrent-runspace Pester test block
+#1 [IN PROGRESS -> DEC-003 Approved / WP-003 / PM-002] fix the branch (consolidating verified `projectOS/init` into `main` and pruning merged `origin/fix/concurrent`)
+#2 [OPEN -> DEC-003 Approved / WP-003 / RSK-004 / FND-004] create `release` environment in GitHub (Settings -> Environments -> `release` with required reviewers; blocked on `gh` CLI `403 Forbidden` invalid keyring token — complete in GitHub web UI or after `gh auth refresh`)
+#3 [DONE -> IMP-002 / TEST-003] add concurrent-runspace Pester test block (merged in `6841cc4`, verified `64/64` passed, `88.7%` coverage on both PS 5.1 & PS 7)
 
 ## Patches Applies
 #1 not included
