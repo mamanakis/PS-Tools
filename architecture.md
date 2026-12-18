@@ -230,9 +230,9 @@ flowchart TB
     end
 
     subgraph CI["GitHub Actions: ci.yml (push / PR / dispatch)"]
-        L["Job: lint (pwsh, contents: read)\nNon-mutating format check\nManifest + PSScriptAnalyzer 1.23.0"]
-        T7["Job: test (PowerShell 7)\nPester 5.7.1 | >=85% Cov\nUpload NUnit & JaCoCo"]
-        T5["Job: test (Windows PS 5.1)\nPester 5.7.1 | >=85% Cov\nUpload NUnit & JaCoCo"]
+        L["Job: lint (pwsh, contents: read)\nNon-mutating format check\nManifest + PSScriptAnalyzer 1.25.0"]
+        T7["Job: test (PowerShell 7)\nPester 6.3.0 | >=85% Cov\nUpload NUnit & JaCoCo"]
+        T5["Job: test (Windows PS 5.1)\nPester 6.3.0 | >=85% Cov\nUpload NUnit & JaCoCo"]
         P["Job: package (pwsh)\nBuild Install-PSAwake.ps1\nSHA-256 + Smoke Test\nUpload Artifact (30d)"]
         L --> T7
         L --> T5

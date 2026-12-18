@@ -117,7 +117,7 @@ This specification defines the functional, non-functional, interface, packaging,
   - `-WorkspacePath` (sandbox execution) and `-PassThru` (`PSAwake.BuildResult` object).
 
 ### FR-11: CI/CD & Automated GitHub Releases
-- **FR-11.1:** `.github\workflows\ci.yml` MUST trigger on push/PR to `main`/`master` and `workflow_dispatch` with `contents: read` permissions, SHA-pinned GitHub Actions, exact-pinned `PSScriptAnalyzer` (`1.23.0`) and `Pester` (`5.7.1`), and three sequential jobs on `windows-latest`:
+- **FR-11.1:** `.github\workflows\ci.yml` MUST trigger on push/PR to `main`/`master` and `workflow_dispatch` with `contents: read` permissions, SHA-pinned GitHub Actions, exact-pinned `PSScriptAnalyzer` (`1.25.0`) and `Pester` (`6.3.0`), and three sequential jobs on `windows-latest`:
   1. `lint`: Non-mutating formatting check via `Invoke-Formatter`, manifest validation, and `PSScriptAnalyzer`.
   2. `test`: Matrix across PowerShell 7 (`pwsh`) and Windows PowerShell 5.1 (`powershell`), enforcing `>= 85%` code coverage across `PSAwake.psm1`, `Build-PSAwakeInstaller.ps1`, and `Invoke-Build.ps1`, writing Markdown step summaries, and uploading NUnit + JaCoCo artifacts (14-day retention).
   3. `package`: Compile `dist\Install-PSAwake.ps1`, compute `.sha256`, smoke-test `-AddPromptBadge -WhatIf` and `-Edition Core`, and upload artifacts (30-day retention).

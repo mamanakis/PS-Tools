@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [2.2.0] - 2026-12-18
 
 ### Security
-- **CI/CD Hardening (`.github/workflows/ci.yml`, `.github/workflows/release.yml`):** Scoped PR `lint` job to `contents: read` with a non-mutating formatting check (removing auto-commit/push), pinned GitHub Actions to immutable commit SHAs, pinned `PSScriptAnalyzer` (`1.23.0`) and `Pester` (`5.7.1`) with `-RequiredVersion` (removing `-SkipPublisherCheck`), and added `environment: release` approval gating to the publish job.
+- **CI/CD Hardening (`.github/workflows/ci.yml`, `.github/workflows/release.yml`):** Scoped PR `lint` job to `contents: read` with a non-mutating formatting check (removing auto-commit/push), updated GitHub Actions to `@v7`, pinned `PSScriptAnalyzer` (`1.25.0` in CI / `1.25.0` in release) and `Pester` (`6.3.0`) with `-RequiredVersion` (removing `-SkipPublisherCheck`), and added `environment: release` approval gating to the publish job.
 
 ### Fixed
 - **Thread-Local Concurrent Runspace Safety (`PSAwake.psm1`):** Replaced the module-global stack with a per-thread `ConcurrentDictionary` (`$script:AwakeStacks`), enforced thread and frame-token ownership in `Exit-AwakeState` (`CrossThreadAwakeExit` / `InvalidAwakeFrameOwnership`), scoped `Module.OnRemove` to the executing thread, and added concurrent non-LIFO runspace Pester tests.

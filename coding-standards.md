@@ -136,7 +136,7 @@ CI and `Invoke-Build.ps1` fail on any `Error` or `Warning` finding across **46 e
 
 ## 7. Testing & Coverage Standards
 
-- **Framework:** Pester 5.0+ (CI pins exact version `5.7.1`, `PSScriptAnalyzer` `1.23.0`).
+- **Framework:** Pester 5.0+ (CI pins exact version `6.3.0`, `PSScriptAnalyzer` `1.25.0`).
 - **Coverage Target:** `>= 85%` across `PSAwake.psm1`, `Build-PSAwakeInstaller.ps1`, and `Invoke-Build.ps1`.
 - **Zero Side Effects:**
   - Tests MUST mock Win32 interop (`Initialize-AwakeInterop`, `Invoke-Win32SetExecutionState`, `Invoke-Win32GetSystemExecutionState`) so the host machine's power state is never altered.
