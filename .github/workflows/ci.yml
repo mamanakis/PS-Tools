@@ -177,6 +177,15 @@ jobs:
               }
 
               if ($result.FailedCount -gt 0) {
+                  foreach ($failedTest in $result.Failed) {
+                      Write-Host "FAILED: $($failedTest.ExpandedName)" -ForegroundColor Red
+                      Write-Host "  Message: $($failedTest.ErrorRecord.Exception.Message)" -ForegroundColor Red
+                      Write-Host "  At: $($failedTest.ErrorRecord.ScriptStackTrace)" -ForegroundColor Yellow
+                  }
+                  if ($env:GITHUB_STEP_SUMMARY) {
+                      $failedSummary = ($result.Failed | ForEach-Object { "- **$($_.ExpandedName)**: ``$($_.ErrorRecord.Exception.Message)``" }) -join "`n"
+                      "`n#### Failed Tests`n$failedSummary`n" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+                  }
                   Write-Error "Pester reported $($result.FailedCount) failed test(s) under $($env:MATRIX_SHELL)." -ErrorAction Continue
                   exit 1
               }
