@@ -10,7 +10,7 @@ flowchart LR
     subgraph PS["PowerShell Session (5.1 Desktop or 7+ Core)"]
         Pub["Public Cmdlets\nStart-Awake | Invoke-WithAwake | Get-AwakeStatus"]
         ETS["ETS & Formatting\nPSAwake.Types.ps1xml\nPSAwake.Format.ps1xml"]
-        Core["State & Time Engine\nAwakeStack | Resolve-AwakeUntil | Format-AwakeDuration"]
+        Core["State & Time Engine\nAwakeStacks | Resolve-AwakeUntil | Format-AwakeDuration"]
         Seams["Interop Mock Seams\nInitialize-AwakeInterop\nInvoke-Win32SetExecutionState\nInvoke-Win32GetSystemExecutionState"]
         Cs["Inline C# P/Invoke\nAwakeInterop.PowerManagement"]
     end
@@ -63,7 +63,7 @@ flowchart TB
         RAF["Resolve-AwakeFilePath"]
         FAD["Format-AwakeDuration"]
         WAI["Write-AwakeInfo"]
-        STK[("$script:AwakeStack\nStack&lt;PSCustomObject&gt;")]
+        STK[("$script:AwakeStacks\nConcurrentDictionary&lt;int, Stack&gt;")]
     end
 
     subgraph Seams["Testability & OS Seam Layer"]
@@ -230,9 +230,9 @@ flowchart TB
     end
 
     subgraph CI["GitHub Actions: ci.yml (push / PR / dispatch)"]
-        L["Job: lint (pwsh)\nAuto-format & commit\nManifest + PSScriptAnalyzer"]
-        T7["Job: test (PowerShell 7)\nPester 5.5+ | >=85% Cov\nUpload NUnit & JaCoCo"]
-        T5["Job: test (Windows PS 5.1)\nPester 5.5+ | >=85% Cov\nUpload NUnit & JaCoCo"]
+        L["Job: lint (pwsh, contents: read)\nNon-mutating format check\nManifest + PSScriptAnalyzer 1.23.0"]
+        T7["Job: test (PowerShell 7)\nPester 5.7.1 | >=85% Cov\nUpload NUnit & JaCoCo"]
+        T5["Job: test (Windows PS 5.1)\nPester 5.7.1 | >=85% Cov\nUpload NUnit & JaCoCo"]
         P["Job: package (pwsh)\nBuild Install-PSAwake.ps1\nSHA-256 + Smoke Test\nUpload Artifact (30d)"]
         L --> T7
         L --> T5
