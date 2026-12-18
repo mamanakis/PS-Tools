@@ -1,6 +1,6 @@
 # PSAwake — Complete User & Operations Guide
 
-This guide covers every cmdlet parameter, installer switch, stream/piping pattern, enterprise deployment workflow, and troubleshooting scenario for **PSAwake v2.1.0**.
+This guide covers every cmdlet parameter, installer switch, stream/piping pattern, enterprise deployment workflow, and troubleshooting scenario for **PSAwake v2.2.0**.
 
 ---
 
@@ -65,7 +65,7 @@ Reports active session locks and unprivileged OS-wide wake flags from `powrprof.
 | `-Edition` | `'All'` (default), `'Desktop'`, `'Core'` | Installs into Windows PowerShell 5.1, PowerShell 7+, or both. |
 | `-Scope` | `'CurrentUser'` (default), `'AllUsers'` | `AllUsers` installs under `Program Files` and requires an elevated Administrator session. |
 | `-DocumentsRoot` | User `MyDocuments` | Overrides the root directory for sandboxed or portable installs. |
-| `-AddPromptBadge` | `switch` | Idempotently inserts/updates the managed `# >>> PSAwake Prompt Indicator >>>` block in `$PROFILE`. |
+| `-AddPromptBadge` | `switch` | Idempotently inserts/updates the managed `# >>> PSAwake Prompt Indicator >>>` block in `$PROFILE` (only renders when a `PSAwake` command is active in the session). |
 | `-NoImport` | `switch` | Writes and SHA-256-verifies files without importing `PSAwake` or running `Get-AwakeStatus`. |
 | `-Uninstall` | `switch` | Removes module folders and strips only the managed `$PROFILE` block, preserving custom user lines. |
 | `-WhatIf` | `switch` | Previews all filesystem and profile changes without modifying disk. |
