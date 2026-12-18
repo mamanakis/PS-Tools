@@ -18,7 +18,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@7
+        uses: actions/checkout@v7
 
       - name: Install PSScriptAnalyzer
         shell: pwsh
@@ -102,7 +102,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@7
+        uses: actions/checkout@v7
 
       - name: Run Pester Suite & Enforce Coverage (${{ matrix.name }})
         shell: pwsh
@@ -208,7 +208,7 @@ jobs:
 
       - name: Upload Test & Coverage Artifacts
         if: always()
-        uses: actions/upload-artifact@7
+        uses: actions/upload-artifact@v7
         with:
           name: pester-artifacts-${{ matrix.tag }}
           path: |
@@ -222,7 +222,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@7
+        uses: actions/checkout@v7
 
       - name: Compile & Smoke-Test Install-PSAwake.ps1
         shell: pwsh
@@ -237,7 +237,7 @@ jobs:
           .\dist\Install-PSAwake.ps1 -Edition Core
 
       - name: Upload Offline Installer Artifact
-        uses: actions/upload-artifact@7
+        uses: actions/upload-artifact@v7
         with:
           name: PSAwake-Offline-Installer
           path: |
