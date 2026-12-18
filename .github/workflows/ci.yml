@@ -119,7 +119,7 @@ jobs:
           try {
               [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
               Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser -ErrorAction SilentlyContinue | Out-Null
-              $pesterVersion = [version]'5.7.1'
+              $pesterVersion = [version]'6.3.0'
               if (-not (Get-Module -Name Pester -ListAvailable | Where-Object { $_.Version -eq $pesterVersion })) {
                   Install-Module -Name Pester -RequiredVersion $pesterVersion.ToString() -Repository PSGallery -Scope CurrentUser -Force
               }
