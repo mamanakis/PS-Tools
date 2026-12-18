@@ -26,7 +26,7 @@ Compatible with both **Windows PowerShell 5.1 (`Desktop`)** and **PowerShell 7+ 
 
 ```text
 PSAwake/
-├── PSAwake.psd1                  # Module manifest (v2.1.0, PSData tags, lazy-load exports)
+├── PSAwake.psd1                  # Module manifest (v2.2.0, PSData tags, lazy-load exports)
 ├── PSAwake.psm1                  # Core module implementation & argument completers
 ├── PSAwake.Types.ps1xml          # ETS computed properties & Summary PropertySet
 ├── PSAwake.Format.ps1xml         # Compact Table and List views for PSAwake.Status
@@ -74,7 +74,7 @@ Build (or download from CI artifacts) `Install-PSAwake.ps1` to deploy `PSAwake` 
 Place the runtime files (`PSAwake.psd1`, `PSAwake.psm1`, `PSAwake.Types.ps1xml`, `PSAwake.Format.ps1xml`) inside your user `Modules` path for zero-overhead lazy-loading:
 
 ```powershell
-$modDir = Join-Path ($env:PSModulePath -split ';' | Select-Object -First 1) 'PSAwake\2.1.0'
+$modDir = Join-Path ($env:PSModulePath -split ';' | Select-Object -First 1) 'PSAwake\2.2.0'
 New-Item -Path $modDir -ItemType Directory -Force
 Copy-Item .\PSAwake.psd1, .\PSAwake.psm1, .\PSAwake.Types.ps1xml, .\PSAwake.Format.ps1xml -Destination $modDir
 Import-Module PSAwake -Force

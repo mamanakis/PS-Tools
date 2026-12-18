@@ -1,10 +1,10 @@
 # 08 — Persisted Handoff Packages
 
 **Artifact ID:** HND-001  
-**Version:** v0.6  
-**Date:** 2026-12-17  
+**Version:** v0.7  
+**Date:** 2026-12-18  
 **Primary Owner:** Project Manager (`project-manager`) & Originating Federated Roles  
-**Status:** Active — `DEC-003` Approved; `WP-003` In Progress  
+**Status:** Active — `WP-003` Complete; `WP-004` In Progress  
 
 ---
 
@@ -21,6 +21,7 @@
 | `PLAN-002` | `project-manager` | `project-planner` | PLN-001, WP-003, DEP-003, IMP-002, RSK-004 |
 | `TEST-003` | `project-manager` | `software-test-engineer` | TC-001, TC-002, IMP-002, ASM-002 |
 | `PM-002` | `project-planner` | `project-manager` (`mamanakis`) | DEC-003, DEP-003, WP-003, RSK-004, FND-004 |
+| `PM-003` | `project-planner` | `project-manager` (`mamanakis`) | WP-004, RQ-008, RSK-004, FND-004 |
 
 ---
 
@@ -454,7 +455,7 @@ Escalate if any concurrent-runspace test flakes or fails under PS 5.1 or PS 7.
 
 ---
 
-## Handoff Package — `PM-002` (In Progress — Current)
+## Handoff Package — `PM-002` (Completed)
 
 **Handoff ID:** PM-002  
 **Title:** Execute `DEC-003` / `WP-003` (`to-do.md` `#1` branch merge & `#2` GitHub `release` environment)  
@@ -501,4 +502,54 @@ Updated `DRL-001` (`DEC-003` disposition, `RSK-004` closed), `PLN-001` (`DEP-003
 Escalate to `mamanakis` if merge conflicts arise with `origin/no-display-line-when-not-awake` or if branch protection rules block fast-forward merge to `main`.
 
 ### 11. Expected next handoff
-`project-planner` (`PLAN-003`) for Increment 2 backlog planning once `WP-003` is closed.
+`project-manager` (`PM-003`) for `WP-004` (`v2.2.0` version bump and clean release staging branch).
+
+---
+
+## Handoff Package — `PM-003` (In Progress — Current)
+
+**Handoff ID:** PM-003  
+**Title:** Execute `WP-004` (`PSAwake` `v2.2.0` bump, gate verification, & clean release staging branch)  
+**From role:** `project-planner`  
+**To role:** `project-manager` (`mamanakis`)  
+**Date / artifact baseline:** 2026-12-18; `DRL-001` v0.6, `PLN-001` v0.6, `VER-001` v0.7  
+
+### 1. Objective
+Complete `to-do.md` `#4` (`WP-004`): bump `PSAwake` to `2.2.0`, verify `validate_projectos.py` and `Invoke-Build.ps1 -Coverage`, delete `no-display-line-when-not-awake` and `projectOS/init`, and create a clean release staging branch without `project/`.
+
+### 2. Authoritative inputs
+| Artifact | Version/date | Relevant section | Purpose |
+|---|---|---|---|
+| `PLN-001` | v0.6 / 2026-12-18 | Section 3 | `WP-004` bounded scope & acceptance criteria |
+| `to-do.md` | 2026-12-18 | `#4` | Release prep & branch cleanup checklist |
+| `ghEvidence.tmp.md` | 2026-12-18 | All | Confirmed `main` ruleset & `release` environment |
+
+### 3. Confirmed facts
+- `WP-003` (`to-do.md` `#1` and `#2`) is complete (`ghEvidence.tmp.md`).
+- `PSAwake.psd1` still declares `2.1.0` and must be added to chat before editing.
+
+### 4. Assumptions to validate
+- `ASM-002`: `PSAwake` v2.2.0 passes all 4 `Invoke-Build.ps1 -Coverage` gates on PS 5.1 and PS 7.
+
+### 5. Scope
+**Included:** Version bump to `2.2.0` in `PSAwake.psd1`, `PSAwake.Tests.ps1`, and `CHANGELOG.md`; gate verification; stale branch deletion; clean release staging branch without `project/`.  
+**Excluded:** New runtime feature changes to `PSAwake.psm1`.
+
+### 6. Required output
+Updated `PSAwake.psd1` (`2.2.0`), `PSAwake.Tests.ps1`, `CHANGELOG.md`, verified `TC-001`/`TC-002`, and clean release staging branch.
+
+### 7. Acceptance criteria
+- `validate_projectos.py` exits `0` (`errors=0, warnings=0`).
+- `Invoke-Build.ps1 -Coverage` passes Gates 1–4 on `2.2.0`.
+
+### 8. Constraints
+- Respect `main` branch ruleset `29454451` and `release` environment `v*` tag policy.
+
+### 9. Risks and dependencies
+- `PSAwake.psd1` must be added to the chat to propose the `2.2.0` edit.
+
+### 10. Escalation triggers
+Escalate to `mamanakis` if `Invoke-Build.ps1 -Coverage` fails or branch protection blocks cleanup.
+
+### 11. Expected next handoff
+`project-planner` (`PLAN-003`) for Increment 2 planning once `v2.2.0` is released.

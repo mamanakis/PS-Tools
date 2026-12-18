@@ -1,8 +1,8 @@
 # 03 — Decision, Assumption, and Risk Register
 
 **Artifact ID:** DRL-001  
-**Version:** v0.5  
-**Date:** 2026-12-17  
+**Version:** v0.6  
+**Date:** 2026-12-18  
 **Primary Owner:** Project Manager (`project-manager`)  
 **Status:** Active — `DEC-001`/`DEC-002`/`DEC-003` Approved (`mamanakis`)  
 
@@ -28,4 +28,4 @@
 | RSK-001 | Scope | If requirements lack testable criteria, downstream planning stalls. | Low | High | Enforce RTM & automated validation (`TC-001` / `TC-002`). | `systems-engineer` | Untestable `RQ-###` row | Mitigated |
 | RSK-002 | Governance | Starter templates in `project/04`–`07` drifted from `PSAwake` v2.1.0 specs. | Low | Medium | Reconciled `REQ-001`, `ARC-001`, `PLN-001`, `VER-001` to `v0.3`–`v0.5`. | `project-manager` | Any unmapped `FR-##` or `CMP-###` | **Closed** |
 | RSK-003 | Verification | Local Windows PowerShell 5.1 (`powershell.exe`) leg of `Invoke-Build.ps1` has not been executed locally in this session (only `pwsh` 7.x). | Medium | Medium | Run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Invoke-Build.ps1 -Coverage` or verify in CI (`ci.yml`). | `software-test-engineer` | PS 5.1 parity regression | **Closed (`FND-003` Verified)** |
-| RSK-004 | Release Operations | `.github/workflows/release.yml` enforces `environment: release`, which requires manual creation with required reviewers in GitHub Settings -> Environments before publishing a tagged release (`to-do.md` `#2`). | Medium | Medium | Track under `WP-003` / `DEC-003` and complete GitHub Environment setup before pushing release tags. | `mamanakis` | Release tag pushed before environment exists | **Open (`WP-003`)** |
+| RSK-004 | Release Operations | `.github/workflows/release.yml` enforces `environment: release`, which requires manual creation with required reviewers in GitHub Settings -> Environments before publishing a tagged release (`to-do.md` `#2`). | Medium | Medium | Track under `WP-003` / `DEC-003` and complete GitHub Environment setup before pushing release tags. | `mamanakis` | Release tag pushed before environment exists | **Closed (`release` env `31250424761` & `v*` tag policy verified)** |

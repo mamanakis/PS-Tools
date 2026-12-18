@@ -1,8 +1,9 @@
 Note: After pushing to GitHub, create a release environment under Settings → Environments with required reviewers so release.yml's environment: release gate is enforced.
 ## to-do
-#1 [IN PROGRESS -> DEC-003 Approved / WP-003 / PM-002] fix the branch (consolidating verified `projectOS/init` into `main` and pruning merged `origin/fix/concurrent`)
-#2 [OPEN -> DEC-003 Approved / WP-003 / RSK-004 / FND-004] create `release` environment in GitHub (Settings -> Environments -> `release` with required reviewers; blocked on `gh` CLI `403 Forbidden` invalid keyring token — complete in GitHub web UI or after `gh auth refresh`)
+#1 [DONE -> WP-003 / PM-002] deleted `origin/fix/concurrent` and merged `origin/no-display-line-when-not-awake` (`c7abfbf`)
+#2 [DONE -> WP-003 / PM-002 / RSK-004 / FND-004] created GitHub `release` environment (`id: 31250424761`) with `v*` tag policy and verified `main` ruleset `29454451` (`ghEvidence.tmp.md`)
 #3 [DONE -> IMP-002 / TEST-003] add concurrent-runspace Pester test block (merged in `6841cc4`, verified `64/64` passed, `88.7%` coverage on both PS 5.1 & PS 7)
+#4 [IN PROGRESS -> WP-004 / PM-003] bumped `PSAwake.psd1` to `2.2.0` and verified `validate_projectos.py` (`errors=0`) + dual-edition `Invoke-Build.ps1 -Coverage` (`64/64` passed, `88.7%` on PS 5.1 & PS 7); remaining: delete `no-display-line-when-not-awake` & `projectOS/init` and create clean release staging branch without `project/`
 
 ## Patches Applies
 #1 not included

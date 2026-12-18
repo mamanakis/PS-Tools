@@ -1,6 +1,6 @@
 # PSAwake — Complete User & Operations Guide
 
-This guide covers every cmdlet parameter, installer switch, stream/piping pattern, enterprise deployment workflow, and troubleshooting scenario for **PSAwake v2.1.0**.
+This guide covers every cmdlet parameter, installer switch, stream/piping pattern, enterprise deployment workflow, and troubleshooting scenario for **PSAwake v2.2.0**.
 
 ---
 
