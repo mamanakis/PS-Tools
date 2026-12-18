@@ -163,7 +163,9 @@ if ($FixEncoding) {
 if (-not (Get-Module -Name PSScriptAnalyzer -ListAvailable)) {
     throw 'PSScriptAnalyzer is not installed. Run: Install-Module PSScriptAnalyzer -Scope CurrentUser -Force'
 }
-Import-Module -Name PSScriptAnalyzer -Force
+if (-not (Get-Module -Name PSScriptAnalyzer)) {
+    Import-Module -Name PSScriptAnalyzer
+}
 
 # Optional Pre-Gate B: Auto-format indentation & trailing whitespace via Invoke-Formatter
 if ($Format) {
@@ -241,15 +243,34 @@ $lintTargets = @(
 $findings     = [System.Collections.Generic.List[object]]::new()
 $checkedCount = 0
 
-foreach ($relFile in $lintTargets) {
-    $fullFile = Join-Path $repoRoot $relFile
-    if (Test-Path -LiteralPath $fullFile -PathType Leaf) {
-        $checkedCount++
-        $res = Invoke-ScriptAnalyzer -Path $fullFile -Settings $settingsPath
-        foreach ($item in $res) {
-            $findings.Add($item)
+# Run Invoke-ScriptAnalyzer in an isolated runspace so host debugger/coverage hooks (e.g. Pester 6 on PS 5.1) cannot mutate enumerated state
+$psaRunner = [powershell]::Create()
+try {
+    $null = $psaRunner.AddCommand('Import-Module').AddParameter('Name', 'PSScriptAnalyzer').AddParameter('ErrorAction', 'Stop')
+    $null = $psaRunner.Invoke()
+    if ($psaRunner.HadErrors) {
+        throw $psaRunner.Streams.Error[0]
+    }
+
+    foreach ($relFile in $lintTargets) {
+        $fullFile = Join-Path $repoRoot $relFile
+        if (Test-Path -LiteralPath $fullFile -PathType Leaf) {
+            $checkedCount++
+            $psaRunner.Commands.Clear()
+            $psaRunner.Streams.Error.Clear()
+            $null = $psaRunner.AddCommand('Invoke-ScriptAnalyzer').AddParameter('Path', $fullFile).AddParameter('Settings', $settingsPath)
+            $res = $psaRunner.Invoke()
+            if ($psaRunner.HadErrors) {
+                throw $psaRunner.Streams.Error[0]
+            }
+            foreach ($item in $res) {
+                $findings.Add($item)
+            }
         }
     }
+}
+finally {
+    $psaRunner.Dispose()
 }
 
 $stepTimer.Stop()

@@ -14,7 +14,7 @@ Compatible with both **Windows PowerShell 5.1 (`Desktop`)** and **PowerShell 7+ 
 ## Key Features
 
 - **Official Win32 Interop (`kernel32.dll` & `powrprof.dll`):** Uses `SetThreadExecutionState` and `CallNtPowerInformation`—never synthetic keystrokes (`SendKeys`) or mouse jigglers that interfere with active windows or trigger endpoint security alerts.
-- **Composable & Nesting-Safe:** Tracks thread execution states on an internal stack, merges stronger outer flags (such as `DisplayRequired`), and restores the exact prior Win32 state in `finally` blocks.
+- **Composable & Thread-Safe:** Tracks thread execution states on per-thread stacks (safe across concurrent runspaces), merges stronger outer flags (such as `DisplayRequired`), enforces frame ownership, and restores the exact prior Win32 state in `finally` blocks.
 - **Transcript & Secret Safe:** Evaluates `-WhatIf` / `ShouldProcess` before loading native types and uses safe labels (`-Name`) so raw `ScriptBlock` secrets never leak into logs.
 - **Unprivileged OS-Wide Status (`Get-AwakeStatus`):** Queries `powrprof.dll` without elevation to report both active session locks and system-wide wake requests across all open terminals and apps.
 - **Extended Type System & Custom Views:** Includes `.Types.ps1xml` computed properties (`PromptBadge`, `RemainingFormatted`, `Elapsed`, `IsAnyAwake`) and `.Format.ps1xml` compact Table/List views.
@@ -26,7 +26,7 @@ Compatible with both **Windows PowerShell 5.1 (`Desktop`)** and **PowerShell 7+ 
 
 ```text
 PSAwake/
-├── PSAwake.psd1                  # Module manifest (v2.1.0, PSData tags, lazy-load exports)
+├── PSAwake.psd1                  # Module manifest (v2.2.0, PSData tags, lazy-load exports)
 ├── PSAwake.psm1                  # Core module implementation & argument completers
 ├── PSAwake.Types.ps1xml          # ETS computed properties & Summary PropertySet
 ├── PSAwake.Format.ps1xml         # Compact Table and List views for PSAwake.Status
@@ -74,7 +74,7 @@ Build (or download from CI artifacts) `Install-PSAwake.ps1` to deploy `PSAwake` 
 Place the runtime files (`PSAwake.psd1`, `PSAwake.psm1`, `PSAwake.Types.ps1xml`, `PSAwake.Format.ps1xml`) inside your user `Modules` path for zero-overhead lazy-loading:
 
 ```powershell
-$modDir = Join-Path ($env:PSModulePath -split ';' | Select-Object -First 1) 'PSAwake\2.1.0'
+$modDir = Join-Path ($env:PSModulePath -split ';' | Select-Object -First 1) 'PSAwake\2.2.0'
 New-Item -Path $modDir -ItemType Directory -Force
 Copy-Item .\PSAwake.psd1, .\PSAwake.psm1, .\PSAwake.Types.ps1xml, .\PSAwake.Format.ps1xml -Destination $modDir
 Import-Module PSAwake -Force
@@ -87,7 +87,7 @@ Import-Module PSAwake -Force
 | Command | Aliases | Purpose |
 |---|---|---|
 | `Start-Awake` | `awake` | Keeps Windows awake indefinitely, for a duration, or until a local target time. |
-| `Invoke-WithAwake` | `iawake` | Wraps a `{ ScriptBlock }` or `.ps1`/`.exe`/`.cmd`/`.bat` file and restores prior state on exit. |
+| `Invoke-WithAwake` | `iawake` | Wraps a `{ ScriptBlock }` or `.ps1`/`.exe`/`.cmd`/`.bat`/`.com` file and restores prior state on exit. |
 | `Get-AwakeStatus` | `awakestatus`, `gawake` | Reports session nesting depth, computed ETS properties, and OS-wide `powrprof.dll` flags. |
 
 ---
@@ -147,7 +147,7 @@ if ((awakestatus).IsAnyAwake) {
 
 ## Optional `$PROFILE` Prompt Indicator
 
-Using `-AddPromptBadge` with `Install-PSAwake.ps1` (or pasting the snippet below into `$PROFILE`) displays `[AWAKE]` / `[AWAKE+DISP]` (green) when the current session holds a lock, or `[OS:AWAKE]` / `[OS:AWAKE+DISP]` (amber) when *another* terminal or app is keeping Windows awake:
+Using `-AddPromptBadge` with `Install-PSAwake.ps1` (or pasting the snippet below into `$PROFILE`) displays `[AWAKE]` / `[AWAKE+DISP]` (green) only when a `PSAwake` command is currently active in the session, and otherwise leaves the default prompt unchanged:
 
 ```powershell
 if (-not (Test-Path Variable:\Global:__OriginalPrompt)) {
@@ -157,9 +157,8 @@ if (-not (Test-Path Variable:\Global:__OriginalPrompt)) {
 function global:prompt {
     try {
         $st = Get-AwakeStatus -ErrorAction SilentlyContinue
-        if ($st -and $st.PromptBadge) {
-            $color = if ($st.IsSessionActive) { 'Green' } else { 'DarkYellow' }
-            Write-Host "$($st.PromptBadge) " -NoNewline -ForegroundColor $color
+        if ($st -and $st.IsSessionActive -and $st.PromptBadge) {
+            Write-Host "$($st.PromptBadge) " -NoNewline -ForegroundColor Green
         }
     }
     catch {}

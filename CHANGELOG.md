@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-18
+
+### Security
+- **CI/CD Hardening (`.github/workflows/ci.yml`, `.github/workflows/release.yml`):** Scoped PR `lint` job to `contents: read` with a non-mutating formatting check (removing auto-commit/push), updated GitHub Actions to `@v7`, pinned `PSScriptAnalyzer` (`1.25.0` in CI / `1.25.0` in release) and `Pester` (`6.3.0`) with `-RequiredVersion` (removing `-SkipPublisherCheck`), and added `environment: release` approval gating to the publish job.
+
+### Fixed
+- **Thread-Local Concurrent Runspace Safety (`PSAwake.psm1`):** Replaced the module-global stack with a per-thread `ConcurrentDictionary` (`$script:AwakeStacks`), enforced thread and frame-token ownership in `Exit-AwakeState` (`CrossThreadAwakeExit` / `InvalidAwakeFrameOwnership`), scoped `Module.OnRemove` to the executing thread, and added concurrent non-LIFO runspace Pester tests.
+- **Merge-Failure Rollback (`PSAwake.psm1`):** Added best-effort rollback to `PreviousRawState` when re-applying merged external thread execution flags fails before throwing `MergeExecutionStateFailed`.
+- **Explicit Timezone `-Until` Date Resolution (`PSAwake.psm1`):** Derived time-only `-Until` calendar dates from `[System.TimeZoneInfo]::ConvertTime($Now, $effectiveTz)` instead of `$Now.Date` to handle cross-date UTC/local boundaries accurately.
+- **Transactional Offline Installer (`Build-PSAwakeInstaller.ps1`):** Staged installation into a unique `.staging-*` directory and verified all SHA-256 hashes and `Test-ModuleManifest` before swapping into the final version path (with `.backup-*` rollback on failure).
+- **`.com` File Support (`PSAwake.psm1`):** Added `.com` to `Invoke-WithAwake -FilePath` allowed extensions, help, and tab-completion to match documentation.
+- **`Get-AwakeStatus -Quiet` Contract (`PSAwake.psm1`):** Aligned `-Quiet` to return `[bool]$isActive` (current session lock only), matching the specification and user guide.
+
 ## [2.1.0] - 2026-12-13
 
 ### Added
@@ -50,7 +63,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial `PSAwake` module release featuring `Start-Awake` (`awake`), `Invoke-WithAwake` (`iawake`), strongly typed C# `[Flags] uint` `ExecutionState` interop, and argument tab-completers.
 
-[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/mamanakis/PS-Tools/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/mamanakis/PS-Tools/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/mamanakis/PS-Tools/releases/tag/v2.0.0
 [1.1.0]: https://github.com/mamanakis/PS-Tools/releases/tag/v1.1.0
