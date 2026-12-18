@@ -552,6 +552,7 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
 
             $profileText = Get-Content -LiteralPath $coreProfilePath -Raw
             $profileText | Should -Match 'CUSTOM_USER_SETTING = "KeepMe"'
+            $profileText | Should -Match '\$st -and \$st\.IsSessionActive -and \$st\.PromptBadge'
             ([regex]::Matches($profileText, '# >>> PSAwake Prompt Indicator >>>')).Count | Should -Be 1
         }
 

@@ -147,7 +147,7 @@ if ((awakestatus).IsAnyAwake) {
 
 ## Optional `$PROFILE` Prompt Indicator
 
-Using `-AddPromptBadge` with `Install-PSAwake.ps1` (or pasting the snippet below into `$PROFILE`) displays `[AWAKE]` / `[AWAKE+DISP]` (green) when the current session holds a lock, or `[OS:AWAKE]` / `[OS:AWAKE+DISP]` (amber) when *another* terminal or app is keeping Windows awake:
+Using `-AddPromptBadge` with `Install-PSAwake.ps1` (or pasting the snippet below into `$PROFILE`) displays `[AWAKE]` / `[AWAKE+DISP]` (green) only when a `PSAwake` command is currently active in the session, and otherwise leaves the default prompt unchanged:
 
 ```powershell
 if (-not (Test-Path Variable:\Global:__OriginalPrompt)) {
@@ -157,9 +157,8 @@ if (-not (Test-Path Variable:\Global:__OriginalPrompt)) {
 function global:prompt {
     try {
         $st = Get-AwakeStatus -ErrorAction SilentlyContinue
-        if ($st -and $st.PromptBadge) {
-            $color = if ($st.IsSessionActive) { 'Green' } else { 'DarkYellow' }
-            Write-Host "$($st.PromptBadge) " -NoNewline -ForegroundColor $color
+        if ($st -and $st.IsSessionActive -and $st.PromptBadge) {
+            Write-Host "$($st.PromptBadge) " -NoNewline -ForegroundColor Green
         }
     }
     catch {}
