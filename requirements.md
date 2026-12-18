@@ -52,15 +52,15 @@ This specification defines the functional, non-functional, interface, packaging,
 - **FR-03.6:** Terminating exceptions thrown by the workload MUST propagate unchanged to the caller. Even if state restoration fails under `$ErrorActionPreference = 'Stop'`, the cleanup failure MUST NOT mask the primary workload exception.
 - **FR-03.7:** During `-WhatIf` and stream-6 logging, `Invoke-WithAwake` MUST use `-Name` (or filename for `-FilePath`, or a generic label) and MUST NEVER echo raw `ScriptBlock` source text into host output or PowerShell transcripts.
 
-### FR-04: Composable & Nesting-Safe State Stack
-- **FR-04.1:** Active wake locks in the current PowerShell session/thread MUST be tracked on a module-scoped LIFO stack (`$script:AwakeStack`).
-- **FR-04.2:** Nested calls (e.g., `Invoke-WithAwake` inside `Invoke-WithAwake -DisplayOn`) MUST merge flags via bitwise OR so an inner System-only lock NEVER downgrades an outer `DisplayRequired` lock.
-- **FR-04.3:** When `$script:AwakeStack` is empty and a pre-existing non-PSAwake thread execution state (e.g., `ES_CONTINUOUS | ES_DISPLAY_REQUIRED = 0x80000002`) is returned by `SetThreadExecutionState`, `Enter-AwakeState` MUST detect and re-apply the merged flags (`0x80000003`) while saving the original `PreviousRawState` (`0x80000002`) for restoration on exit.
+### FR-04: Composable & Thread-Safe State Stack
+- **FR-04.1:** Active wake locks MUST be tracked on per-thread LIFO stacks keyed by `CurrentManagedThreadId` (`$script:AwakeStacks`), enforcing thread and frame-token ownership in `Exit-AwakeState` (`CrossThreadAwakeExit` / `InvalidAwakeFrameOwnership`).
+- **FR-04.2:** Nested calls on the same thread (e.g., `Invoke-WithAwake` inside `Invoke-WithAwake -DisplayOn`) MUST merge flags via bitwise OR so an inner System-only lock NEVER downgrades an outer `DisplayRequired` lock.
+- **FR-04.3:** When the current thread's stack is empty and a pre-existing non-PSAwake thread execution state (e.g., `ES_CONTINUOUS | ES_DISPLAY_REQUIRED = 0x80000002`) is returned by `SetThreadExecutionState`, `Enter-AwakeState` MUST detect and re-apply the merged flags (`0x80000003`) while saving the original `PreviousRawState` (`0x80000002`) for restoration on exit.
 - **FR-04.4:** If `SetThreadExecutionState` returns `0` during acquisition, merge, or restoration:
   - Acquisition failure throws terminating error (`SetExecutionStateFailed`).
-  - Merge failure throws terminating error (`MergeExecutionStateFailed`).
+  - Merge failure attempts best-effort rollback to `PreviousRawState` before throwing terminating error (`MergeExecutionStateFailed`).
   - Restoration failure emits a non-terminating error (`RestoreExecutionStateFailed`) without masking workload exceptions.
-- **FR-04.5:** Module unload (`$MyInvocation.MyCommand.ScriptBlock.Module.OnRemove`) MUST perform best-effort restoration of the baseline thread state and clear `$script:AwakeStack`.
+- **FR-04.5:** Module unload (`$MyInvocation.MyCommand.ScriptBlock.Module.OnRemove`) MUST perform best-effort restoration of the executing thread's baseline state and remove only that thread's stack entry.
 
 ### FR-05: Unprivileged Status Inspection (`Get-AwakeStatus` / Aliases `awakestatus`, `gawake`)
 - **FR-05.1:** `Get-AwakeStatus` MUST return a `[PSCustomObject]` with `PSTypeName = 'PSAwake.Status'` containing 12 base properties:
@@ -71,7 +71,7 @@ This specification defines the functional, non-functional, interface, packaging,
 - **FR-05.5:** `Get-AwakeStatus` MUST declare `[OutputType('PSAwake.Status', [bool])]`.
 
 ### FR-06: Time, Timezone, DST, ISO-8601 & Culture Resilience
-- **FR-06.1:** Time-only `-Until` inputs (e.g., `17:00`, `21:30`, `5:30 PM`, `00:00`) MUST anchor to `$Now.Date` in the reference timezone/offset. If the resulting instant is `<= $Now`, it MUST roll forward by 1 calendar day (preserving wall-clock hour across DST fall-back and handling leap years and Dec 31 -> Jan 1 rollovers).
+- **FR-06.1:** Time-only `-Until` inputs (e.g., `17:00`, `21:30`, `5:30 PM`, `00:00`) MUST anchor to the calendar date of `[System.TimeZoneInfo]::ConvertTime($Now, $effectiveTz)` in the effective timezone/offset. If the resulting instant is `<= $Now`, it MUST roll forward by 1 calendar day (preserving wall-clock hour across DST fall-back and handling leap years and Dec 31 -> Jan 1 rollovers).
 - **FR-06.2:** Full date/time `-Until` inputs (e.g., `2020-01-01 17:00`, `2026-12-14T02:00:00Z`, `2026-12-14T07:30:00+05:30`) MUST NOT roll forward; if `<= $Now`, they MUST throw `PastUntilTimestamp`.
 - **FR-06.3:** Unparseable strings, invalid calendar dates (e.g., `2026-02-29`), or out-of-range clocks (`25:00`, `13:30 PM`) MUST throw `InvalidUntilFormat`.
 - **FR-06.4:** Non-existent DST spring-forward gap times (e.g., `2026-03-08 02:30` in `Mountain Standard Time`) MUST throw `InvalidDstUntilTime`.
@@ -103,7 +103,7 @@ This specification defines the functional, non-functional, interface, packaging,
   - `-NoImport` (installs files without importing or calling `Get-AwakeStatus`)
   - `-Uninstall` (removes module directories and cleans only the managed `$PROFILE` block)
   - `-WhatIf` / `-Confirm` (`SupportsShouldProcess = $true`)
-- **FR-09.3:** Installed module files MUST be written as UTF-8 with BOM (CRLF) and verified against their embedded SHA-256 hashes on disk.
+- **FR-09.3:** Installed module files MUST be staged transactionally in a unique `.staging-*` directory as UTF-8 with BOM (CRLF), verified against their embedded SHA-256 hashes and `Test-ModuleManifest`, and then swapped into the final version path (with `.backup-*` rollback on failure).
 - **FR-09.4:** `Install-PSAwake.ps1` MUST execute its body inside an isolated `& { ... }` scriptblock so dot-sourcing or `irm ... | iex` never leaks internal variables (`$files`, `$targets`, `$moduleVersion`) or modifies caller `$ErrorActionPreference`.
 
 ### FR-10: Local Build & Quality Gate Orchestrator (`Invoke-Build.ps1`)
@@ -117,13 +117,13 @@ This specification defines the functional, non-functional, interface, packaging,
   - `-WorkspacePath` (sandbox execution) and `-PassThru` (`PSAwake.BuildResult` object).
 
 ### FR-11: CI/CD & Automated GitHub Releases
-- **FR-11.1:** `.github\workflows\ci.yml` MUST trigger on push/PR to `main`/`master` and `workflow_dispatch` with three sequential jobs on `windows-latest`:
-  1. `lint`: Auto-format & commit indentation fixes (on push or same-repo PR), validate manifest, run `PSScriptAnalyzer`.
-  2. `test`: Matrix across PowerShell 7 (`pwsh`) and Windows PowerShell 5.1 (`powershell`), running Pester 5.5+, enforcing `>= 85%` code coverage across `PSAwake.psm1`, `Build-PSAwakeInstaller.ps1`, and `Invoke-Build.ps1`, writing Markdown step summaries, and uploading NUnit + JaCoCo artifacts (14-day retention).
+- **FR-11.1:** `.github\workflows\ci.yml` MUST trigger on push/PR to `main`/`master` and `workflow_dispatch` with `contents: read` permissions, SHA-pinned GitHub Actions, exact-pinned `PSScriptAnalyzer` (`1.23.0`) and `Pester` (`5.7.1`), and three sequential jobs on `windows-latest`:
+  1. `lint`: Non-mutating formatting check via `Invoke-Formatter`, manifest validation, and `PSScriptAnalyzer`.
+  2. `test`: Matrix across PowerShell 7 (`pwsh`) and Windows PowerShell 5.1 (`powershell`), enforcing `>= 85%` code coverage across `PSAwake.psm1`, `Build-PSAwakeInstaller.ps1`, and `Invoke-Build.ps1`, writing Markdown step summaries, and uploading NUnit + JaCoCo artifacts (14-day retention).
   3. `package`: Compile `dist\Install-PSAwake.ps1`, compute `.sha256`, smoke-test `-AddPromptBadge -WhatIf` and `-Edition Core`, and upload artifacts (30-day retention).
-- **FR-11.2:** `.github\workflows\release.yml` MUST trigger on `v*` Git tags with two jobs:
-  1. `verify`: Enforce SemVer tag (`vX.Y.Z` or `vX.Y.Z-prerelease`) matches `PSAwake.psd1` `ModuleVersion`, run `PSScriptAnalyzer` (on Core leg), and run Pester across both PowerShell 7 and Windows PowerShell 5.1.
-  2. `publish`: Compile & smoke-test `Install-PSAwake.ps1`, package versioned `PSAwake-<tag>.zip` (`PSAwake/<Version>/*`), generate `SHA256SUMS.txt`, extract matching `CHANGELOG.md` section, and idempotently create or update the GitHub Release via `gh release`.
+- **FR-11.2:** `.github\workflows\release.yml` MUST trigger on `v*` Git tags with SHA-pinned Actions and two jobs:
+  1. `verify`: Enforce SemVer tag (`vX.Y.Z` or `vX.Y.Z-prerelease`) matches `PSAwake.psd1` `ModuleVersion`, run pinned `PSScriptAnalyzer` (on Core leg), and run pinned `Pester` across both PowerShell 7 and Windows PowerShell 5.1.
+  2. `publish` (`environment: release`, `contents: write`): Compile & smoke-test `Install-PSAwake.ps1`, package versioned `PSAwake-<tag>.zip` (`PSAwake/<Version>/*`), generate `SHA256SUMS.txt`, extract matching `CHANGELOG.md` section, and idempotently create or update the GitHub Release via `gh release`.
 
 ---
 
@@ -151,7 +151,9 @@ This specification defines the functional, non-functional, interface, packaging,
 | `PastUntilTimestamp` | `Resolve-AwakeUntil` | Terminating | Full date/time `-Until` is `<= $Now` |
 | `InvalidDstUntilTime` | `Resolve-AwakeUntil` | Terminating | `-Until` falls inside a DST spring-forward invalid gap |
 | `SetExecutionStateFailed` | `Enter-AwakeState` | Terminating | Initial `SetThreadExecutionState` returns `0` |
-| `MergeExecutionStateFailed` | `Enter-AwakeState` | Terminating | Re-applying merged external thread flags returns `0` |
+| `MergeExecutionStateFailed` | `Enter-AwakeState` | Terminating | Re-applying merged external thread flags returns `0` (after best-effort rollback) |
+| `CrossThreadAwakeExit` | `Exit-AwakeState` | Terminating | Exiting a wake-lock frame from a thread other than its owner |
+| `InvalidAwakeFrameOwnership` | `Exit-AwakeState` | Terminating | Exiting a wake-lock frame that is not the active top frame on the thread |
 | `RestoreExecutionStateFailed` | `Exit-AwakeState` | Non-Terminating | Restoring `PreviousRawState` returns `0` |
 
 ---

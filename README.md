@@ -14,7 +14,7 @@ Compatible with both **Windows PowerShell 5.1 (`Desktop`)** and **PowerShell 7+ 
 ## Key Features
 
 - **Official Win32 Interop (`kernel32.dll` & `powrprof.dll`):** Uses `SetThreadExecutionState` and `CallNtPowerInformation`—never synthetic keystrokes (`SendKeys`) or mouse jigglers that interfere with active windows or trigger endpoint security alerts.
-- **Composable & Nesting-Safe:** Tracks thread execution states on an internal stack, merges stronger outer flags (such as `DisplayRequired`), and restores the exact prior Win32 state in `finally` blocks.
+- **Composable & Thread-Safe:** Tracks thread execution states on per-thread stacks (safe across concurrent runspaces), merges stronger outer flags (such as `DisplayRequired`), enforces frame ownership, and restores the exact prior Win32 state in `finally` blocks.
 - **Transcript & Secret Safe:** Evaluates `-WhatIf` / `ShouldProcess` before loading native types and uses safe labels (`-Name`) so raw `ScriptBlock` secrets never leak into logs.
 - **Unprivileged OS-Wide Status (`Get-AwakeStatus`):** Queries `powrprof.dll` without elevation to report both active session locks and system-wide wake requests across all open terminals and apps.
 - **Extended Type System & Custom Views:** Includes `.Types.ps1xml` computed properties (`PromptBadge`, `RemainingFormatted`, `Elapsed`, `IsAnyAwake`) and `.Format.ps1xml` compact Table/List views.
@@ -87,7 +87,7 @@ Import-Module PSAwake -Force
 | Command | Aliases | Purpose |
 |---|---|---|
 | `Start-Awake` | `awake` | Keeps Windows awake indefinitely, for a duration, or until a local target time. |
-| `Invoke-WithAwake` | `iawake` | Wraps a `{ ScriptBlock }` or `.ps1`/`.exe`/`.cmd`/`.bat` file and restores prior state on exit. |
+| `Invoke-WithAwake` | `iawake` | Wraps a `{ ScriptBlock }` or `.ps1`/`.exe`/`.cmd`/`.bat`/`.com` file and restores prior state on exit. |
 | `Get-AwakeStatus` | `awakestatus`, `gawake` | Reports session nesting depth, computed ETS properties, and OS-wide `powrprof.dll` flags. |
 
 ---

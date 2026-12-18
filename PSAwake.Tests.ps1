@@ -217,6 +217,15 @@ Describe '8. Strict -FilePath Validation' {
         $res = Invoke-WithAwake -FilePath $goodScript -ArgumentList 99 -Quiet
         $res | Should -Be 'Result:99'
     }
+
+    It 'Accepts .com files in Resolve-AwakeFilePath' {
+        $comFile = Join-Path $TestDrive 'legacy.com'
+        Set-Content -LiteralPath $comFile -Value 'dummy'
+
+        InModuleScope PSAwake -Parameters @{ ComFile = $comFile } {
+            Resolve-AwakeFilePath -FilePath $ComFile | Should -Be $ComFile
+        }
+    }
 }
 
 Describe '9. Stream Suppression & Native $LASTEXITCODE Preservation' {
@@ -646,6 +655,7 @@ Describe '12. Extended Branch Coverage: Start-Awake, Merge Flags, Status, Comple
 
         It 'Executes indefinite loop and restores prior state in finally when interrupted' {
             $script:stateCalls = [System.Collections.Generic.List[uint32]]::new()
+            Mock -ModuleName PSAwake Invoke-Win32GetSystemExecutionState { return [uint32]0 }
             Mock -ModuleName PSAwake Invoke-Win32SetExecutionState {
                 $script:stateCalls.Add($RawFlags)
                 return [uint32]2147483648
@@ -703,16 +713,22 @@ Describe '12. Extended Branch Coverage: Start-Awake, Merge Flags, Status, Comple
             $script:mergeCalls[2] | Should -Be ([uint32]2147483650)
         }
 
-        It 'Throws MergeExecutionStateFailed if re-applying merged thread flags returns 0' {
-            $script:attempt = 0
+        It 'Rolls back to PreviousRawState and throws MergeExecutionStateFailed if re-applying merged flags returns 0' {
+            $script:mergeFailCalls = [System.Collections.Generic.List[uint32]]::new()
             Mock -ModuleName PSAwake Invoke-Win32SetExecutionState {
-                $script:attempt++
-                if ($script:attempt -eq 1) { return [uint32]2147483650 }
-                return [uint32]0
+                $script:mergeFailCalls.Add($RawFlags)
+                if ($script:mergeFailCalls.Count -eq 1) { return [uint32]2147483650 }
+                if ($script:mergeFailCalls.Count -eq 2) { return [uint32]0 }
+                return [uint32]2147483649
             }
 
             { Invoke-WithAwake -Quiet -ScriptBlock { 'unreachable' } } |
                 Should -Throw '*Failed to merge existing Windows thread execution state*'
+
+            $script:mergeFailCalls.Count | Should -Be 3
+            $script:mergeFailCalls[0] | Should -Be ([uint32]2147483649)
+            $script:mergeFailCalls[1] | Should -Be ([uint32]2147483651)
+            $script:mergeFailCalls[2] | Should -Be ([uint32]2147483650)
         }
     }
 
@@ -738,14 +754,15 @@ Describe '12. Extended Branch Coverage: Start-Awake, Merge Flags, Status, Comple
                     StartedAt         = (Get-Date).AddMinutes(-1)
                     TargetEndTime     = (Get-Date).AddMinutes(5)
                 }
-                $script:AwakeStack.Push($futureFrame)
+                $threadStack = Get-AwakeThreadStack -Create
+                $threadStack.Push($futureFrame)
                 try {
                     $stFuture = Get-AwakeStatus
                     $stFuture.Remaining.TotalSeconds | Should -BeGreaterThan 0
                     (Get-AwakeStatus -Quiet) | Should -BeTrue
                 }
                 finally {
-                    [void]$script:AwakeStack.Pop()
+                    [void]$threadStack.Pop()
                 }
 
                 $expiredFrame = [PSCustomObject]@{
@@ -759,15 +776,22 @@ Describe '12. Extended Branch Coverage: Start-Awake, Merge Flags, Status, Comple
                     StartedAt         = (Get-Date).AddMinutes(-5)
                     TargetEndTime     = (Get-Date).AddSeconds(-5)
                 }
-                $script:AwakeStack.Push($expiredFrame)
+                $threadStack.Push($expiredFrame)
                 try {
                     $stExpired = Get-AwakeStatus
                     $stExpired.Remaining | Should -Be ([timespan]::Zero)
                 }
                 finally {
-                    [void]$script:AwakeStack.Pop()
+                    [void]$threadStack.Pop()
                 }
             }
+        }
+
+        It 'Returns $false for Get-AwakeStatus -Quiet when only another OS process holds a wake lock' {
+            Mock -ModuleName PSAwake Invoke-Win32GetSystemExecutionState { return [uint32]3 }
+
+            (Get-AwakeStatus -Quiet) | Should -BeFalse
+            (Get-AwakeStatus).IsAnyAwake | Should -BeTrue
         }
     }
 
@@ -817,14 +841,173 @@ Describe '12. Extended Branch Coverage: Start-Awake, Merge Flags, Status, Comple
                     StartedAt         = Get-Date
                     TargetEndTime     = $null
                 }
-                $script:AwakeStack.Push($syntheticFrame)
+                (Get-AwakeThreadStack -Create).Push($syntheticFrame)
             }
 
             $mod = Get-Module -Name PSAwake
             & $mod.OnRemove
 
             InModuleScope PSAwake {
-                $script:AwakeStack.Count | Should -Be 0
+                (Get-AwakeThreadStack) | Should -BeNullOrEmpty
+            }
+        }
+
+        It 'Rejects cross-thread Exit-AwakeState and invalid frame ownership tokens' {
+            InModuleScope PSAwake {
+                $foreignFrame = [PSCustomObject]@{
+                    Id                = [guid]::NewGuid()
+                    ThreadId          = ([System.Environment]::CurrentManagedThreadId + 99999)
+                    PreviousRawState  = [uint32]2147483648
+                    EffectiveRawState = [uint32]2147483649
+                }
+
+                $crossErr = $null
+                try {
+                    Exit-AwakeState -Frame $foreignFrame
+                }
+                catch {
+                    $crossErr = $_
+                }
+                $crossErr | Should -Not -BeNullOrEmpty
+                $crossErr.FullyQualifiedErrorId | Should -Be 'CrossThreadAwakeExit'
+
+                $orphanFrame = [PSCustomObject]@{
+                    Id                = [guid]::NewGuid()
+                    ThreadId          = [System.Environment]::CurrentManagedThreadId
+                    PreviousRawState  = [uint32]2147483648
+                    EffectiveRawState = [uint32]2147483649
+                }
+
+                $ownerErr = $null
+                try {
+                    Exit-AwakeState -Frame $orphanFrame
+                }
+                catch {
+                    $ownerErr = $_
+                }
+                $ownerErr | Should -Not -BeNullOrEmpty
+                $ownerErr.FullyQualifiedErrorId | Should -Be 'InvalidAwakeFrameOwnership'
+            }
+        }
+    }
+
+    Context 'Concurrent Runspaces (Non-LIFO Global Order)' -Skip:($env:OS -ne 'Windows_NT') {
+        It 'Isolates per-thread wake-lock stacks across concurrent runspaces exiting out of LIFO order' {
+            $aEntered = [System.Threading.ManualResetEventSlim]::new($false)
+            $bEntered = [System.Threading.ManualResetEventSlim]::new($false)
+            $aExited = [System.Threading.ManualResetEventSlim]::new($false)
+            $rsA = [runspacefactory]::CreateRunspace()
+            $rsB = [runspacefactory]::CreateRunspace()
+            $psA = [powershell]::Create()
+            $psB = [powershell]::Create()
+
+            try {
+                $rsA.Open()
+                $rsB.Open()
+                $psA.Runspace = $rsA
+                $psB.Runspace = $rsB
+
+                $null = $psA.AddScript({
+                        param($ManifestPath, $AEnteredEv, $BEnteredEv, $AExitedEv)
+                        $ErrorActionPreference = 'Stop'
+                        Import-Module -Name $ManifestPath -Force
+                        $tid = [System.Environment]::CurrentManagedThreadId
+                        try {
+                            $inside = Invoke-WithAwake -DisplayOn -Quiet -Name 'RunspaceA' -ArgumentList @($AEnteredEv, $BEnteredEv) -ScriptBlock {
+                                param($evA, $evB)
+                                $st = Get-AwakeStatus
+                                $evA.Set()
+                                if (-not $evB.Wait(15000)) {
+                                    throw 'Timed out waiting for RunspaceB to enter.'
+                                }
+                                return $st
+                            }
+                            $after = Get-AwakeStatus
+                            return [PSCustomObject]@{
+                                ThreadId     = $tid
+                                InsideStatus = $inside
+                                AfterStatus  = $after
+                            }
+                        }
+                        finally {
+                            $AEnteredEv.Set()
+                            $AExitedEv.Set()
+                        }
+                    }).AddArgument($script:manifestPath).AddArgument($aEntered).AddArgument($bEntered).AddArgument($aExited)
+
+                $null = $psB.AddScript({
+                        param($ManifestPath, $AEnteredEv, $BEnteredEv, $AExitedEv)
+                        $ErrorActionPreference = 'Stop'
+                        Import-Module -Name $ManifestPath -Force
+                        $tid = [System.Environment]::CurrentManagedThreadId
+                        try {
+                            if (-not $AEnteredEv.Wait(15000)) {
+                                throw 'Timed out waiting for RunspaceA to enter.'
+                            }
+                            $inside = Invoke-WithAwake -Quiet -Name 'RunspaceB' -ArgumentList @($BEnteredEv, $AExitedEv) -ScriptBlock {
+                                param($evB, $evAExit)
+                                $beforeAExit = Get-AwakeStatus
+                                $evB.Set()
+                                if (-not $evAExit.Wait(15000)) {
+                                    throw 'Timed out waiting for RunspaceA to exit.'
+                                }
+                                $afterAExit = Get-AwakeStatus
+                                return [PSCustomObject]@{
+                                    BeforeAExit = $beforeAExit
+                                    AfterAExit  = $afterAExit
+                                }
+                            }
+                            $after = Get-AwakeStatus
+                            return [PSCustomObject]@{
+                                ThreadId    = $tid
+                                BeforeAExit = $inside.BeforeAExit
+                                AfterAExit  = $inside.AfterAExit
+                                AfterStatus = $after
+                            }
+                        }
+                        finally {
+                            $BEnteredEv.Set()
+                        }
+                    }).AddArgument($script:manifestPath).AddArgument($aEntered).AddArgument($bEntered).AddArgument($aExited)
+
+                $handleA = $psA.BeginInvoke()
+                $handleB = $psB.BeginInvoke()
+
+                $resA = $psA.EndInvoke($handleA) | Select-Object -First 1
+                $resB = $psB.EndInvoke($handleB) | Select-Object -First 1
+
+                $psA.HadErrors | Should -BeFalse
+                $psB.HadErrors | Should -BeFalse
+
+                $resA.ThreadId | Should -Not -Be $resB.ThreadId
+
+                $resA.InsideStatus.IsSessionActive | Should -BeTrue
+                $resA.InsideStatus.NestingDepth    | Should -Be 1
+                $resA.InsideStatus.SessionMode     | Should -Be 'System + Display'
+                $resA.InsideStatus.OperationName   | Should -Be 'RunspaceA'
+                $resA.AfterStatus.IsSessionActive  | Should -BeFalse
+                $resA.AfterStatus.NestingDepth     | Should -Be 0
+
+                $resB.BeforeAExit.IsSessionActive  | Should -BeTrue
+                $resB.BeforeAExit.NestingDepth     | Should -Be 1
+                $resB.BeforeAExit.SessionMode      | Should -Be 'SystemOnly'
+                $resB.BeforeAExit.OperationName    | Should -Be 'RunspaceB'
+                $resB.AfterAExit.IsSessionActive   | Should -BeTrue
+                $resB.AfterAExit.NestingDepth      | Should -Be 1
+                $resB.AfterAExit.SessionMode       | Should -Be 'SystemOnly'
+                $resB.AfterStatus.IsSessionActive  | Should -BeFalse
+                $resB.AfterStatus.NestingDepth     | Should -Be 0
+
+                (Get-AwakeStatus).IsSessionActive  | Should -BeFalse
+            }
+            finally {
+                $psA.Dispose()
+                $psB.Dispose()
+                $rsA.Dispose()
+                $rsB.Dispose()
+                $aEntered.Dispose()
+                $bEntered.Dispose()
+                $aExited.Dispose()
             }
         }
     }
@@ -967,6 +1150,14 @@ Describe '13. Time, Timezone, DST, and Culture Edge Cases' {
                 $nextDay5pm | Should -Be ([datetimeoffset]'2026-11-01T17:00:00-07:00')
                 $nextDay5pm.Hour   | Should -Be 17
                 $nextDay5pm.Offset | Should -Be ([timespan]::FromHours(-7))
+
+                # Cross-date boundary: 2026-12-14T02:00:00Z is still 2026-12-13 19:00 in Mountain Standard Time (-07:00)
+                $utcNextDayNow = [datetimeoffset]'2026-12-14T02:00:00Z'
+                $mstSameEvening = Resolve-AwakeUntil -Until '21:00' -Now $utcNextDayNow -TimeZone $mst
+                $mstSameEvening | Should -Be ([datetimeoffset]'2026-12-13T21:00:00-07:00')
+
+                $mstNextAfternoon = Resolve-AwakeUntil -Until '17:00' -Now $utcNextDayNow -TimeZone $mst
+                $mstNextAfternoon | Should -Be ([datetimeoffset]'2026-12-14T17:00:00-07:00')
             }
         }
 
