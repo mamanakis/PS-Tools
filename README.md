@@ -187,3 +187,11 @@ Run all four validation gates locally (Manifest/XML schema, `PSScriptAnalyzer`, 
 - **Idle Sleep Only:** `SetThreadExecutionState` prevents *idle-triggered* system sleep and display power-off under the active Windows power plan. It does not block manual user sleep, hardware lid-close actions, or critical battery hibernation.
 - **GPO Inactivity Lock Screens:** On enterprise/STIG-hardened endpoints, Group Policy (`Interactive logon: Machine inactivity limit`) monitors physical HID input separately from `SetThreadExecutionState`. Even if the lock screen engages, `PSAwake` keeps the underlying Windows session and background tasks awake and running.
 - **Detached Child Processes:** When wrapping a launcher that spawns a background GUI process and exits immediately, pass `-Wait` (e.g., `iawake { Start-Process .\setup.exe -Wait }`) so the wake lock persists until the child process exits.
+
+---
+
+## Community & Security
+
+- **Contributing:** See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup and PR guidelines.
+- **Security:** Report vulnerabilities privately via [SECURITY.md](SECURITY.md) (GitHub Security Advisories).
+- **Support & Conduct:** See [SUPPORT.md](SUPPORT.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).

@@ -1,0 +1,61 @@
+# Contributing to PSAwake
+
+Thank you for your interest in contributing to `PSAwake`! This repository is maintained by a single maintainer, so please keep pull requests focused and allow some time for review.
+
+## Before You Start
+
+- **Bugs:** Check [existing issues](https://github.com/mamanakis/PS-Tools/issues) before opening a new bug report.
+- **Features & Larger Changes:** Open a feature request issue first to discuss the design before spending time on an implementation.
+- **Security Issues:** Follow [SECURITY.md](SECURITY.md) and report privately via GitHub Security Advisories.
+
+## Development Prerequisites
+
+- Windows with **Windows PowerShell 5.1** and/or **PowerShell 7+**
+- [PSScriptAnalyzer](https://www.powershellgallery.com/packages/PSScriptAnalyzer)
+- [Pester](https://www.powershellgallery.com/packages/Pester) **5.0+**
+
+Install required modules if needed:
+
+```powershell
+Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
+Install-Module Pester -Scope CurrentUser -Force -SkipPublisherCheck
+```
+
+## Local Validation
+
+Run the local build script before opening a pull request:
+
+```powershell
+# Auto-format indentation/whitespace and run all 4 quality gates
+.\Invoke-Build.ps1 -Format
+
+# Verify code coverage (>= 85%)
+.\Invoke-Build.ps1 -Coverage -ShowMissed
+```
+
+All four gates must pass:
+
+1. **Manifest & XML Validation** (`PSAwake.psd1`, `.Types.ps1xml`, `.Format.ps1xml`)
+2. **PSScriptAnalyzer** (strict rules in `PSScriptAnalyzerSettings.psd1`, 0 warnings)
+3. **Pester Test Suite** (`PSAwake.Tests.ps1`)
+4. **Offline Installer Build** (`Build-PSAwakeInstaller.ps1`)
+
+## Coding & Formatting Standards
+
+- Maintain compatibility with both **Windows PowerShell 5.1 (`Desktop`)** and **PowerShell 7+ (`Core`)**.
+- Follow the formatting and encoding rules in `.editorconfig` and `.gitattributes` (or run `.\Invoke-Build.ps1 -FixEncoding -Format`):
+  - UTF-8 without BOM, **CRLF** for `.ps1`, `.psm1`, `.psd1`, and `.ps1xml`
+  - UTF-8 without BOM, **LF** for Markdown, YAML, and dotfiles
+- Add or update Pester tests in `PSAwake.Tests.ps1` for behavioral changes and bug fixes.
+- Update relevant documentation (`README.md`, `CHANGELOG.md`, or comment-based help) when changing user-facing behavior.
+
+## Submitting a Pull Request
+
+1. Fork the repository and create a branch from `main`.
+2. Keep changes small and scoped to a single fix or feature.
+3. Run `.\Invoke-Build.ps1 -Format -Coverage` locally and confirm all gates pass.
+4. Open a pull request using the PR template and link any related issue.
+
+## Code of Conduct
+
+All participants are expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
