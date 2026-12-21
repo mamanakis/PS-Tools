@@ -1,6 +1,6 @@
 # PSAwake — User Guide & Command Reference
 
-This guide documents the current **source checkout**, including unreleased changes. `Start-Awake -ProcessId` and `-AllowDisplayOffWhileLocked` are not available in PSAwake v2.4.0.
+This guide covers **PSAwake v2.5.0**. `Start-Awake -ProcessId` and `-AllowDisplayOffWhileLocked` require v2.5.0 or later.
 
 - For installation, offline deployment, `AllSigned` signing, and `$PROFILE` setup, see [Installation & Deployment](installation-and-deployment.md).
 - For operational caveats and error resolution, see [Troubleshooting](troubleshooting.md).

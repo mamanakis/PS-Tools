@@ -1,6 +1,6 @@
 # PSAwake — Software Requirements Specification
 
-**Version:** 2.4.0<br>
+**Version:** 2.5.0<br>
 **Module GUID:** `a4f8c9e2-7b31-4d9a-9c15-8e2f6b4019d3`  
 **Target Platform:** Windows (`$env:OS -eq 'Windows_NT'`)  
 **Supported Engines:** Windows PowerShell 5.1 (`Desktop`) and PowerShell 7+ (`Core`)  

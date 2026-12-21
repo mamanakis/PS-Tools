@@ -1,6 +1,6 @@
 # PSAwake — Documentation Index
 
-Welcome to the **PSAwake** engineering, operations, and governance documentation tree (`v2.4.0`). Start with the [PowerShell file map](architecture/detailed-design.md#powershell-file-relationships), the [repository support map](#documentation-and-repository-support-files), or the [GitHub automation map](architecture/system-architecture.md#6-local-build--cicd-pipeline-architecture).
+Welcome to the **PSAwake** engineering, operations, and governance documentation tree (`v2.5.0`). Start with the [PowerShell file map](architecture/detailed-design.md#powershell-file-relationships), the [repository support map](#documentation-and-repository-support-files), or the [GitHub automation map](architecture/system-architecture.md#6-local-build--cicd-pipeline-architecture).
 
 ---
 

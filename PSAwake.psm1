@@ -663,7 +663,7 @@ function Get-AwakeAgentSkillTemplate {
     $agentsContent = @'
 # PSAwake Agent Rules & Context Directory
 
-Welcome! This is **PSAwake** (v2.4.0), a lightweight, zero-dependency, pure-PowerShell utility that uses official Windows Power Management APIs (`kernel32.dll` and `powrprof.dll`) to prevent idle system sleep and display power-offs.
+Welcome! This is **PSAwake** (v2.5.0), a lightweight, zero-dependency, pure-PowerShell utility that uses official Windows Power Management APIs (`kernel32.dll` and `powrprof.dll`) to prevent idle system sleep and display power-offs.
 
 ## __ICON_TOOLS__ Tech Stack & Platform Constraints
 - **Platform:** Windows ONLY (`$env:OS -eq 'Windows_NT'`). On non-Windows OS, fail-fast with `PlatformNotSupported`.

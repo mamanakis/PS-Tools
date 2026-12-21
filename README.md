@@ -40,7 +40,7 @@ For [manual verification, offline installation, and `AllSigned` deployment](docs
 
 | Command | Aliases | Purpose |
 |---|---|---|
-| `Start-Awake` | `awake` | Keeps Windows awake indefinitely, for a duration, or until a local target time. The source checkout also supports binding to an existing process (unreleased). |
+| `Start-Awake` | `awake` | Keeps Windows awake indefinitely, for a duration, until a target time, or while an existing local process runs. |
 | `Invoke-WithAwake` | `iawake` | Wraps a `{ ScriptBlock }` or `.ps1`/`.exe`/`.cmd`/`.bat`/`.com` file and restores prior state on exit. |
 | `Get-AwakeStatus` | `awakestatus`, `gawake` | Reports session nesting depth, computed ETS properties, and OS-wide `powrprof.dll` flags. |
 | `Export-AwakeAgentSkills` | — | Exports `AGENTS.md`, `CLAUDE.md`, and `.agents/skills/keep-alive/SKILL.md` for AI coding tools. |
@@ -65,7 +65,7 @@ awake -Until '17:00' -d
 Start-Awake -Until '2027-01-15 08:00' -DisplayOn
 ```
 
-**Unreleased (source checkout):** Import the module from this checkout to try lock-aware display and process binding. These switches are not part of v2.4.0.
+**Lock-aware display and process binding (v2.5.0 or later):** If running from a source checkout, import the local module as shown below. If the module is already installed and imported, skip the import line.
 
 ```powershell
 Import-Module .\PSAwake.psd1 -Force
