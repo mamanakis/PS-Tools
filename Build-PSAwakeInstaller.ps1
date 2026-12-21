@@ -11,10 +11,12 @@
 
 .PARAMETER SourcePath
     Directory containing PSAwake source files. Defaults to the script's directory.
+    Relative source paths are resolved from the current PowerShell filesystem location.
 
 .PARAMETER OutputPath
     Destination file path for the generated single-file installer.
-    Defaults to .\dist\Install-PSAwake.ps1.
+    Defaults to dist\Install-PSAwake.ps1 under SourcePath. Relative output
+    paths are resolved from the current PowerShell filesystem location.
 
 .EXAMPLE
     .\Build-PSAwakeInstaller.ps1
@@ -45,9 +47,19 @@ if ([string]::IsNullOrWhiteSpace($SourcePath)) {
     }
 }
 
+$sourceLocation = Resolve-Path -LiteralPath $SourcePath
+if ($sourceLocation.Provider.Name -ne 'FileSystem') { throw 'SourcePath must be a filesystem path.' }
+$SourcePath = $sourceLocation.ProviderPath
+
 if ([string]::IsNullOrWhiteSpace($OutputPath)) {
     $OutputPath = Join-Path $SourcePath 'dist\Install-PSAwake.ps1'
 }
+$outputProvider = $null
+$outputDrive = $null
+$OutputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath(
+    $OutputPath, [ref]$outputProvider, [ref]$outputDrive
+)
+if ($outputProvider.Name -ne 'FileSystem') { throw 'OutputPath must be a filesystem path.' }
 
 # 1. Validate source files exist and pass pre-flight checks
 $requiredFiles = @(
@@ -137,14 +149,15 @@ $installerTemplate = @'
 
 .PARAMETER DocumentsRoot
     Overrides the user Documents root directory for CurrentUser module and $PROFILE paths.
+    Relative paths are resolved from the current PowerShell filesystem location.
 
 .PARAMETER AddPromptBadge
     Idempotently adds or updates the PSAwake status badge wrapper in target $PROFILE files.
 
 .PARAMETER NoImport
     Skips importing PSAwake and running Get-AwakeStatus after installing files to disk.
-    Useful for AllSigned code-signing workflows, silent provisioning, in-place upgrades,
-    and cross-edition staging.
+    Useful for silent provisioning and cross-edition staging. This does not skip manifest
+    validation or execution policy. Use the verified ZIP for managed AllSigned deployments.
 
 .PARAMETER Uninstall
     Removes all installed PSAwake versions for the selected editions and scope,
@@ -223,8 +236,17 @@ param (
 
     $moduleVersion = '__MODULE_VERSION__'
     $utf8Bom       = [System.Text.UTF8Encoding]::new($true)
-    $docsPath      = $DocumentsRoot
-    $progFiles     = $env:ProgramFiles
+    $docsPath = $null
+    if ($Scope -eq 'CurrentUser') {
+        if ([string]::IsNullOrWhiteSpace($DocumentsRoot)) { throw 'Specify a DocumentsRoot filesystem path.' }
+        $documentsProvider = $null
+        $documentsDrive = $null
+        $docsPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath(
+            $DocumentsRoot, [ref]$documentsProvider, [ref]$documentsDrive
+        )
+        if ($documentsProvider.Name -ne 'FileSystem') { throw 'DocumentsRoot must be a filesystem path.' }
+    }
+    $progFiles = $env:ProgramFiles
 
     $targets = [System.Collections.Generic.List[pscustomobject]]::new()
     if ($Edition -in @('All', 'Desktop')) {
@@ -233,7 +255,7 @@ param (
             Edition    = 'Desktop (5.1)'
             ModuleRoot = Join-Path $baseMod 'PSAwake'
             VersionDir = Join-Path $baseMod "PSAwake\$moduleVersion"
-            Profile    = Join-Path $docsPath 'WindowsPowerShell\Microsoft.PowerShell_profile.ps1'
+            Profile    = if ($Scope -eq 'CurrentUser') { Join-Path $docsPath 'WindowsPowerShell\Microsoft.PowerShell_profile.ps1' }
         })
     }
     if ($Edition -in @('All', 'Core')) {
@@ -242,7 +264,7 @@ param (
             Edition    = 'Core (7+)'
             ModuleRoot = Join-Path $baseMod 'PSAwake'
             VersionDir = Join-Path $baseMod "PSAwake\$moduleVersion"
-            Profile    = Join-Path $docsPath 'PowerShell\Microsoft.PowerShell_profile.ps1'
+            Profile    = if ($Scope -eq 'CurrentUser') { Join-Path $docsPath 'PowerShell\Microsoft.PowerShell_profile.ps1' }
         })
     }
 
@@ -489,15 +511,27 @@ $promptEndMarker
 
                 $hadExisting = Test-Path -LiteralPath $t.VersionDir
                 if ($hadExisting) {
-                    Move-Item -LiteralPath $t.VersionDir -Destination $backupDir -Force -Confirm:$false
+                    if (-not (Test-Path -LiteralPath $t.VersionDir -PathType Container)) {
+                        throw "The PSAwake version path is not a directory: $($t.VersionDir)"
+                    }
+                    Rename-Item -LiteralPath $t.VersionDir -NewName ([IO.Path]::GetFileName($backupDir)) -Force -Confirm:$false -ErrorAction Stop
                 }
 
                 try {
-                    Move-Item -LiteralPath $stageDir -Destination $t.VersionDir -Force -Confirm:$false
+                    # A same-parent rename refuses an occupied destination rather than moving into it.
+                    Rename-Item -LiteralPath $stageDir -NewName $moduleVersion -Force -Confirm:$false -ErrorAction Stop
                 }
                 catch {
-                    if ($hadExisting -and (Test-Path -LiteralPath $backupDir) -and -not (Test-Path -LiteralPath $t.VersionDir)) {
-                        Move-Item -LiteralPath $backupDir -Destination $t.VersionDir -Force -Confirm:$false -ErrorAction SilentlyContinue
+                    $activationError = $_
+                    if ($hadExisting) {
+                        try {
+                            Rename-Item -LiteralPath $backupDir -NewName $moduleVersion -Force -Confirm:$false -ErrorAction Stop
+                        }
+                        catch {
+                            $message = "PSAwake activation failed for '$($t.VersionDir)': $($activationError.Exception.Message)"
+                            $message += " Rollback failed: $($_.Exception.Message). Backup path: '$backupDir'."
+                            throw [System.InvalidOperationException]::new($message, $activationError.Exception)
+                        }
                     }
                     throw
                 }
@@ -565,9 +599,9 @@ if ($outErrors.Count -gt 0) {
     throw "Generated installer failed PowerShell AST validation: $($outErrors[0].Message)"
 }
 
-$outDir = Split-Path -Path $OutputPath -Parent
-if ($outDir -and -not (Test-Path -LiteralPath $outDir)) {
-    [void](New-Item -Path $outDir -ItemType Directory -Force)
+$outDir = [System.IO.Path]::GetDirectoryName($OutputPath)
+if ($outDir) {
+    [void][System.IO.Directory]::CreateDirectory($outDir)
 }
 
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)

@@ -98,12 +98,12 @@ This specification defines the functional, non-functional, interface, packaging,
 - **FR-09.2:** The generated `Install-PSAwake.ps1` MUST support:
   - `-Edition` (`All`, `Desktop`, `Core`)
   - `-Scope` (`CurrentUser`, `AllUsers` with elevation check)
-  - `-DocumentsRoot` (sandbox override)
+  - `-DocumentsRoot` (CurrentUser sandbox override; relative paths resolve from the current PowerShell filesystem location)
   - `-AddPromptBadge` (idempotent `$PROFILE` wrapper using `# >>> PSAwake Prompt Indicator >>>` / `# <<< PSAwake Prompt Indicator <<<` markers, rendering the badge only when `IsSessionActive` is `$true` and preserving supported profile encoding and bytes outside the managed block, with a backup on replacement; linked, signed, undecodable, or ambiguous profiles are not overwritten)
   - `-NoImport` (installs files without importing or calling `Get-AwakeStatus`)
   - `-Uninstall` (removes module directories and cleans only the managed `$PROFILE` block)
   - `-WhatIf` / `-Confirm` (`SupportsShouldProcess = $true`)
-- **FR-09.3:** Installed module files MUST be staged transactionally in a unique `.staging-*` directory as UTF-8 with BOM (CRLF), verified against their embedded SHA-256 hashes and `Test-ModuleManifest`, and then swapped into the final version path (with `.backup-*` rollback on failure).
+- **FR-09.3:** Installed module files MUST be staged transactionally in a unique `.staging-*` directory as UTF-8 with BOM (CRLF), verified against their embedded SHA-256 hashes and `Test-ModuleManifest`, and then activated with same-parent renames. On activation failure, restore any prior version from `.backup-*`; if restoration fails, report both errors and the backup path without deleting the backup.
 - **FR-09.4:** `Install-PSAwake.ps1` MUST execute its body inside an isolated `& { ... }` scriptblock so dot-sourcing does not leak internal variables (`$files`, `$targets`, `$moduleVersion`) or modifies caller `$ErrorActionPreference`.
 
 ### FR-10: Local Build & Quality Gate Orchestrator (`Invoke-Build.ps1`)

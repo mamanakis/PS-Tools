@@ -52,7 +52,7 @@ Download `Install-PSAwake.ps1`, `SHA256SUMS.txt`, and `SHA256SUMS.txt.sigstore.j
 |---|---|---|
 | `-Edition` | `'All'` (default), `'Desktop'`, `'Core'` | Installs into Windows PowerShell 5.1, PowerShell 7+, or both. |
 | `-Scope` | `'CurrentUser'` (default), `'AllUsers'` | `CurrentUser` installs under `Documents` (unprivileged); `AllUsers` installs under `Program Files` (requires Administrator elevation). |
-| `-DocumentsRoot` | User `MyDocuments` | Overrides the user `Documents` root for sandboxed, redirected-folder, or test deployments. |
+| `-DocumentsRoot` | User `MyDocuments` | Overrides the CurrentUser `Documents` root for sandboxed, redirected-folder, or test deployments. Relative paths resolve from the current PowerShell filesystem location. |
 | `-AddPromptBadge` | `switch` | Idempotently inserts/updates the managed `# >>> PSAwake Prompt Indicator >>>` block in target `$PROFILE` files (`CurrentUser` scope). |
 | `-NoImport` | `switch` | Stages and SHA-256-verifies module files on disk without importing `PSAwake` or invoking `Get-AwakeStatus`. |
 | `-Uninstall` | `switch` | Removes all PSAwake versions under the selected edition and scope. Removes only the managed `$PROFILE` prompt block from approved CurrentUser profiles. |
@@ -65,37 +65,30 @@ During installation, `Install-PSAwake.ps1`:
 1. Stages all 5 files (`PSAwake.psd1`, `PSAwake.psm1`, `PSAwake.Types.ps1xml`, `PSAwake.Format.ps1xml`, and `en-US\about_PSAwake.help.txt`) into a temporary `.staging-<version>-<guid>` directory encoded as UTF-8 with BOM (`EF BB BF`) + CRLF.
 2. Computes the SHA-256 hash of every staged file on disk and verifies it against the embedded build-time checksum.
 3. Validates the staged module manifest with `Test-ModuleManifest`.
-4. Atomically swaps the staging directory into `PSAwake\<Version>` (backing up any prior installation to `.backup-*` and rolling back automatically if the swap fails).
+4. Renames any prior copy of the version to `.backup-*`, then renames the staging directory to `PSAwake\<Version>`. If activation fails after the backup, the installer attempts to restore the prior version. The two renames are not a single atomic swap.
+
+If rollback also fails, the error includes both failures and the expected backup path. Inspect and preserve the backup before retrying. Do not use `-Uninstall` to recover it: uninstall removes the selected PSAwake module tree, including any backup folders.
 
 ---
 
 ## 3. Enterprise `AllSigned` Code-Signing Workflow
 
-On an endpoint that enforces `AllSigned`, Cosign does not replace Authenticode. The bootstrap and installer each need a trusted Authenticode signature before you run them there. Follow your organization's approval and code-signing procedures; verify the original release bytes before any local signing. `-NoImport` skips the import, but does not bypass execution policy or the installer's manifest validation. If policy blocks staging, use the verified ZIP and your organization's approved staging and signing process instead.
+For an endpoint that enforces `AllSigned`, use the [verified release ZIP](../governance/release-process.md#verify-downloaded-assets-before-running-or-extracting-them). Verify the original ZIP **before** extracting or signing it. Cosign authenticates the release checksum manifest; it does not replace Authenticode. The bootstrap and installer also require a trusted Authenticode signature to run under `AllSigned`. The installer's `-NoImport` switch still runs `Test-ModuleManifest` on the staged payload, so signing only the installer does not make it a substitute for staging and signing the ZIP contents.
 
-After verifying the original artifacts, extract the matching ZIP so its manifest can supply the version without importing any untrusted code. Run the commands from the directory containing the verified `PSAwake.psd1`, with `$installer` set to the locally Authenticode-signed installer and `$cert` set to your organization's approved code-signing certificate. This example stages into the same Documents root that it signs:
+Extract the verified ZIP to a controlled staging directory. In its `PSAwake/<Version>` directory, set `$cert` to your organization's approved code-signing certificate, then sign and validate the module files before deployment:
 
 ```powershell
-$version = (Import-PowerShellDataFile -LiteralPath .\PSAwake.psd1).ModuleVersion
-$documents = [Environment]::GetFolderPath('MyDocuments')
-& $installer -Edition All -DocumentsRoot $documents -NoImport -ErrorAction Stop
-
-$moduleDirs = foreach ($editionDir in @('WindowsPowerShell', 'PowerShell')) {
-    Join-Path -Path $documents -ChildPath "$editionDir\Modules\PSAwake\$version"
+$stage = (Get-Location).ProviderPath
+foreach ($file in @('PSAwake.psd1', 'PSAwake.psm1', 'PSAwake.Types.ps1xml', 'PSAwake.Format.ps1xml')) {
+    $path = Join-Path -Path $stage -ChildPath $file
+    $signature = Set-AuthenticodeSignature -LiteralPath $path -Certificate $cert -HashAlgorithm SHA256 -ErrorAction Stop
+    if ($signature.Status -ne 'Valid') { throw "Signing failed for $path ($($signature.Status))." }
 }
-foreach ($dir in $moduleDirs) {
-    foreach ($file in @('PSAwake.psd1', 'PSAwake.psm1', 'PSAwake.Types.ps1xml', 'PSAwake.Format.ps1xml')) {
-        $path = Join-Path -Path $dir -ChildPath $file
-        $signature = Set-AuthenticodeSignature -LiteralPath $path -Certificate $cert -HashAlgorithm SHA256 -ErrorAction Stop
-        if ($signature.Status -ne 'Valid') { throw "Signing failed for $path ($($signature.Status))." }
-    }
-}
-
-$editionDir = if ($PSEdition -eq 'Core') { 'PowerShell' } else { 'WindowsPowerShell' }
-$installedManifest = Join-Path -Path $documents -ChildPath "$editionDir\Modules\PSAwake\$version\PSAwake.psd1"
-Import-Module -Name $installedManifest -Force -ErrorAction Stop
-Get-AwakeStatus
+$manifest = Join-Path -Path $stage -ChildPath 'PSAwake.psd1'
+Test-ModuleManifest -Path $manifest -ErrorAction Stop
 ```
+
+Deploy the signed version directory, including `en-US`, through your organization's approved process. On the target, import the deployed manifest under the enforced policy and check `Get-AwakeStatus` in each supported PowerShell edition you deploy. The manual copy example below is for environments that do not require this signing workflow.
 
 Do not pass `-AddPromptBadge` on an `AllSigned` endpoint. Profile edits can invalidate existing signatures, and signed profiles are skipped. Manage the prompt separately through your normal approval and signing process.
 

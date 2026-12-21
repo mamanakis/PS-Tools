@@ -300,7 +300,7 @@ jobs:
           $config.Run.PassThru = $true
           $config.Output.Verbosity = 'Normal'
           $result = Invoke-Pester -Configuration $config
-          if ($result.Result -ne 'Passed' -or $result.PassedCount -lt 8 -or $result.SkippedCount -ne 0) {
+          if ($result.Result -ne 'Passed' -or $result.PassedCount -lt 10 -or $result.SkippedCount -ne 0) {
               throw 'Exact release artifact acceptance tests did not all pass.'
           }
           $os = Get-CimInstance -ClassName Win32_OperatingSystem
@@ -310,7 +310,7 @@ jobs:
               "Windows build: $($os.BuildNumber); PowerShell: $($PSVersionTable.PSEdition) $($PSVersionTable.PSVersion)."
               "Passed: $($result.PassedCount) / $($result.TotalCount)."
               'Native Win32 flags: real acquire and restore in the runner PowerShell process.'
-              'Rollback: activation failure injected; backup move and restoration use the actual filesystem.'
+              'Rollback: injected activation and restoration failures; backup, successful restoration, and retained recovery files checked on disk.'
               'Profile: UTF-8 and UTF-16 byte preservation, backups, and idempotence checked in sandboxed Documents folders.'
               'Confirmation: injected decisions exercise decline-all and approve-one-edition behavior; they do not test the interactive prompt UI.'
           ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8

@@ -6,7 +6,7 @@ This document defines the verification architecture, mock isolation model, stati
 
 ## 1. Verification Objectives & Principles
 
-1. **Zero Host Side Effects:** Unit and integration tests MUST NEVER alter the developer workstation or CI runner's real Windows power execution state, modify real `$PROFILE` files, or write outside Pester's `$TestDrive`.
+1. **Test Isolation:** Use temporary Documents and profile paths for installer tests, and mock Windows power calls in unit-level behavioral tests. The separate native release acceptance test intentionally sets and restores the runner thread’s real Win32 execution state. Run it in a disposable Windows runner process.
 2. **Deterministic Clock & Timezone Testing:** Tests MUST NOT rely on wall-clock `Start-Sleep` delays or assume a specific runner timezone/locale. All countdowns, rollovers, DST transitions, and culture checks execute in milliseconds via injectable clocks and explicit `[System.TimeZoneInfo]` instances.
 3. **Dual-Edition Engine Parity (`NFR-01`):** Every test and coverage threshold runs identically on **PowerShell 7+ (`Core`)** and **Windows PowerShell 5.1 (`Desktop`)**.
 4. **Defense-in-Depth Quality Gates:** Every change passes formatting verification, manifest/XML validation, 46-rule static analysis, unit/integration testing, `>= 85%` code coverage, and sandboxed installer smoke testing.
@@ -19,8 +19,9 @@ This document defines the verification architecture, mock isolation model, stati
 |---|---|---|---|
 | **Static & Schema Verification** | `PSAwake.psd1`, `PSAwake.Types.ps1xml`, `PSAwake.Format.ps1xml`, all `.ps1`/`.psm1` | `Invoke-Formatter`, `Test-ModuleManifest`, `[xml]` parsing, and `PSScriptAnalyzer` (46 rules in `PSScriptAnalyzerSettings.psd1`) | `Invoke-Build.ps1` Gates 1–2, `ci.yml` (`lint`), `release.yml` (`verify`) |
 | **Unit & Mocked Behavioral Tests** | `PSAwake.psm1` (runtime and agent export), ETS `.Types.ps1xml`, `.Format.ps1xml` | Pinned Pester (`PSAwake.Tests.ps1` `Describe` 1–10, 12–14) using module mock seams and `InModuleScope` | `Invoke-Build.ps1` Gate 3, `ci.yml` (`test`), `release.yml` (`verify`) |
-| **Sandboxed Packaging & Build Integration** | `Build-PSAwakeInstaller.ps1`, generated `Install-PSAwake.ps1`, `Invoke-Build.ps1` | Pester `$TestDrive` sandboxes (`Describe` 11 & 15) testing compilation, SHA-256/BOM checks, `-WhatIf`, `-AddPromptBadge`, `-NoImport`, `-Uninstall`, `irm \| iex` scope isolation, and build-gate orchestration | `Invoke-Build.ps1` Gates 3–4, `ci.yml` (`test`, `package`) |
-| **Release & Artifact Smoke Tests** | `Install-PSAwake.ps1`, `PSAwake-<tag>.zip`, `SHA256SUMS.txt` | Download by build artifact ID and hard-fail on hash mismatch. On each Windows engine, preview, stage and import the installer payload, and separately import the module from the ZIP. The exact installer also runs lifecycle tests (with injected activation failure and consent decisions), byte-exact profile round trips and backups on both engines, and a real Win32 acquire-and-restore test. Actual console `-Confirm` prompts still need manual coverage. Publish rechecks the same bytes before signing. | `release.yml` (`build` → `verify` → `publish`) |
+| **Sandboxed Packaging & Build Integration** | `Build-PSAwakeInstaller.ps1`, generated `Install-PSAwake.ps1`, `Invoke-Build.ps1` | Pester `$TestDrive` sandboxes (`Describe` 11 & 15) testing compilation, SHA-256/BOM checks, `-WhatIf`, `-AddPromptBadge`, `-NoImport`, `-Uninstall`, local dot-sourced scriptblock scope isolation, relative build output paths, and build-gate orchestration including tagged NUnit/JaCoCo reports | `Invoke-Build.ps1` Gates 3–4, `ci.yml` (`test`, `package`) |
+| **Bootstrap & Staged-Formatting Integration** | `Install-PSAwakeVerified.ps1`, `tools/Test-StagedFormatting.ps1` | `Describe` 16 substitutes network and Cosign results to test fail-closed verification; `Describe` 17 checks that the Git index and worktree are unchanged. | `Invoke-Build.ps1` Gate 3, `ci.yml` (`test`), `release.yml` (`verify`) |
+| **Release & Artifact Smoke Tests** | `Install-PSAwake.ps1`, `PSAwake-<tag>.zip`, `SHA256SUMS.txt` | Download by build artifact ID and hard-fail on hash mismatch. On each Windows engine, preview, stage and import the installer payload, and separately import the module from the ZIP. The exact installer also runs lifecycle tests (with injected activation and rollback failures and consent decisions), byte-exact profile round trips and backups on both engines, and a real Win32 acquire-and-restore test. Actual console `-Confirm` prompts still need manual coverage. Publish rechecks the same bytes before signing. | `release.yml` (`build` → `verify` → `publish`) |
 
 
 A [manual release rehearsal](../governance/release-process.md#rehearse-without-publishing) exercises packaging and both Windows verification legs without signing or publishing. For a release, confirm both verification summaries report the same two asset hashes as the published signed manifest. To exercise the failure gate on a test branch, modify a downloaded copy of either asset before its hash-check step; the run should fail without reaching publish.
@@ -37,7 +38,7 @@ Because Pester cannot mock static .NET methods (`[AwakeInterop.PowerManagement]:
 | `Invoke-Win32GetSystemExecutionState` | Simulates OS-wide wake bitmasks and `$null` fallback paths without depending on other processes running on the test host. |
 | `Get-AwakeNow` + `Start-Sleep` | Advances simulated time instantaneously across multi-second timers and DST fall-back clock jumps (`01:30 MDT -> 01:00 MST -> 01:30 MST`). |
 | `Resolve-AwakeUntil -Now -TimeZone` | Tests UTC-7, UTC+0, UTC+5:30, UTC+14, cross-date UTC/MST boundaries, leap years, and `Mountain Standard Time` spring-forward gaps deterministically. |
-| `$TestDrive\SandboxRepo` (Dummy `PSAwake.Tests.ps1`) | Prevents infinite Pester recursion when `Describe 15` invokes `Invoke-Build.ps1` from inside `PSAwake.Tests.ps1`. |
+| `$TestDrive\SandboxRepo` (Dummy `PSAwake.Tests.ps1`) | Prevents infinite Pester recursion when `Describe 15` invokes `Invoke-Build.ps1` from inside `PSAwake.Tests.ps1`. The tagged-report fixture uses a separate workspace and a fresh same-edition process for real NUnit and JaCoCo export. |
 | Multi-Runspace Thread Synchronization | Uses `[runspacefactory]::CreateRunspace()` and `ManualResetEventSlim` barriers in `Describe 12` to verify per-thread stack isolation when concurrent runspaces exit out of global LIFO order. |
 
 ---
@@ -64,6 +65,9 @@ Because Pester cannot mock static .NET methods (`[AwakeInterop.PowerManagement]:
 
 # Enforce >= 85% code coverage and inspect any uncovered commands
 .\Invoke-Build.ps1 -Coverage -ShowMissed -Verbosity Normal
+
+# Exercise tagged NUnit/JaCoCo output as CI does
+.\Invoke-Build.ps1 -InstallTools -SkipStatic -SkipPackage -Coverage -ReportTag local-ci -Verbosity Normal
 ```
 
 ---

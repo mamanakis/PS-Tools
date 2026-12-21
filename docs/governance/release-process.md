@@ -9,8 +9,8 @@ This document describes how versions, changelogs, local verification gates, and 
 `PSAwake` adheres strictly to [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) (`MAJOR.MINOR.PATCH`):
 
 - **MAJOR (`X.0.0`):** Breaking changes to exported cmdlet parameters, error IDs, output types, or minimum PowerShell version.
-- **MINOR (`2.X.0`):** Backwards-compatible new features, switches, ETS properties, or packaging capabilities.
-- **PATCH (`2.2.X`):** Backwards-compatible bug fixes, security hardening, and documentation/help improvements.
+- **MINOR (`X.Y.0`):** Backwards-compatible new features, switches, ETS properties, or packaging capabilities.
+- **PATCH (increment `Z` in `X.Y.Z`):** Backwards-compatible bug fixes, security hardening, and documentation/help improvements.
 - **Pre-Releases (`vX.Y.Z-rc.1`):** Supported by `.github/workflows/release.yml`; automatically marked `--prerelease` on GitHub Releases while verifying `ModuleVersion == X.Y.Z` in `PSAwake.psd1`.
 
 ---
@@ -62,7 +62,7 @@ Pushing a `v*` tag triggers `.github/workflows/release.yml`. The workflow builds
 
 ### Stage 2: `verify` (`contents: read`)
 - Runs shared format, manifest and analyzer gates on Core, and the shared pinned Pester and coverage gate on **PowerShell 7** and **Windows PowerShell 5.1**. `PSAwake.BuildSettings.psd1` defines the versions and threshold.
-- Both legs download by the same build artifact ID and fail if the manifest hash or either package hash differs. They preview and stage the installer in a temporary Documents folder, then import the installed module and the module extracted from the ZIP. They verify version, help-file presence, and that `Get-AwakeStatus -Quiet` returns a Boolean. The job summary reports the engine and the tested hashes. A separate runner process checks same-version replacement, side-by-side version preservation, an injected activation failure with real filesystem rollback, and profile preservation through uninstall. A native test verifies real Win32 acquisition and prior-state restoration. The acceptance summary records the Windows build and PowerShell version and labels injected decisions versus native checks. Test `-Confirm` interactively on each engine in a disposable Documents root before release; the approval fixtures do not exercise the console prompt UI.
+- Both legs download by the same build artifact ID and fail if the manifest hash or either package hash differs. They preview and stage the installer in a temporary Documents folder, then import the installed module and the module extracted from the ZIP. They verify version, help-file presence, and that `Get-AwakeStatus -Quiet` returns a Boolean. The job summary reports the engine and the tested hashes. A separate runner process checks same-version replacement, side-by-side version preservation, relative Documents paths, successful rollback after an injected activation failure, retained backup files and diagnostics after an injected rollback failure, and profile preservation through uninstall. A native test verifies real Win32 acquisition and prior-state restoration. The acceptance summary records the Windows build and PowerShell version and labels injected decisions versus native checks. Test `-Confirm` interactively on each engine in a disposable Documents root before release; the approval fixtures do not exercise the console prompt UI.
 
 ### Stage 3: `publish` (`environment: release`, `contents: write`, `id-token: write`)
 - Runs only on a tag push after both matrix legs pass. Configure the `release` environment's required reviewers and deployment rules in GitHub; naming the environment in YAML does not configure reviewer approval.

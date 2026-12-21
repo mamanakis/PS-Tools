@@ -488,6 +488,19 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
         }
 
 
+        It 'Writes a relative output path under the PowerShell filesystem location' {
+            Push-Location -LiteralPath $script:sandboxRoot
+            try {
+                $artifact = & $script:buildScriptPath -OutputPath '.\relative-build\Install-PSAwake.ps1'
+                $expected = [System.IO.Path]::Combine($script:sandboxRoot, 'relative-build', 'Install-PSAwake.ps1')
+                $artifact.FullName | Should -BeExactly $expected
+                Test-Path -LiteralPath $expected -PathType Leaf | Should -BeTrue
+            }
+            finally {
+                Pop-Location
+            }
+        }
+
         It 'Fails fast when a required source file is missing or malformed' {
             $brokenSrc = Join-Path $TestDrive 'BrokenSource'
             New-Item -Path $brokenSrc -ItemType Directory -Force | Out-Null
@@ -1533,10 +1546,67 @@ Describe '15. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
     }
 
     It 'Writes tagged test and coverage reports using the same test gate' {
-        $result = & $script:invokeBuildPath -WorkspacePath $script:sandboxBuildDir -SkipStatic -SkipPackage -Coverage -MinCoverage 10 -ReportTag 'fixture' -Verbosity None -PassThru
-        $result.Succeeded | Should -BeTrue
-        Test-Path -LiteralPath (Join-Path -Path $script:sandboxBuildDir -ChildPath 'test-results-fixture.xml') | Should -BeTrue
-        Test-Path -LiteralPath (Join-Path -Path $script:sandboxBuildDir -ChildPath 'coverage-fixture.xml') | Should -BeTrue
+        # Exercise real NUnit/JaCoCo export in a clean engine, not inside the active Pester run.
+        $reportRoot = Join-Path -Path $TestDrive -ChildPath 'TaggedReports'
+        $null = New-Item -Path $reportRoot -ItemType Directory
+        $pins = Import-PowerShellDataFile -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath 'PSAwake.BuildSettings.psd1')
+        $fixturePolicy = @"
+@{
+    AnalyzerVersion = '$($pins.AnalyzerVersion)'
+    PesterVersion = '$($pins.PesterVersion)'
+    MinCoverage = $($pins.MinCoverage)
+    Targets = @('CoverageProbe.ps1')
+    CoverageTargets = @('CoverageProbe.ps1')
+}
+"@
+        $fixtureTest = @'
+Describe 'Tagged report fixture' {
+    It 'executes the coverage target' {
+        & (Join-Path -Path $PSScriptRoot -ChildPath 'CoverageProbe.ps1') | Should -Be 'covered'
+    }
+}
+'@
+        Set-Content -LiteralPath (Join-Path -Path $reportRoot -ChildPath 'PSAwake.BuildSettings.psd1') -Value $fixturePolicy -Encoding UTF8
+        Set-Content -LiteralPath (Join-Path -Path $reportRoot -ChildPath 'PSAwake.Tests.ps1') -Value $fixtureTest -Encoding UTF8
+        Set-Content -LiteralPath (Join-Path -Path $reportRoot -ChildPath 'CoverageProbe.ps1') -Value "Write-Output 'covered'" -Encoding UTF8
+
+        $engineName = if ($PSEdition -eq 'Desktop') { 'powershell.exe' } elseif ($env:OS -eq 'Windows_NT') { 'pwsh.exe' } else { 'pwsh' }
+        $enginePath = Join-Path -Path $PSHOME -ChildPath $engineName
+        $child = & {
+            # Capture child stderr on both editions without changing the parent's preferences.
+            $ErrorActionPreference = 'Continue'
+            Set-Variable -Name PSNativeCommandUseErrorActionPreference -Value $false
+            Push-Location -LiteralPath $reportRoot
+            try {
+                $output = & $enginePath -NoLogo -NoProfile -NonInteractive -File $script:invokeBuildPath `
+                    -WorkspacePath $reportRoot -SkipStatic -SkipPackage -Coverage -ReportTag fixture -Verbosity Normal 2>&1
+                [PSCustomObject]@{ ExitCode = $LASTEXITCODE; Output = $output -join "`n" }
+            }
+            finally {
+                Pop-Location
+            }
+        }
+        if ($child.ExitCode -ne 0) { throw "Tagged report build exited $($child.ExitCode):`n$($child.Output)" }
+
+        $reportRoots = @{
+            'test-results-fixture.xml' = 'test-results'
+            'coverage-fixture.xml'     = 'report'
+        }
+        $xmlSettings = [System.Xml.XmlReaderSettings]::new()
+        $xmlSettings.DtdProcessing = [System.Xml.DtdProcessing]::Ignore
+        $xmlSettings.XmlResolver = $null
+        foreach ($reportName in $reportRoots.Keys) {
+            $reportPath = Join-Path -Path $reportRoot -ChildPath $reportName
+            $reader = [System.Xml.XmlReader]::Create($reportPath, $xmlSettings)
+            try {
+                $xmlReport = [System.Xml.XmlDocument]::new()
+                $xmlReport.Load($reader)
+                $xmlReport.DocumentElement.Name | Should -BeExactly $reportRoots[$reportName]
+            }
+            finally {
+                $reader.Dispose()
+            }
+        }
     }
 
     It 'Runs -Coverage -MinCoverage 10 -ShowMissed -PassThru against sandbox workspace' {

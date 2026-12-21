@@ -222,8 +222,8 @@ flowchart LR
     subgraph Target["Target Windows Machine"]
         Iso["Isolated & { ... } Scope\n(installer variable isolation)"]
         Stg["Transactional .staging-* Dir\n(UTF-8 BOM + SHA-256 + Manifest Check)"]
-        D51["Desktop 5.1 Module Dir\n(Atomic Swap + .backup-* Rollback)"]
-        C7["Core 7+ Module Dir\n(Atomic Swap + .backup-* Rollback)"]
+        D51["Desktop 5.1 Module Dir\n(Staged Activation + .backup-* Rollback)"]
+        C7["Core 7+ Module Dir\n(Staged Activation + .backup-* Rollback)"]
         Prof["$PROFILE Prompt Badge\n(Idempotent Marker Block)"]
     end
 

@@ -20,7 +20,7 @@ param (
 
 Describe 'Exact release installer acceptance' {
     BeforeAll {
-        $script:releaseMoveItem = Get-Command -Name 'Microsoft.PowerShell.Management\Move-Item' -CommandType Cmdlet
+        $script:releaseRenameItem = Get-Command -Name 'Microsoft.PowerShell.Management\Rename-Item' -CommandType Cmdlet
         # Parse the exact generated installer; inject approval decisions into its private worker.
         $tokens = $null
         $parseErrors = $null
@@ -67,8 +67,8 @@ Describe 'Exact release installer acceptance' {
         $manifest = Join-Path -Path $versionRoot -ChildPath 'PSAwake.psd1'
         $before = (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash
         # Pester 6 needs an explicit pass-through for the real backup and restoration moves.
-        Mock -CommandName Move-Item -MockWith { & $script:releaseMoveItem @PesterBoundParameters }
-        Mock -CommandName Move-Item -ParameterFilter {
+        Mock -CommandName Rename-Item -MockWith { & $script:releaseRenameItem @PesterBoundParameters }
+        Mock -CommandName Rename-Item -ParameterFilter {
             $LiteralPath -match '[\\/]\.staging-'
         } -MockWith { throw 'PSAwake acceptance: simulated activation failure' }
 
@@ -76,6 +76,44 @@ Describe 'Exact release installer acceptance' {
         [System.IO.File]::ReadAllText($oldFile) | Should -BeExactly 'original installation'
         (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash | Should -BeExactly $before
         @(Get-ChildItem -LiteralPath $moduleRoot -Force | Where-Object { $_.Name -match '^\.(staging|backup)-' }).Count | Should -Be 0
+    }
+
+    It 'Reports activation and rollback errors and preserves the recovery backup' {
+        & $InstallerPath @install
+        [System.IO.File]::WriteAllText((Join-Path -Path $versionRoot -ChildPath 'restore.txt'), 'original installation')
+        Mock -CommandName Rename-Item -MockWith { & $script:releaseRenameItem @PesterBoundParameters }
+        Mock -CommandName Rename-Item -ParameterFilter {
+            $LiteralPath -match '[\\/]\.staging-'
+        } -MockWith { throw 'PSAwake acceptance: simulated activation failure' }
+        Mock -CommandName Rename-Item -ParameterFilter {
+            $LiteralPath -match '[\\/]\.backup-'
+        } -MockWith { throw 'PSAwake acceptance: simulated rollback failure' }
+
+        $failure = { & $InstallerPath @install } | Should -Throw '*simulated activation failure*Rollback failed:*simulated rollback failure*' -PassThru
+        $backups = @(Get-ChildItem -LiteralPath $moduleRoot -Directory -Force | Where-Object { $_.Name -like '.backup-*' })
+        $backups.Count | Should -Be 1
+        $failure.Exception.Message | Should -Match ([regex]::Escape($backups[0].FullName))
+        $retainedFile = Join-Path -Path $backups[0].FullName -ChildPath 'restore.txt'
+        [System.IO.File]::ReadAllText($retainedFile) | Should -BeExactly 'original installation'
+        Test-Path -LiteralPath $versionRoot | Should -BeFalse
+        @(Get-ChildItem -LiteralPath $moduleRoot -Force | Where-Object { $_.Name -like '.staging-*' }).Count | Should -Be 0
+    }
+
+    It 'Uses the current PowerShell location for a relative Documents root' {
+        $install.DocumentsRoot = '.\RelativeDocuments'
+        $expected = Join-Path -Path $TestDrive -ChildPath "RelativeDocuments/$ModuleDirectory/Modules/PSAwake/$Version/PSAwake.psd1"
+        $relativeProfile = Join-Path -Path $TestDrive -ChildPath "RelativeDocuments/$ModuleDirectory/Microsoft.PowerShell_profile.ps1"
+        Push-Location -LiteralPath $TestDrive
+        try {
+            & $InstallerPath @install -AddPromptBadge -WhatIf
+            Test-Path -LiteralPath (Join-Path -Path $TestDrive -ChildPath 'RelativeDocuments') | Should -BeFalse
+            & $InstallerPath @install -AddPromptBadge
+            Test-Path -LiteralPath $expected -PathType Leaf | Should -BeTrue
+            Test-Path -LiteralPath $relativeProfile -PathType Leaf | Should -BeTrue
+        }
+        finally {
+            Pop-Location
+        }
     }
 
     It 'Preserves bytes and encoding through preview, badge updates, and uninstall' {

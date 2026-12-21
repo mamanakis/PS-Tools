@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Non-destructive agent cleanup:** `Export-AwakeAgentSkills -Clean` removes only unchanged files marked as generated at their original paths, not directories, user files, or older unmarked exports.
 
 ### Fixed
+- **Installer paths and recovery:** Resolve relative source, output, and Documents paths from the PowerShell location. If activation and rollback both fail, report both errors and the backup path without deleting the backup.
+- **CI report verification:** Run the tagged NUnit and JaCoCo report fixture in a separate process of the same PowerShell edition to isolate it from the outer Pester run.
 - **Installer consent:** Only successfully installed editions can receive a prompt badge or be selected for import. A declined install does not import a preexisting copy.
 - **Profile updates:** Keep original encoding and content outside the managed badge. Back up the profile before atomic replacement and leave ambiguous, signed, or unsupported profiles unchanged.
 - **Release ZIP documentation:** Include a package-specific README with links to the exact source revision. Check local links in both the staged and extracted ZIP contents.
