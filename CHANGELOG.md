@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- **Verified release install:** Added a small, reviewable Cosign bootstrap. The quickstart no longer executes an installer piped from a moving release URL.
+- **Non-destructive agent cleanup:** `Export-AwakeAgentSkills -Clean` removes only unchanged files marked as generated at their original paths, not directories, user files, or older unmarked exports.
+
 ### Added
 - **Repository maps:** Added Mermaid diagrams for PowerShell file relationships and repository support files, and documented the separate CI, release, and advisory security paths.
 - **Advisory repository security:** Added standalone Trivy, zizmor, and Pinact checks and Dependabot GitHub Actions updates with a 14-day cooldown for routine version updates. No change to runtime dependencies or merge gates.

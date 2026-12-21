@@ -12,7 +12,7 @@
     are written or cleaned. Defaults to the repository root.
 
 .PARAMETER Clean
-    Removes existing agent configurations and directories if specified.
+    Removes only unchanged agent configuration files created by PSAwake.
 
 .PARAMETER Force
     Overwrites existing agent configuration files without prompting.

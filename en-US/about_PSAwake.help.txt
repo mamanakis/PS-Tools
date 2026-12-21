@@ -42,8 +42,9 @@ LONG DESCRIPTION
       - Export-AwakeAgentSkills
           Exports AI agent configuration files (AGENTS.md, CLAUDE.md, and
           .agents/skills/keep-alive/SKILL.md) using UTF-8 (no BOM) and LF
-          line endings, or removes them with -Clean. Also accessible via
-          .\PSAwake.ps1 -ExportAgentSkills and .\Export-AwakeAgentSkills.ps1.
+          line endings. -Clean removes only unchanged files created by PSAwake,
+          not directories, unrelated files, or unmarked exports. Also accessible
+          via .\PSAwake.ps1 -ExportAgentSkills and .\Export-AwakeAgentSkills.ps1.
 
     Stream Discipline and Secret Safety:
       Status banners are written exclusively to Stream 6 (Information) and can

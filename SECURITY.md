@@ -35,4 +35,4 @@ This project is maintained by a single maintainer on a best-effort basis:
 ## Security Model Notes
 
 - `PSAwake` uses official Windows Win32 APIs (`kernel32.dll` and `powrprof.dll`) without requiring Administrator privileges.
-- The offline installer (`Install-PSAwake.ps1`) stages payloads transactionally and verifies embedded integrity using SHA-256 checksums before activating module files. See [Installation & Deployment](docs/operations/installation-and-deployment.md) for SHA-256 verification and enterprise `AllSigned` code-signing instructions.
+- The offline installer (`Install-PSAwake.ps1`) stages payloads transactionally and verifies embedded integrity using SHA-256 checksums before activating module files. Embedded hashes are not publisher authentication. See [Installation & Deployment](docs/operations/installation-and-deployment.md) for verifying the Sigstore-signed release checksum manifest and for separate enterprise `AllSigned` instructions.

@@ -14,7 +14,7 @@
     Target root directory for agent skill export or cleanup. Defaults to the repository root.
 
 .PARAMETER Clean
-    Removes existing agent configurations and directories when used with -ExportAgentSkills.
+    Removes unchanged files created by PSAwake when used with -ExportAgentSkills.
 
 .PARAMETER Force
     Overwrites existing agent configuration files without prompting.

@@ -129,6 +129,7 @@ $scriptTargets = @(
     'PSAwake.Tests.ps1',
     'PSScriptAnalyzerSettings.psd1',
     'Build-PSAwakeInstaller.ps1',
+    'Install-PSAwakeVerified.ps1',
     'Invoke-Build.ps1'
 )
 
@@ -270,6 +271,7 @@ $lintTargets = @(
     'Export-AwakeAgentSkills.ps1',
     'PSAwake.Tests.ps1',
     'Build-PSAwakeInstaller.ps1',
+    'Install-PSAwakeVerified.ps1',
     'Invoke-Build.ps1'
 )
 

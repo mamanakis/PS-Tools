@@ -62,6 +62,7 @@ jobs:
                   '.\PSAwake.psd1',
                   '.\PSAwake.Tests.ps1',
                   '.\Build-PSAwakeInstaller.ps1',
+                  '.\Install-PSAwakeVerified.ps1',
                   '.\Invoke-Build.ps1'
               ) | Where-Object { Test-Path -LiteralPath $_ }
 

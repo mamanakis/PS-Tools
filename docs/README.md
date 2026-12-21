@@ -29,7 +29,7 @@ Welcome to the **PSAwake** engineering, operations, and governance documentation
   - [Requirements Traceability Matrix (RTM)](verification/traceability-matrix.md) — Bidirectional mapping across SRS, Behavioral Spec, Detailed Design, and `PSAwake.Tests.ps1`.
 - **Operations (`docs/operations/`)**
   - [User Guide](operations/user-guide.md) — Complete cmdlet reference (`Start-Awake`, `Invoke-WithAwake`, `Get-AwakeStatus`), ETS properties, and CLI patterns.
-  - [Installation & Deployment](operations/installation-and-deployment.md) — Web install (`irm | iex`), offline `Install-PSAwake.ps1`, transactional staging, `AllSigned` signing, and `$PROFILE` prompt badge.
+  - [Installation & Deployment](operations/installation-and-deployment.md) — Verified release install, offline `Install-PSAwake.ps1`, transactional staging, `AllSigned` signing, and `$PROFILE` prompt badge.
   - [Troubleshooting](operations/troubleshooting.md) — GPO lock screens, hardware sleep triggers, `powercfg /requests`, DST spring-forward errors, and detached launchers.
 - **Governance (`docs/governance/`)**
   - [Coding Standards](governance/coding-standards.md) — Engine compatibility, file encodings, formatting, 46 PSScriptAnalyzer rules, and stream/error discipline.

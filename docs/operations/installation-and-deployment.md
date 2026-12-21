@@ -4,23 +4,30 @@
 
 ---
 
-## 1. Quick Web Install (`irm | iex`)
+## 1. Verified Release Install
 
-Install the latest release directly from GitHub Releases in Windows PowerShell 5.1 or PowerShell 7+. The installer runs inside an isolated `& { ... }` scope ([ADR-003](../architecture/adr/ADR-003-single-quoted-installer-packaging.md)) so internal variables and `$ErrorActionPreference` never leak into your session:
+Review [`Install-PSAwakeVerified.ps1`](../../Install-PSAwakeVerified.ps1) in a trusted checkout before running it. Install Cosign v3 from a trusted source and make `cosign.exe` available on `PATH`. Do not pipe the bootstrap or release installer into `Invoke-Expression`; that would execute downloaded code before you verify it.
 
 ```powershell
-# Default CurrentUser install across Windows PowerShell 5.1 and PowerShell 7+
-irm https://github.com/mamanakis/PS-Tools/releases/latest/download/Install-PSAwake.ps1 | iex
-
-# Install with the live $PROFILE prompt badge enabled
-& ([scriptblock]::Create((irm https://github.com/mamanakis/PS-Tools/releases/latest/download/Install-PSAwake.ps1))) -AddPromptBadge
+.\Install-PSAwakeVerified.ps1 -VerifyOnly
+.\Install-PSAwakeVerified.ps1
 ```
+
+The bootstrap resolves the latest stable tag once (or accepts `-Tag vX.Y.Z`), downloads the checksum manifest and Sigstore bundle for that tag, and verifies the exact `release.yml` signer identity and GitHub issuer. It then verifies the tagged installer's SHA-256 and prints links and the digest. It stops on missing or invalid evidence. Type `INSTALL` to stage the verified module for the current user without importing it or editing `$PROFILE`.
+
+Do not treat a hash fetched from the same unreviewed source as an independent check of the bootstrap. To use the `irm` one-liner below from a separate folder, first set `$reviewedUrl` to the bootstrap's raw URL at a reviewed full commit SHA and `$trustedSha256` to the independently obtained SHA-256 of those exact downloadable bytes. This writes a new temporary file and uses PowerShell's normal script execution checks.
+
+```powershell
+& { $p = Join-Path ([IO.Path]::GetTempPath()) ("PSAwake-" + [guid]::NewGuid() + ".ps1"); try { irm $reviewedUrl -UseBasicParsing -OutFile $p -ErrorAction Stop; if ((Get-FileHash -LiteralPath $p -Algorithm SHA256 -ErrorAction Stop).Hash -ne $trustedSha256) { throw 'Bootstrap hash mismatch' }; & $p } finally { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue } }
+```
+
+To download and verify assets yourself, follow the [manual Sigstore verification procedure](../governance/release-process.md#verify-downloaded-assets-before-running-or-extracting-them).
 
 ---
 
 ## 2. Offline / Air-Gapped Workstation Deployment (`Install-PSAwake.ps1`)
 
-Download `Install-PSAwake.ps1` (and `SHA256SUMS.txt`) from GitHub Releases, or compile it directly from repository source using `Build-PSAwakeInstaller.ps1`:
+Download `Install-PSAwake.ps1`, `SHA256SUMS.txt`, and `SHA256SUMS.txt.sigstore.json` for the same exact GitHub release and [verify them before running the installer](../governance/release-process.md#verify-downloaded-assets-before-running-or-extracting-them). For an offline target, verify the assets before transfer and recheck the transferred installer against the authenticated digest. Alternatively, compile it using `Build-PSAwakeInstaller.ps1` from a trusted, reviewed source checkout:
 
 ```powershell
 # Optional: compile .\dist\Install-PSAwake.ps1 from source
@@ -61,14 +68,14 @@ During installation, `Install-PSAwake.ps1`:
 
 ## 3. Enterprise `AllSigned` Code-Signing Workflow
 
-In hardened environments enforcing `Set-ExecutionPolicy AllSigned`, use `-NoImport` so module files can be signed with your organization's internal Authenticode certificate before PowerShell loads them:
+On an endpoint that enforces `AllSigned`, Cosign does not replace Authenticode. The bootstrap and installer each need a trusted Authenticode signature before you run them there. Follow your organization's approval and code-signing procedures; verify the original release bytes before any local signing. `-NoImport` skips the import, but does not bypass execution policy or the installer's manifest validation. If policy blocks staging, use the verified ZIP and your organization's approved staging and signing process instead.
 
 ```powershell
-# 1. Stage and verify module files on disk without importing
+# 1. Run the verified, Authenticode-signed installer without importing the module
 .\Install-PSAwake.ps1 -Edition All -NoImport
 
 # 2. Sign the PowerShell module and XML files with your code-signing certificate
-$cert = Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Select-Object -First 1
+$cert = Get-Item -LiteralPath 'Cert:\CurrentUser\My\<APPROVED_CODE_SIGNING_THUMBPRINT>' -ErrorAction Stop
 $modPaths = @(
     "$HOME\Documents\WindowsPowerShell\Modules\PSAwake\2.3.0",
     "$HOME\Documents\PowerShell\Modules\PSAwake\2.3.0"
@@ -87,7 +94,7 @@ Get-AwakeStatus
 
 ## 4. Manual Archive / Repository Copy
 
-If deploying from a release `.zip` (`PSAwake-v2.3.0.zip`) or directly from a Git checkout:
+If deploying from a [verified release ZIP](../governance/release-process.md#verify-downloaded-assets-before-running-or-extracting-them), extract it and run the commands from its `PSAwake/<Version>` directory. For a direct copy, run them from a trusted source checkout:
 
 ```powershell
 $modDir = Join-Path ($env:PSModulePath -split ';' | Select-Object -First 1) 'PSAwake\2.3.0'

@@ -568,7 +568,7 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
             $cleanedProfile | Should -Not -Match 'PSAwake Prompt Indicator'
         }
 
-        It 'Runs cleanly via dot-sourced ScriptBlock (irm | iex model) without leaking internal variables or preferences' {
+        It 'Runs cleanly via a dot-sourced local ScriptBlock without leaking internal variables or preferences' {
             $iexDocs = Join-Path $script:sandboxRoot 'IexDocs'
             $installerRaw = Get-Content -LiteralPath $script:distInstaller -Raw
             $prevEap = $ErrorActionPreference
@@ -1302,6 +1302,10 @@ Describe '14. Agent Skills Export' {
         $forceResult = Export-AwakeAgentSkills -Path $script:agentSandbox -Force -PassThru -InformationAction SilentlyContinue
         $forceResult.OverwrittenCount | Should -Be 3
         [System.IO.File]::ReadAllText($agentsFile) | Should -Match 'PSAwake Agent Rules'
+
+        $cleanResult = Export-AwakeAgentSkills -Path $script:agentSandbox -Clean -PassThru -InformationAction SilentlyContinue
+        $cleanResult.RemovedCount | Should -Be 2
+        Test-Path -LiteralPath $agentsFile -PathType Leaf | Should -BeTrue
     }
 
     It 'Respects -WhatIf without creating or removing files' {
@@ -1315,20 +1319,77 @@ Describe '14. Agent Skills Export' {
         Test-Path -LiteralPath (Join-Path $script:agentSandbox '.agents') | Should -BeTrue
     }
 
-    It 'Removes generated .agents/, AGENTS.md, and CLAUDE.md when -Clean is specified' {
+    It 'Removes generated files but leaves directories in place when -Clean is specified' {
         Export-AwakeAgentSkills -Path $script:agentSandbox -InformationAction SilentlyContinue
 
         $cleanResult = Export-AwakeAgentSkills -Path $script:agentSandbox -Clean -PassThru -InformationAction SilentlyContinue
         $cleanResult.Action | Should -Be 'Clean'
         $cleanResult.RemovedCount | Should -Be 3
 
-        Test-Path -LiteralPath (Join-Path $script:agentSandbox '.agents') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:agentSandbox '.agents') -PathType Container | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $script:agentSandbox '.agents\skills\keep-alive\SKILL.md') | Should -BeFalse
         Test-Path -LiteralPath (Join-Path $script:agentSandbox 'AGENTS.md') | Should -BeFalse
         Test-Path -LiteralPath (Join-Path $script:agentSandbox 'CLAUDE.md') | Should -BeFalse
 
         $secondClean = Export-AwakeAgentSkills -Path $script:agentSandbox -Clean -PassThru -InformationAction SilentlyContinue
         $secondClean.RemovedCount | Should -Be 0
         $secondClean.SkippedCount | Should -Be 3
+    }
+
+
+    It 'Keeps unrelated skills, edited exports, and user files even with -Clean -Force' {
+        $agentsFile = Join-Path $script:agentSandbox 'AGENTS.md'
+        [System.IO.File]::WriteAllText($agentsFile, 'User-owned instructions')
+        Export-AwakeAgentSkills -Path $script:agentSandbox -InformationAction SilentlyContinue
+
+        $claudeFile = Join-Path $script:agentSandbox 'CLAUDE.md'
+        [System.IO.File]::AppendAllText($claudeFile, 'User edit')
+        $otherSkill = Join-Path $script:agentSandbox '.agents\skills\other\SKILL.md'
+        $null = [System.IO.Directory]::CreateDirectory((Split-Path -Path $otherSkill -Parent))
+        [System.IO.File]::WriteAllText($otherSkill, 'Unrelated skill')
+
+        $result = Export-AwakeAgentSkills -Path $script:agentSandbox -Clean -Force -PassThru -InformationAction SilentlyContinue
+        $result.RemovedCount | Should -Be 1
+        [System.IO.File]::ReadAllText($agentsFile) | Should -Be 'User-owned instructions'
+        [System.IO.File]::ReadAllText($claudeFile) | Should -Match 'User edit'
+        [System.IO.File]::ReadAllText($otherSkill) | Should -Be 'Unrelated skill'
+    }
+
+    It 'Does not adopt an older unmarked file or a copied export' {
+        $source = Join-Path $script:agentSandbox 'source'
+        $target = Join-Path $script:agentSandbox 'target'
+        Export-AwakeAgentSkills -Path $source -InformationAction SilentlyContinue
+        $null = [System.IO.Directory]::CreateDirectory($target)
+        $legacyFile = Join-Path $target 'AGENTS.md'
+        $original = [System.IO.File]::ReadAllText((Join-Path $source 'AGENTS.md'))
+        $legacyText = $original -replace '(?m)^<!-- PSAwake export v1 sha256=[0-9A-F]{64} -->\n\z', ''
+        [System.IO.File]::WriteAllText($legacyFile, $legacyText)
+        $copy = Join-Path $target 'CLAUDE.md'
+        Copy-Item -LiteralPath (Join-Path $source 'CLAUDE.md') -Destination $copy
+
+        $result = Export-AwakeAgentSkills -Path $target -Clean -PassThru -InformationAction SilentlyContinue
+        $result.RemovedCount | Should -Be 0
+        [System.IO.File]::ReadAllText($legacyFile) | Should -BeExactly $legacyText
+        Test-Path -LiteralPath $copy -PathType Leaf | Should -BeTrue
+    }
+
+    It 'Skips linked export paths for both cleanup and forced export' -Skip:($env:OS -ne 'Windows_NT') {
+        $outside = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $outsideFile = Join-Path $outside 'skills\keep-alive\SKILL.md'
+        $null = [System.IO.Directory]::CreateDirectory((Split-Path -Path $outsideFile -Parent))
+        [System.IO.File]::WriteAllText($outsideFile, 'Outside workspace')
+        $junction = Join-Path $script:agentSandbox '.agents'
+        $null = New-Item -Path $junction -ItemType Junction -Target $outside
+        try {
+            $result = Export-AwakeAgentSkills -Path $script:agentSandbox -Clean -PassThru -InformationAction SilentlyContinue
+            $result.Results.Status | Should -Contain 'UnsafePath'
+            $result = Export-AwakeAgentSkills -Path $script:agentSandbox -Force -PassThru -InformationAction SilentlyContinue
+            $result.Results.Status | Should -Contain 'UnsafePath'
+            [System.IO.File]::ReadAllText($outsideFile) | Should -Be 'Outside workspace'
+        }
+        finally {
+            [System.IO.Directory]::Delete($junction)
+        }
     }
 
     It 'Supports invocation through PSAwake.ps1 and Export-AwakeAgentSkills.ps1 wrappers' {
@@ -1470,5 +1531,65 @@ Describe '15. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
                 -Verbosity None `
                 -InformationAction SilentlyContinue
         } | Should -Throw '*below target*'
+    }
+}
+
+Describe '16. Verified Release Bootstrap' -Skip:($env:OS -ne 'Windows_NT') {
+    BeforeAll {
+        $script:bootstrap = Join-Path $PSScriptRoot 'Install-PSAwakeVerified.ps1'
+    }
+
+    BeforeEach {
+        $script:cosignFixture = Join-Path $TestDrive 'fake-cosign.cmd'
+        Set-Content -LiteralPath $script:cosignFixture -Value '@exit /b 0' -Encoding Ascii
+        $script:payloadFixture = 'param([string]$Scope, [switch]$NoImport) "fixture-install:$Scope/$NoImport"'
+        $payloadPath = Join-Path $TestDrive 'original-payload.ps1'
+        [System.IO.File]::WriteAllText($payloadPath, $script:payloadFixture)
+        $fixtureHash = (Get-FileHash -LiteralPath $payloadPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        $script:sumsFixture = "$fixtureHash  Install-PSAwake.ps1`n"
+        Mock -CommandName Get-Command -ParameterFilter { $Name -eq 'cosign.exe' } -MockWith {
+            [PSCustomObject]@{ Path = $script:cosignFixture }
+        }
+        Mock -CommandName Invoke-RestMethod -MockWith { [PSCustomObject]@{ tag_name = 'v2.3.0' } }
+        Mock -CommandName Invoke-WebRequest -MockWith {
+            switch -Wildcard ($Uri.ToString()) {
+                '*/releases/download/v2.3.0/SHA256SUMS.txt' { [System.IO.File]::WriteAllText($OutFile, $script:sumsFixture) }
+                '*/releases/download/v2.3.0/SHA256SUMS.txt.sigstore.json' { [System.IO.File]::WriteAllText($OutFile, '{}') }
+                '*/releases/download/v2.3.0/Install-PSAwake.ps1' { [System.IO.File]::WriteAllText($OutFile, $script:payloadFixture) }
+                default { throw "Unexpected fixture download: $Uri" }
+            }
+        }
+        Mock -CommandName Read-Host -MockWith { 'INSTALL' }
+    }
+
+    It 'Resolves latest once and does not prompt or execute when verifying only' {
+        $result = & $script:bootstrap -VerifyOnly
+        $result | Should -BeNullOrEmpty
+        Should -Invoke -CommandName Invoke-RestMethod -Times 1 -Exactly -Scope It
+        Should -Invoke -CommandName Read-Host -Times 0 -Exactly -Scope It
+    }
+
+    It 'Passes current-user and no-import options after approval for an explicit tag' {
+        & $script:bootstrap -Tag 'v2.3.0' | Should -Be 'fixture-install:CurrentUser/True'
+        Should -Invoke -CommandName Invoke-RestMethod -Times 0 -Exactly -Scope It
+    }
+
+    It 'Does not execute the verified installer when approval is declined' {
+        Mock -CommandName Read-Host -MockWith { '' }
+        $result = & $script:bootstrap -Tag 'v2.3.0'
+        $result | Should -BeNullOrEmpty
+    }
+
+    It 'Stops on a nonzero verifier exit before requesting the installer' {
+        Set-Content -LiteralPath $script:cosignFixture -Value '@exit /b 1' -Encoding Ascii
+        { & $script:bootstrap -Tag 'v2.3.0' } | Should -Throw
+        Should -Invoke -CommandName Invoke-WebRequest -Times 2 -Exactly -Scope It
+        Should -Invoke -CommandName Read-Host -Times 0 -Exactly -Scope It
+    }
+
+    It 'Rejects changed installer bytes before prompting' {
+        $script:payloadFixture += ' # bytes changed after the manifest was generated'
+        { & $script:bootstrap -Tag 'v2.3.0' } | Should -Throw '*SHA-256*'
+        Should -Invoke -CommandName Read-Host -Times 0 -Exactly -Scope It
     }
 }

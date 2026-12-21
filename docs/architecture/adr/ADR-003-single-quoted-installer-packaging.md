@@ -7,7 +7,7 @@
 
 ## Context
 
-`PSAwake` targets both internet-connected workstations (`irm ... | iex`), enterprise `AllSigned` endpoints, and air-gapped Windows environments where PowerShell Gallery (`Install-Module`) is unavailable or restricted. Packaging a multi-file PowerShell module into a single self-contained `.ps1` installer introduces four engineering hazards:
+`PSAwake` targets both internet-connected workstations (verified release downloads), enterprise `AllSigned` endpoints, and air-gapped Windows environments where PowerShell Gallery (`Install-Module`) is unavailable or restricted. Packaging a multi-file PowerShell module into a single self-contained `.ps1` installer introduces four engineering hazards:
 
 1. **Here-String Collisions:** `PSAwake.psm1` contains inline C# inside `@' ... '@` here-strings at column 0, which breaks outer `@' ... '@` embedding in a generated script.
 2. **Windows PowerShell 5.1 Encoding Defaults:** Windows PowerShell 5.1 reads BOM-less files using the legacy system ANSI code page, risking character corruption on non-UTF-8 locales.
@@ -27,5 +27,5 @@
 
 ## Consequences
 
-- **Positive:** Zero external tooling (`7z`, `NuGet`, `PowerShellGet`) needed on air-gapped targets, immune to nested here-string syntax breaks, safe under `irm | iex`, and atomic across upgrades.
+- **Positive:** Zero external tooling (`7z`, `NuGet`, `PowerShellGet`) needed on air-gapped targets, immune to nested here-string syntax breaks, isolates installer variables from the caller, and supports transactional staging.
 - **Trade-off:** Repository source files remain UTF-8 *without* BOM (per `.editorconfig`), while `Install-PSAwake.ps1` intentionally adds UTF-8 *with* BOM when materializing installed module files for Desktop 5.1 compatibility.

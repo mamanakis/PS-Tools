@@ -110,13 +110,15 @@ if ((awakestatus).IsAnyAwake) {
 
 ### 1.4 `Export-AwakeAgentSkills`
 
+Cleanup uses a path-bound checksum footer added at export. Edited, moved, copied, and older unmarked files are left in place; remove old exports manually after review. Linked paths are not traversed.
+
 Exports AI agent configuration files (`AGENTS.md`, `CLAUDE.md`, and `.agents/skills/keep-alive/SKILL.md`) with UTF-8 (no BOM) and LF line endings.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `-Path` | `string` | Module root | Target directory where agent files are written or cleaned. |
-| `-Clean` | `switch` | `false` | Removes generated `.agents/`, `AGENTS.md`, and `CLAUDE.md`. |
-| `-Force` | `switch` | `false` | Overwrites existing agent files without failing or skipping. |
+| `-Clean` | `switch` | `false` | Removes only unchanged files created by PSAwake at the original path. Never removes directories. |
+| `-Force` | `switch` | `false` | Overwrites existing regular agent files during export. Does not claim an unowned file or override cleanup safeguards. |
 | `-PassThru` | `switch` | `false` | Returns a `PSAwake.AgentSkillsExport` summary object. |
 | `-WhatIf` / `-Confirm` | `switch` | `false` | Previews or confirms file creation, overwrite, or removal. |
 
@@ -128,7 +130,10 @@ Export-AwakeAgentSkills -Path . -Force -PassThru
 .\PSAwake.ps1 -ExportAgentSkills
 .\Export-AwakeAgentSkills.ps1 -Force -PassThru
 
-# Clean generated agent files
+# Preview cleanup of unchanged PSAwake exports
+.\PSAwake.ps1 -ExportAgentSkills -Clean -WhatIf
+
+# Clean unchanged PSAwake exports
 .\PSAwake.ps1 -ExportAgentSkills -Clean
 ```
 

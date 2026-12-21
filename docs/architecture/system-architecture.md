@@ -220,7 +220,7 @@ flowchart LR
     Art["dist/Install-PSAwake.ps1\n(UTF-8 No BOM, Self-Contained)"]
 
     subgraph Target["Target Windows Machine"]
-        Iso["Isolated & { ... } Scope\n(irm | iex safe)"]
+        Iso["Isolated & { ... } Scope\n(installer variable isolation)"]
         Stg["Transactional .staging-* Dir\n(UTF-8 BOM + SHA-256 + Manifest Check)"]
         D51["Desktop 5.1 Module Dir\n(Atomic Swap + .backup-* Rollback)"]
         C7["Core 7+ Module Dir\n(Atomic Swap + .backup-* Rollback)"]

@@ -24,19 +24,15 @@ Compatible with both **Windows PowerShell 5.1 (`Desktop`)** and **PowerShell 7+ 
 
 ## Quick Installation
 
+From a reviewed checkout, run the [small installer bootstrap](Install-PSAwakeVerified.ps1) with a trusted copy of Cosign v3 on `PATH`:
+
 ```powershell
-# Quick Web Install (CurrentUser across Windows PowerShell 5.1 + PowerShell 7+)
-irm https://github.com/mamanakis/PS-Tools/releases/latest/download/Install-PSAwake.ps1 | iex
-
-# Web Install with the live $PROFILE prompt badge enabled
-& ([scriptblock]::Create((irm https://github.com/mamanakis/PS-Tools/releases/latest/download/Install-PSAwake.ps1))) -AddPromptBadge
-
-# Or compile & run the SHA-256-verified offline installer from source
-.\Build-PSAwakeInstaller.ps1
-.\dist\Install-PSAwake.ps1 -AddPromptBadge
+.\Install-PSAwakeVerified.ps1
 ```
 
-For enterprise `AllSigned` code-signing (`-NoImport`), manual `.zip` installation, `$PROFILE` customization, and uninstallation (`-Uninstall`), see [Installation & Deployment](docs/operations/installation-and-deployment.md).
+It resolves the latest stable release, verifies the signed checksum manifest and installer hash, then shows the evidence before asking you to type `INSTALL`. Use `-VerifyOnly` to check without installing, or `-Tag vX.Y.Z` to select an exact stable release. The bootstrap installs for the current user without importing the module or changing `$PROFILE`.
+
+For [manual verification, offline installation, and `AllSigned` deployment](docs/operations/installation-and-deployment.md), see the deployment guide. Cosign is only needed for verifying release downloads; it is not a module runtime dependency.
 
 ---
 
@@ -144,7 +140,10 @@ Generate `AGENTS.md`, `CLAUDE.md`, and `.agents/skills/keep-alive/SKILL.md` in a
 # Overwrite existing files and inspect the structured export summary
 .\PSAwake.ps1 -ExportAgentSkills -Force -PassThru
 
-# Remove generated agent configuration files
+# Preview removal of unchanged files created by PSAwake
+.\PSAwake.ps1 -ExportAgentSkills -Clean -WhatIf
+
+# Remove those files only; edited or unmarked files and directories stay in place
 .\PSAwake.ps1 -ExportAgentSkills -Clean
 ```
 
