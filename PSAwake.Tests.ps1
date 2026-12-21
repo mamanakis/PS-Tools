@@ -33,7 +33,13 @@ Describe '1. -WhatIf Safety & Secret Redaction' {
         Mock -ModuleName PSAwake Initialize-AwakeInterop {}
         Mock -ModuleName PSAwake Invoke-Win32SetExecutionState { return [uint32]2147483648 }
 
+        Mock -ModuleName PSAwake Open-AwakeProcessHandle {}
+        Mock -ModuleName PSAwake Get-AwakeSessionLockState {}
+        $otherProcessId = if ($PID -eq 42) { 43 } else { 42 }
         Start-Awake -Minutes 30 -DisplayOn -WhatIf
+        Start-Awake -ProcessId $otherProcessId -DisplayOn -AllowDisplayOffWhileLocked -WhatIf
+        Should -Invoke -ModuleName PSAwake Open-AwakeProcessHandle -Times 0 -Exactly
+        Should -Invoke -ModuleName PSAwake Get-AwakeSessionLockState -Times 0 -Exactly
         Invoke-WithAwake -ScriptBlock { 'noop' } -WhatIf
 
         Should -Invoke -ModuleName PSAwake Initialize-AwakeInterop -Times 0 -Exactly
@@ -62,9 +68,11 @@ Describe '2. Timed Operation & Single Win32 Acquisition' {
     BeforeEach {
         $script:timedNow = [datetimeoffset]'2026-12-13T12:00:00+00:00'
         Mock -ModuleName PSAwake Initialize-AwakeInterop {}
+        $script:elapsedSeconds = 0
         Mock -ModuleName PSAwake Get-AwakeNow { return $script:timedNow }
+        Mock -ModuleName PSAwake Get-AwakeMonotonicTime { return $script:elapsedSeconds }
         Mock -ModuleName PSAwake Start-Sleep {
-            $script:timedNow = $script:timedNow.AddSeconds(3)
+            $script:elapsedSeconds += 3
         }
         Mock -ModuleName PSAwake Write-Progress {}
     }
@@ -109,8 +117,8 @@ Describe '3. Terminating Error Preservation & Cleanup Isolation' {
         $script:callCount = 0
         Mock -ModuleName PSAwake Invoke-Win32SetExecutionState {
             $script:callCount++
-            if ($script:callCount -eq 1) { return [uint32]2147483648 }
-            return [uint32]0
+            if ($script:callCount -in @(2, 3)) { return [uint32]0 }
+            return [uint32]2147483648
         }
 
         $oldEap = $ErrorActionPreference
@@ -118,6 +126,9 @@ Describe '3. Terminating Error Preservation & Cleanup Isolation' {
         try {
             { Invoke-WithAwake -Quiet -ScriptBlock { throw 'Primary Workload Failure' } 2>$null } |
                 Should -Throw '*Primary Workload Failure*'
+            (Get-AwakeStatus).SessionMode | Should -Be 'Restore pending'
+            Invoke-WithAwake -Quiet { 'recovered' } | Should -Be 'recovered'
+            (Get-AwakeStatus).IsSessionActive | Should -BeFalse
         }
         finally {
             $ErrorActionPreference = $oldEap
@@ -641,9 +652,11 @@ Describe '12. Extended Branch Coverage: Start-Awake, Merge Flags, Status, Comple
     Context 'Start-Awake Countdown Progress, -Until, Indefinite Loop & Error Paths' {
         It 'Updates Write-Progress and completes cleanly during a timed countdown' {
             $script:simulatedNow = [datetimeoffset]'2026-12-13T12:00:00+00:00'
+            $script:elapsedSeconds = 0
             Mock -ModuleName PSAwake Get-AwakeNow { return $script:simulatedNow }
+            Mock -ModuleName PSAwake Get-AwakeMonotonicTime { return $script:elapsedSeconds }
             Mock -ModuleName PSAwake Start-Sleep {
-                $script:simulatedNow = $script:simulatedNow.AddSeconds(3)
+                $script:elapsedSeconds += 3
             }
             Mock -ModuleName PSAwake Write-Progress {}
             Mock -ModuleName PSAwake Invoke-Win32SetExecutionState { return [uint32]2147483648 }
@@ -693,18 +706,23 @@ Describe '12. Extended Branch Coverage: Start-Awake, Merge Flags, Status, Comple
 
             $script:seq = 0
             $script:clock = [datetimeoffset]'2026-12-13T10:00:00+00:00'
+            $script:elapsedSeconds = 0
             Mock -ModuleName PSAwake Get-AwakeNow { return $script:clock }
-            Mock -ModuleName PSAwake Start-Sleep { $script:clock = $script:clock.AddSeconds(5) }
+            Mock -ModuleName PSAwake Get-AwakeMonotonicTime { return $script:elapsedSeconds }
+            Mock -ModuleName PSAwake Start-Sleep { $script:elapsedSeconds += 5 }
             Mock -ModuleName PSAwake Invoke-Win32SetExecutionState {
                 $script:seq++
-                if ($script:seq -eq 1) { return [uint32]2147483648 }
-                return [uint32]0
+                if ($script:seq -in @(2, 3)) { return [uint32]0 }
+                return [uint32]2147483648
             }
 
             $restoreErrors = $null
             Start-Awake -Seconds 1 -NoProgress -Quiet -ErrorVariable restoreErrors -ErrorAction SilentlyContinue 2>$null
             $restoreErrors.Count | Should -BeGreaterOrEqual 1
             $restoreErrors[0].FullyQualifiedErrorId | Should -Match 'RestoreExecutionStateFailed'
+            $script:seq | Should -Be 3
+            Invoke-WithAwake -Quiet {}
+            $script:seq | Should -Be 6
         }
     }
 
@@ -1189,6 +1207,7 @@ Describe '13. Time, Timezone, DST, and Culture Edge Cases' {
             Mock -ModuleName PSAwake Initialize-AwakeInterop {}
             Mock -ModuleName PSAwake Invoke-Win32SetExecutionState { return [uint32]2147483648 }
             Mock -ModuleName PSAwake Get-AwakeNow { return $script:dstTicks[$script:dstIndex] }
+            Mock -ModuleName PSAwake Get-AwakeMonotonicTime { return (1800 * $script:dstIndex) }
             Mock -ModuleName PSAwake Start-Sleep {
                 $script:sleepCount++
                 if ($script:dstIndex -lt ($script:dstTicks.Length - 1)) {
@@ -1235,8 +1254,10 @@ Describe '13. Time, Timezone, DST, and Culture Edge Cases' {
                 $script:cultureClock = [datetimeoffset]'2026-12-13T12:00:00+00:00'
                 Mock -ModuleName PSAwake Initialize-AwakeInterop {}
                 Mock -ModuleName PSAwake Invoke-Win32SetExecutionState { return [uint32]2147483648 }
+                $script:elapsedSeconds = 0
                 Mock -ModuleName PSAwake Get-AwakeNow { return $script:cultureClock }
-                Mock -ModuleName PSAwake Start-Sleep { $script:cultureClock = $script:cultureClock.AddSeconds(5) }
+                Mock -ModuleName PSAwake Get-AwakeMonotonicTime { return $script:elapsedSeconds }
+                Mock -ModuleName PSAwake Start-Sleep { $script:elapsedSeconds += 5 }
 
                 $cultureInfo = $null
                 Start-Awake -Seconds 2 -NoProgress -InformationAction SilentlyContinue -InformationVariable cultureInfo
@@ -1461,40 +1482,8 @@ Describe '15. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
         $sandboxPolicy = $sandboxPolicy.Replace('__ANALYZER__', $pins.AnalyzerVersion).Replace('__PESTER__', $pins.PesterVersion)
         Set-Content -LiteralPath (Join-Path -Path $script:sandboxBuildDir -ChildPath 'PSAwake.BuildSettings.psd1') -Value $sandboxPolicy -Encoding UTF8
 
-        $dummyTests = @(
-            '#Requires -Version 5.1'
-            'BeforeAll {'
-            '    Remove-Module -Name PSAwake -Force -ErrorAction SilentlyContinue'
-            '    if (Get-TypeData -TypeName ''PSAwake.Status'') {'
-            '        Remove-TypeData -TypeName ''PSAwake.Status'' -ErrorAction SilentlyContinue'
-            '    }'
-            '    Import-Module (Join-Path $PSScriptRoot ''PSAwake.psd1'') -Force'
-            '}'
-            ''
-            'Describe ''Sandbox Smoke'' {'
-            '    It ''Evaluates commands safely with mocked interop'' {'
-            '        Mock -ModuleName PSAwake Initialize-AwakeInterop {}'
-            '        Mock -ModuleName PSAwake Invoke-Win32SetExecutionState { return [uint32]2147483648 }'
-            '        Mock -ModuleName PSAwake Invoke-Win32GetSystemExecutionState { return [uint32]1 }'
-            '        Start-Awake -Until ''23:59'' -WhatIf'
-            '        $res = Invoke-WithAwake -Name ''Smoke'' -Quiet -ScriptBlock { ''ok'' }'
-            '        $res | Should -Be ''ok'''
-            '        $st = Get-AwakeStatus'
-            '        $st | Should -Not -BeNullOrEmpty'
-            '    }'
-            '}'
-        ) -join "`r`n"
-        Set-Content -LiteralPath (Join-Path $script:sandboxBuildDir 'PSAwake.Tests.ps1') -Value $dummyTests -Encoding UTF8
-    }
-
-    AfterAll {
-        if (Test-Path -LiteralPath $script:manifestPath) {
-            Remove-Module -Name PSAwake -Force -ErrorAction SilentlyContinue
-            if (Get-TypeData -TypeName 'PSAwake.Status') {
-                Remove-TypeData -TypeName 'PSAwake.Status' -ErrorAction SilentlyContinue
-            }
-            Import-Module -Name $script:manifestPath -Force
-        }
+        # The in-process fixture tests stub Invoke-Pester. Real Pester runs in a child.
+        Set-Content -LiteralPath (Join-Path -Path $script:sandboxBuildDir -ChildPath 'PSAwake.Tests.ps1') -Value '# Sandbox test path fixture' -Encoding UTF8
     }
 
     It 'Executes fast static path with -SkipTests -SkipPackage -PassThru' {
@@ -1511,7 +1500,11 @@ Describe '15. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
         ($fastResult.Gates | Where-Object { $_.Gate -eq '3. Pester' }).Status | Should -Be 'SKIPPED'
     }
 
-    It 'Runs all 4 gates with -FixEncoding -Format -PassThru against sandbox workspace' {
+    It 'Runs format, lint, and packaging around a successful Pester result' {
+        Mock -CommandName Invoke-Pester {
+            [PSCustomObject]@{ Result = 'Passed'; FailedCount = 0; PassedCount = 1; TotalCount = 1 }
+        }
+
         $sandboxTestPath = Join-Path $script:sandboxBuildDir 'PSAwake.Tests.ps1'
         $rawSandboxTest = Get-Content -LiteralPath $sandboxTestPath -Raw
         Set-Content -LiteralPath $sandboxTestPath -Value ($rawSandboxTest + "    `r`n") -Encoding UTF8
@@ -1527,6 +1520,7 @@ Describe '15. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
         $fullResult | Should -Not -BeNullOrEmpty
         $fullResult.Succeeded | Should -BeTrue
         Test-Path -LiteralPath (Join-Path $script:sandboxBuildDir 'dist\Install-PSAwake.ps1') | Should -BeTrue
+        Should -Invoke -CommandName Invoke-Pester -Times 1 -Exactly -Scope It
     }
 
     It 'Fails a read-only format check without changing fixture bytes' {
@@ -1609,35 +1603,93 @@ Describe 'Tagged report fixture' {
         }
     }
 
-    It 'Runs -Coverage -MinCoverage 10 -ShowMissed -PassThru against sandbox workspace' {
-        Remove-Item -LiteralPath (Join-Path -Path $script:sandboxBuildDir -ChildPath 'Build-PSAwakeInstaller.ps1') -Force -ErrorAction SilentlyContinue
+    It 'Reports missed commands and accepts measured coverage at the 85 percent floor' {
+        Mock -CommandName Invoke-Pester {
+            [PSCustomObject]@{
+                Result       = 'Passed'
+                FailedCount  = 0
+                PassedCount  = 2
+                TotalCount   = 2
+                CodeCoverage = [PSCustomObject]@{
+                    CoveragePercent = 85.0
+                    CommandsMissed  = @(
+                        [PSCustomObject]@{ File = 'CoverageProbe.ps1'; Function = 'Invoke-Probe'; Line = 2; Command = 'throw' }
+                    )
+                }
+            }
+        }
+
+        Mock -CommandName Test-ModuleManifest { throw 'The static manifest gate should not run.' }
+        $expectedVersion = (Read-ManifestHashtable -Path (Join-Path -Path $script:sandboxBuildDir -ChildPath 'PSAwake.psd1')).ModuleVersion
 
         $buildResult = & $script:invokeBuildPath `
             -WorkspacePath $script:sandboxBuildDir `
+            -SkipStatic `
             -SkipPackage `
             -Coverage `
-            -MinCoverage 10 `
             -ShowMissed `
             -Verbosity None `
             -PassThru `
-            -InformationAction SilentlyContinue
+            -InformationVariable buildMessages
 
-        $buildResult | Should -Not -BeNullOrEmpty
         $buildResult.Succeeded | Should -BeTrue
-        $buildResult.CoveragePercent | Should -BeGreaterOrEqual 10
-        Test-Path -LiteralPath (Join-Path $script:sandboxBuildDir 'coverage-local.xml') | Should -BeTrue
+        $buildResult.Version | Should -BeExactly $expectedVersion
+        Should -Invoke -CommandName Test-ModuleManifest -Times 0 -Exactly -Scope It
+        $buildResult.CoveragePercent | Should -Be 85
+        ($buildMessages.MessageData -join "`n") | Should -Match 'CoverageProbe\.ps1'
+        Should -Invoke -CommandName Invoke-Pester -Times 1 -Exactly -Scope It
     }
 
-    It 'Throws when -Coverage falls below -MinCoverage target' {
+    It 'Returns a null build version when a skip-static workspace has no manifest' {
+        $workspace = Join-Path -Path $TestDrive -ChildPath 'ManifestlessBuild'
+        $null = New-Item -Path $workspace -ItemType Directory
+        Copy-Item -LiteralPath (Join-Path -Path $script:sandboxBuildDir -ChildPath 'PSAwake.BuildSettings.psd1') -Destination $workspace
+        Set-Content -LiteralPath (Join-Path -Path $workspace -ChildPath 'PSAwake.Tests.ps1') -Value '# Sandbox test path fixture' -Encoding UTF8
+        Mock -CommandName Invoke-Pester {
+            [PSCustomObject]@{ Result = 'Passed'; FailedCount = 0; PassedCount = 1; TotalCount = 1 }
+        }
+
+        $buildResult = & $script:invokeBuildPath -WorkspacePath $workspace -SkipStatic -SkipPackage -PassThru -Verbosity None
+        $buildResult.Succeeded | Should -BeTrue
+        $buildResult.PSObject.Properties.Name | Should -Contain 'Version'
+        ($null -eq $buildResult.Version) | Should -BeTrue
+        Should -Invoke -CommandName Invoke-Pester -Times 1 -Exactly -Scope It
+    }
+
+    It 'Rejects coverage below the floor when Pester supplies counts rather than a percentage' {
+        Mock -CommandName Invoke-Pester {
+            [PSCustomObject]@{
+                Result       = 'Passed'
+                FailedCount  = 0
+                PassedCount  = 2
+                TotalCount   = 2
+                CodeCoverage = [PSCustomObject]@{
+                    CommandsAnalyzedCount = 100
+                    CommandsExecutedCount = 84
+                    MissedCommands        = @()
+                }
+            }
+        }
         {
             & $script:invokeBuildPath `
                 -WorkspacePath $script:sandboxBuildDir `
+                -SkipStatic `
                 -SkipPackage `
                 -Coverage `
-                -MinCoverage 100 `
                 -Verbosity None `
                 -InformationAction SilentlyContinue
-        } | Should -Throw '*below target*'
+        } | Should -Throw '*84% is below target 85%*'
+        Should -Invoke -CommandName Invoke-Pester -Times 1 -Exactly -Scope It
+    }
+
+    It 'Reports a Pester failure before interpreting coverage' {
+        Mock -CommandName Invoke-Pester {
+            [PSCustomObject]@{ Result = 'Failed'; FailedCount = 1; PassedCount = 1; TotalCount = 2 }
+        }
+        {
+            & $script:invokeBuildPath -WorkspacePath $script:sandboxBuildDir -SkipStatic -SkipPackage -Coverage -Verbosity None
+        } | Should -Throw '*Failed; 1 of 2 tests passed*'
+        Should -Invoke -CommandName Invoke-Pester -Times 1 -Exactly -Scope It
     }
 }
 
@@ -1754,5 +1806,180 @@ Describe '17. Staged formatting is non-mutating' {
             (Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash | Should -BeExactly $fileHash
             (Get-FileHash -LiteralPath $indexPath -Algorithm SHA256).Hash | Should -BeExactly $indexHash
         }
+    }
+}
+
+Describe '18. Wake lifecycle: monotonic timing, lock-aware display and process binding' {
+    BeforeEach {
+        $script:awakeClock = [datetimeoffset]'2026-12-21T12:00:00+00:00'
+        $script:awakeElapsed = 0
+        $script:awakeHistory = [System.Collections.Generic.List[uint32]]::new()
+        $script:awakeNativeFlags = [uint32]2147483648
+        Mock -ModuleName PSAwake Initialize-AwakeInterop {}
+        Mock -ModuleName PSAwake Get-AwakeNow { return $script:awakeClock }
+        Mock -ModuleName PSAwake Get-AwakeMonotonicTime { return $script:awakeElapsed }
+        Mock -ModuleName PSAwake Invoke-Win32GetSystemExecutionState { return ($script:awakeNativeFlags -band 3) }
+        Mock -ModuleName PSAwake Invoke-Win32SetExecutionState {
+            $script:awakeHistory.Add($RawFlags)
+            $prior = $script:awakeNativeFlags
+            $script:awakeNativeFlags = $RawFlags
+            return $prior
+        }
+        Mock -ModuleName PSAwake Start-Sleep { $script:awakeElapsed++ }
+    }
+
+    It 'Measures a fixed duration independently from a backward or forward wall-clock step' {
+        Mock -ModuleName PSAwake Start-Sleep {
+            $script:awakeElapsed++
+            $script:awakeClock = $script:awakeClock.AddHours($(if ($script:awakeElapsed -eq 1) { -2 } else { 4 }))
+        }
+        Start-Awake -Seconds 3 -Quiet -NoProgress
+        $script:awakeElapsed | Should -Be 3
+        ($script:awakeHistory -join ',') | Should -Be '2147483649,2147483648'
+    }
+
+    It 'Uses monotonic remaining time in status after a wall-clock step' {
+        Mock -ModuleName PSAwake Start-Sleep {
+            $script:awakeElapsed++
+            $script:awakeClock = $script:awakeClock.AddHours(1)
+            (Get-AwakeStatus).Remaining.TotalSeconds | Should -Be (3 - $script:awakeElapsed)
+        }
+        Start-Awake -Seconds 3 -Quiet -NoProgress
+        $script:awakeElapsed | Should -Be 3
+    }
+
+    It 'Drops and reapplies only display on lock and unlock, without resetting the timer' {
+        $script:lockSequence = @(1, 0, -1, 1)
+        Mock -ModuleName PSAwake Get-AwakeSessionLockState { return $script:lockSequence[$script:awakeElapsed] }
+        Start-Awake -Seconds 4 -DisplayOn -AllowDisplayOffWhileLocked -Quiet -NoProgress
+        ($script:awakeHistory -join ',') | Should -Be '2147483651,2147483649,2147483651,2147483648'
+        $script:awakeElapsed | Should -Be 4
+    }
+
+    It 'Starts locked, preserves an outer display request, and restores its outer state' {
+        Mock -ModuleName PSAwake Get-AwakeSessionLockState { return 0 }
+        Invoke-WithAwake -DisplayOn -Quiet {
+            Start-Awake -Seconds 2 -DisplayOn -AllowDisplayOffWhileLocked -Quiet -NoProgress
+            (Get-AwakeStatus).SessionMode | Should -Be 'System + Display'
+        }
+        ($script:awakeHistory -join ',') | Should -Be '2147483651,2147483651,2147483651,2147483648'
+    }
+
+    It 'Does not acquire display if started locked, or reacquire it after the deadline' {
+        Mock -ModuleName PSAwake Get-AwakeSessionLockState { return [int]($script:awakeElapsed -ge 1) }
+        Start-Awake -Seconds 1 -DisplayOn -AllowDisplayOffWhileLocked -Quiet -NoProgress
+        ($script:awakeHistory -join ',') | Should -Be '2147483649,2147483648'
+        Should -Invoke -ModuleName PSAwake Get-AwakeSessionLockState -Times 1 -Exactly
+    }
+
+    It 'Requires DisplayOn and rejects its own PID or a combination of PID and duration' {
+        { Start-Awake -AllowDisplayOffWhileLocked -WhatIf } | Should -Throw '*requires -DisplayOn*'
+        { Start-Awake -ProcessId $PID -WhatIf } | Should -Throw '*own PowerShell host*'
+        { Start-Awake -ProcessId 42 -Seconds 1 -WhatIf } | Should -Throw
+        Should -Invoke -ModuleName PSAwake Initialize-AwakeInterop -Times 0 -Exactly
+    }
+
+    It 'Waits on the opened process handle, then restores state and disposes the handle' {
+        $script:awakeTestHandle = [Microsoft.Win32.SafeHandles.SafeWaitHandle]::new([IntPtr]1, $false)
+        Mock -ModuleName PSAwake Open-AwakeProcessHandle { return $script:awakeTestHandle }
+        Mock -ModuleName PSAwake Test-AwakeProcessExited { return ($script:awakeElapsed -ge 2) }
+        $otherProcessId = if ($PID -eq 42) { 43 } else { 42 }
+        Start-Awake -ProcessId $otherProcessId -Quiet
+        ($script:awakeHistory -join ',') | Should -Be '2147483649,2147483648'
+        $script:awakeElapsed | Should -Be 2
+        $script:awakeTestHandle.IsClosed | Should -BeTrue
+        Should -Invoke -ModuleName PSAwake Open-AwakeProcessHandle -Times 1 -Exactly
+    }
+
+    It 'Disposes an already exited target without acquiring a wake request' {
+        $script:awakeTestHandle = [Microsoft.Win32.SafeHandles.SafeWaitHandle]::new([IntPtr]1, $false)
+        Mock -ModuleName PSAwake Open-AwakeProcessHandle { return $script:awakeTestHandle }
+        Mock -ModuleName PSAwake Test-AwakeProcessExited { return $true }
+        $otherProcessId = if ($PID -eq 42) { 43 } else { 42 }
+        { Start-Awake -ProcessId $otherProcessId -Quiet } | Should -Throw '*already exited*'
+        $script:awakeHistory.Count | Should -Be 0
+        $script:awakeTestHandle.IsClosed | Should -BeTrue
+    }
+
+    It 'Retries a transient restore failure and never leaves a stale frame' {
+        $script:restoreAttempts = 0
+        Mock -ModuleName PSAwake Invoke-Win32SetExecutionState {
+            $script:restoreAttempts++
+            if ($script:restoreAttempts -eq 2) { return [uint32]0 }
+            return [uint32]2147483648
+        }
+        Start-Awake -Seconds 1 -Quiet -NoProgress
+        $script:restoreAttempts | Should -Be 3
+        (Get-AwakeStatus).IsSessionActive | Should -BeFalse
+    }
+
+    It 'Lets an outer finally restore the baseline after inner cleanup was unresolved' {
+        $script:nativeCalls = 0
+        Mock -ModuleName PSAwake Invoke-Win32SetExecutionState {
+            $script:nativeCalls++
+            if ($script:nativeCalls -in @(3, 4)) { return [uint32]0 }
+            return [uint32]2147483648
+        }
+        Invoke-WithAwake -Quiet {
+            Invoke-WithAwake -Quiet {} 2>$null
+            (Get-AwakeStatus).SessionMode | Should -Be 'Restore pending'
+        }
+        $script:nativeCalls | Should -Be 5
+        (Get-AwakeStatus).IsSessionActive | Should -BeFalse
+    }
+
+    It 'Does not re-enable display when an absolute deadline passes during the unlock query' {
+        Mock -ModuleName PSAwake Get-AwakeSessionLockState {
+            if ($script:awakeElapsed -eq 0) { return 0 }
+            $script:awakeClock = $script:awakeClock.AddSeconds(10)
+            return 1
+        }
+        Start-Awake -Until '2026-12-21T12:00:05Z' -DisplayOn -AllowDisplayOffWhileLocked -Quiet -NoProgress
+        $script:awakeElapsed | Should -Be 1
+        ($script:awakeHistory -join ',') | Should -Be '2147483649,2147483648'
+        Should -Invoke -ModuleName PSAwake Get-AwakeSessionLockState -Times 2 -Exactly -Scope It
+    }
+
+    It 'Restores the original flags when Windows rejects a lock-triggered display change' {
+        Mock -ModuleName PSAwake Get-AwakeSessionLockState { return [int]($script:awakeElapsed -eq 0) }
+        Mock -ModuleName PSAwake Invoke-Win32SetExecutionState {
+            $script:awakeHistory.Add($RawFlags)
+            if ($RawFlags -eq 2147483649) { return [uint32]0 }
+            $prior = $script:awakeNativeFlags
+            $script:awakeNativeFlags = $RawFlags
+            return $prior
+        }
+        { Start-Awake -Seconds 3 -DisplayOn -AllowDisplayOffWhileLocked -Quiet -NoProgress } |
+            Should -Throw '*Failed to change the Windows display wake request*'
+        ($script:awakeHistory -join ',') | Should -Be '2147483651,2147483649,2147483648'
+        (Get-AwakeStatus).IsSessionActive | Should -BeFalse
+    }
+
+    It 'Retains unresolved acquisition rollback and recovers it before taking another request' {
+        $script:awakeNativeFlags = [uint32]2147483650
+        Mock -ModuleName PSAwake Invoke-Win32SetExecutionState {
+            $script:awakeHistory.Add($RawFlags)
+            if ($script:awakeHistory.Count -in @(2, 3)) { return [uint32]0 }
+            $prior = $script:awakeNativeFlags
+            $script:awakeNativeFlags = $RawFlags
+            return $prior
+        }
+        try {
+            { Invoke-WithAwake -Quiet {} } | Should -Throw '*Rollback to*Cleanup is pending*'
+            (Get-AwakeStatus).SessionMode | Should -Be 'Restore pending'
+        }
+        finally {
+            Invoke-WithAwake -DisplayOn -Quiet {}
+        }
+        ($script:awakeHistory -join ',') | Should -Be '2147483649,2147483651,2147483650,2147483650,2147483651,2147483650'
+        $script:awakeNativeFlags | Should -Be ([uint32]2147483650)
+        (Get-AwakeStatus).IsSessionActive | Should -BeFalse
+    }
+
+    It 'Restores state before attempting the final progress update' {
+        Mock -ModuleName PSAwake Write-Progress { throw 'Progress renderer failed' } -ParameterFilter { $Completed }
+        { Start-Awake -Seconds 1 -Quiet } | Should -Throw '*Progress renderer failed*'
+        ($script:awakeHistory -join ',') | Should -Be '2147483649,2147483648'
+        (Get-AwakeStatus).IsSessionActive | Should -BeFalse
     }
 }

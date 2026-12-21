@@ -5,6 +5,21 @@ All notable changes to **PSAwake** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [2.5.0] - 2026-12-21
+
+### Added
+- `Start-Awake -ProcessId` binds a foreground wake request to an existing local process without controlling it.
+- `Start-Awake -DisplayOn -AllowDisplayOffWhileLocked` releases only its display request while locked and restores it on unlock if still active.
+
+### Fixed
+- Fixed-duration wake requests now use monotonic time starting at acquisition; `-Until` remains a wall-clock deadline.
+- Cleanup retries once on the owning thread, keeps unresolved state visible, and restores the request before clearing progress.
+- Isolated in-process build-gate tests from Pester coverage collection; real NUnit and JaCoCo report generation still runs in a separate PowerShell process.
+- `Invoke-Build.ps1 -SkipStatic -PassThru` returns build metadata without running manifest validation. `Version` is null when version metadata is unavailable.
+- Expanded real Windows timeout coverage and documented interactive Ctrl+C, session-lock, and process-lifetime validation.
+
 ## [2.4.0] - 2026-12-21
 
 ### Security
@@ -88,7 +103,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial `PSAwake` module release featuring `Start-Awake` (`awake`), `Invoke-WithAwake` (`iawake`), strongly typed C# `[Flags] uint` `ExecutionState` interop, and argument tab-completers.
 
-[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.4.0...HEAD
+[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.5.0...HEAD
+[2.5.0]: https://github.com/mamanakis/PS-Tools/compare/v2.4.0...v2.5.0
 [2.4.0]: https://github.com/mamanakis/PS-Tools/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/mamanakis/PS-Tools/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/mamanakis/PS-Tools/compare/v2.1.0...v2.2.0

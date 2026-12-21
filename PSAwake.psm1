@@ -43,12 +43,15 @@ function Initialize-AwakeInterop {
         )
     }
 
-    if (-not ('AwakeInterop.PowerManagement' -as [type])) {
+    # Use a new namespace so an older module's Add-Type definitions cannot shadow the new API.
+    if (-not ('AwakeInteropV2.PowerManagement' -as [type])) {
         $typeDef = @'
 using System;
+using System.ComponentModel;
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
-namespace AwakeInterop {
+namespace AwakeInteropV2 {
     [Flags]
     public enum ExecutionState : uint {
         None            = 0x00000000,
@@ -59,6 +62,77 @@ namespace AwakeInterop {
     }
 
     public static class PowerManagement {
+        private const uint Synchronize = 0x00100000;
+        private const uint WaitObject0 = 0;
+        private const uint WaitTimeout = 258;
+        private const int WtsCurrentSession = -1;
+        private const int WtsSessionInfoEx = 25;
+
+        // WTSINFOEXW Level is at 0; the union starts at 8 (LARGE_INTEGER alignment).
+        // Two 32-bit fields in WTSINFOEX_LEVEL1W precede SessionFlags.
+        private const int WtsSessionFlagsOffset = 16;
+
+        [DllImport("wtsapi32.dll", ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool WTSQuerySessionInformationW(
+            IntPtr server, int sessionId, int infoClass, out IntPtr buffer, out int bytesReturned);
+
+        [DllImport("wtsapi32.dll", ExactSpelling = true)]
+        private static extern void WTSFreeMemory(IntPtr buffer);
+
+        [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+        private static extern SafeWaitHandle OpenProcess(
+            uint access, [MarshalAs(UnmanagedType.Bool)] bool inheritHandle, int processId);
+
+        [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+        private static extern uint WaitForSingleObject(SafeWaitHandle handle, uint milliseconds);
+
+        public static int GetSessionLockState() {
+            IntPtr buffer;
+            int size;
+            if (!WTSQuerySessionInformationW(IntPtr.Zero, WtsCurrentSession, WtsSessionInfoEx, out buffer, out size)) {
+                return -1;
+            }
+            try {
+                if (buffer == IntPtr.Zero || size < WtsSessionFlagsOffset + sizeof(int) || Marshal.ReadInt32(buffer) != 1) {
+                    return -1;
+                }
+                int flags = Marshal.ReadInt32(buffer, WtsSessionFlagsOffset);
+                if (flags != 0 && flags != 1) {
+                    return -1;
+                }
+                // Windows 7 / Server 2008 R2 reported the lock and unlock values reversed.
+                var version = Environment.OSVersion.Version;
+                return version.Major == 6 && version.Minor == 1 ? 1 - flags : flags;
+            }
+            finally {
+                if (buffer != IntPtr.Zero) {
+                    WTSFreeMemory(buffer);
+                }
+            }
+        }
+
+        public static SafeWaitHandle OpenProcessForWait(int processId) {
+            SafeWaitHandle handle = OpenProcess(Synchronize, false, processId);
+            if (handle.IsInvalid) {
+                int error = Marshal.GetLastWin32Error();
+                handle.Dispose();
+                throw new Win32Exception(error);
+            }
+            return handle;
+        }
+
+        public static bool HasProcessExited(SafeWaitHandle handle) {
+            uint result = WaitForSingleObject(handle, 0);
+            if (result == WaitObject0) {
+                return true;
+            }
+            if (result == WaitTimeout) {
+                return false;
+            }
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
+
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern uint SetThreadExecutionState(ExecutionState esFlags);
 
@@ -85,7 +159,7 @@ function Invoke-Win32SetExecutionState {
         [Parameter(Mandatory = $true)]
         [uint32]$RawFlags
     )
-    return [AwakeInterop.PowerManagement]::SetThreadExecutionState([AwakeInterop.ExecutionState]$RawFlags)
+    return [AwakeInteropV2.PowerManagement]::SetThreadExecutionState([AwakeInteropV2.ExecutionState]$RawFlags)
 }
 
 function Invoke-Win32GetSystemExecutionState {
@@ -95,7 +169,7 @@ function Invoke-Win32GetSystemExecutionState {
 
     $sysFlags = [uint32]0
     # InformationLevel 16 = SystemExecutionState (unprivileged read; 0 = STATUS_SUCCESS)
-    $ntStatus = [AwakeInterop.PowerManagement]::CallNtPowerInformation(16, [IntPtr]::Zero, 0, [ref]$sysFlags, 4)
+    $ntStatus = [AwakeInteropV2.PowerManagement]::CallNtPowerInformation(16, [IntPtr]::Zero, 0, [ref]$sysFlags, 4)
     if ($ntStatus -ne 0) {
         return $null
     }
@@ -107,6 +181,34 @@ function Get-AwakeNow {
     [OutputType([datetimeoffset])]
     param()
     return [datetimeoffset]::Now
+}
+
+function Get-AwakeMonotonicTime {
+    [CmdletBinding()]
+    [OutputType([double])]
+    param()
+    return [double][System.Diagnostics.Stopwatch]::GetTimestamp() / [System.Diagnostics.Stopwatch]::Frequency
+}
+
+function Get-AwakeSessionLockState {
+    [CmdletBinding()]
+    [OutputType([int])]
+    param()
+    return [AwakeInteropV2.PowerManagement]::GetSessionLockState()
+}
+
+function Open-AwakeProcessHandle {
+    [CmdletBinding()]
+    [OutputType([Microsoft.Win32.SafeHandles.SafeWaitHandle])]
+    param ([Parameter(Mandatory = $true)][int]$ProcessId)
+    return [AwakeInteropV2.PowerManagement]::OpenProcessForWait($ProcessId)
+}
+
+function Test-AwakeProcessExited {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param ([Parameter(Mandatory = $true)][Microsoft.Win32.SafeHandles.SafeWaitHandle]$Handle)
+    return [AwakeInteropV2.PowerManagement]::HasProcessExited($Handle)
 }
 
 function Format-AwakeDuration {
@@ -377,13 +479,42 @@ function Enter-AwakeState {
     # 0x80000001 = Continuous + SystemRequired | 0x80000003 = Continuous + SystemRequired + DisplayRequired
     $requestedFlags = if ($DisplayOn) { [uint32]2147483651 } else { [uint32]2147483649 }
     $currentThread = [System.Environment]::CurrentManagedThreadId
-    $threadStack = Get-AwakeThreadStack -Create
+    $threadStack = Get-AwakeThreadStack
 
-    # Preserve stronger flags from any outer PSAwake frame on the current thread
-    $effectiveFlags = $requestedFlags
-    if ($threadStack.Count -gt 0) {
-        $effectiveFlags = $effectiveFlags -bor $threadStack.Peek().EffectiveRawState
+    # Recover abandoned cleanup on this thread before lending its state to a new frame.
+    while ($null -ne $threadStack -and $threadStack.Count -gt 0 -and
+        $threadStack.Peek().PSObject.Properties['RestorePending'] -and $threadStack.Peek().RestorePending) {
+        Exit-AwakeState -Frame ($threadStack.Peek())
     }
+    $threadStack = Get-AwakeThreadStack -Create
+    $nowDto = Get-AwakeNow
+    $targetLocal = if ($null -ne $TargetEndTime) { $TargetEndTime.LocalDateTime } else { $null }
+    $targetUtc = if ($null -ne $TargetEndTime) { $TargetEndTime.UtcDateTime } else { $null }
+    $frame = [PSCustomObject]@{
+        Id                = [guid]::NewGuid()
+        ThreadId          = $currentThread
+        PreviousRawState  = [uint32]0
+        InheritedRawState = [uint32]0
+        EffectiveRawState = [uint32]0
+        RestorePending    = $false
+        DisplayOn         = $false
+        Mode              = 'SystemOnly'
+        SourceCommand     = $SourceCommand
+        OperationName     = $OperationName
+        StartedAt         = $nowDto.LocalDateTime
+        StartedAtUtc      = $nowDto.UtcDateTime
+        TargetEndTime     = $targetLocal
+        TargetEndTimeUtc  = $targetUtc
+        DeadlineSeconds   = $null
+    }
+
+    if ($threadStack.Count -gt 0) {
+        $frame.InheritedRawState = $threadStack.Peek().EffectiveRawState
+    }
+    $effectiveFlags = $requestedFlags -bor $frame.InheritedRawState
+    $frame.EffectiveRawState = $effectiveFlags
+    $frame.DisplayOn = [bool]($effectiveFlags -band 2)
+    $frame.Mode = if ($frame.DisplayOn) { 'System + Display' } else { 'SystemOnly' }
 
     $previousRaw = Invoke-Win32SetExecutionState -RawFlags $effectiveFlags
     if ($previousRaw -eq 0) {
@@ -397,7 +528,9 @@ function Enter-AwakeState {
     }
 
     # Preserve any pre-existing non-PSAwake continuous flags on this thread
+    $frame.PreviousRawState = $previousRaw
     $preservedMask = $previousRaw -band [uint32]2147483715 # Continuous | System | Display | AwayMode
+    $frame.InheritedRawState = $frame.InheritedRawState -bor $preservedMask
     if (($effectiveFlags -band $preservedMask) -ne $preservedMask) {
         $effectiveFlags = $effectiveFlags -bor $preservedMask
         $reapply = Invoke-Win32SetExecutionState -RawFlags $effectiveFlags
@@ -407,7 +540,10 @@ function Enter-AwakeState {
             $rollbackResult = Invoke-Win32SetExecutionState -RawFlags $rollbackFlags
             $errMessage = 'Failed to merge existing Windows thread execution state flags.'
             if ($rollbackResult -eq 0) {
-                $errMessage = "$errMessage Best-effort rollback to prior state (0x$($rollbackFlags.ToString('X8'))) also failed."
+                # The first call succeeded; keep a recovery record even though acquisition failed.
+                $frame.RestorePending = $true
+                $threadStack.Push($frame)
+                $errMessage = "$errMessage Rollback to 0x$($rollbackFlags.ToString('X8')) also failed. Cleanup is pending on this thread."
             }
             $winEx = [System.ComponentModel.Win32Exception]::new($mergeErrCode, $errMessage)
             throw [System.Management.Automation.ErrorRecord]::new(
@@ -416,28 +552,29 @@ function Enter-AwakeState {
         }
     }
 
-    $nowDto = Get-AwakeNow
-    $targetLocal = if ($null -ne $TargetEndTime) { $TargetEndTime.LocalDateTime } else { $null }
-    $targetUtc = if ($null -ne $TargetEndTime) { $TargetEndTime.UtcDateTime } else { $null }
-
-    $isDisplayEffective = [bool]($effectiveFlags -band 0x00000002)
-    $frame = [PSCustomObject]@{
-        Id                = [guid]::NewGuid()
-        ThreadId          = $currentThread
-        PreviousRawState  = $previousRaw
-        EffectiveRawState = $effectiveFlags
-        DisplayOn         = $isDisplayEffective
-        Mode              = if ($isDisplayEffective) { 'System + Display' } else { 'SystemOnly' }
-        SourceCommand     = $SourceCommand
-        OperationName     = $OperationName
-        StartedAt         = $nowDto.LocalDateTime
-        StartedAtUtc      = $nowDto.UtcDateTime
-        TargetEndTime     = $targetLocal
-        TargetEndTimeUtc  = $targetUtc
-    }
+    $frame.EffectiveRawState = $effectiveFlags
+    $frame.DisplayOn = [bool]($effectiveFlags -band 2)
+    $frame.Mode = if ($frame.DisplayOn) { 'System + Display' } else { 'SystemOnly' }
 
     $threadStack.Push($frame)
     return $frame
+}
+
+function Restore-AwakeNativeState {
+    [CmdletBinding()]
+    [OutputType([void])]
+    param ([Parameter(Mandatory = $true)][uint32]$RawFlags)
+
+    # One bounded retry, always on the acquiring thread.
+    for ($attempt = 0; $attempt -lt 2; $attempt++) {
+        if ((Invoke-Win32SetExecutionState -RawFlags $RawFlags) -ne 0) { return }
+        $errorCode = [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()
+    }
+    $message = 'Failed to restore prior Windows thread execution state after two attempts. Cleanup is unresolved on this thread; close this PowerShell host if the request persists.'
+    $winEx = [System.ComponentModel.Win32Exception]::new($errorCode, $message)
+    throw [System.Management.Automation.ErrorRecord]::new(
+        $winEx, 'RestoreExecutionStateFailed', [System.Management.Automation.ErrorCategory]::InvalidOperation, $RawFlags
+    )
 }
 
 function Exit-AwakeState {
@@ -459,7 +596,20 @@ function Exit-AwakeState {
     }
 
     $threadStack = Get-AwakeThreadStack
-    if ($null -eq $threadStack -or $threadStack.Count -eq 0 -or $threadStack.Peek().Id -ne $Frame.Id) {
+    $popCount = 0
+    $found = $false
+    if ($null -ne $threadStack) {
+        foreach ($candidate in $threadStack.ToArray()) {
+            $popCount++
+            if ($candidate.Id -eq $Frame.Id) {
+                $found = $true
+                break
+            }
+            # An outer finally may unwind past children that already tried and failed to restore.
+            if (-not $candidate.PSObject.Properties['RestorePending'] -or -not $candidate.RestorePending) { break }
+        }
+    }
+    if (-not $found) {
         $ex = [System.InvalidOperationException]::new(
             "Cannot exit wake-lock frame '$($Frame.Id)' because it is not the active top frame on thread $currentThread."
         )
@@ -468,24 +618,41 @@ function Exit-AwakeState {
         )
     }
 
-    [void]$threadStack.Pop()
+    if ($candidate.PSObject.Properties['RestorePending']) { $candidate.RestorePending = $true }
+    $restoreFlags = ([uint32]$candidate.PreviousRawState) -bor [uint32]2147483648
+    Restore-AwakeNativeState -RawFlags $restoreFlags
+    for ($index = 0; $index -lt $popCount; $index++) {
+        [void]$threadStack.Pop()
+    }
     if ($threadStack.Count -eq 0) {
         $removed = $null
         [void]$script:AwakeStacks.TryRemove($currentThread, [ref]$removed)
     }
+}
 
-    # Restore exact prior continuous state (ensuring ES_CONTINUOUS bit 0x80000000 is present)
-    $restoreFlags = ([uint32]$Frame.PreviousRawState) -bor [uint32]2147483648
-    $result = Invoke-Win32SetExecutionState -RawFlags $restoreFlags
-    if ($result -eq 0) {
-        $winEx = [System.ComponentModel.Win32Exception]::new(
-            [System.Runtime.InteropServices.Marshal]::GetLastWin32Error(),
-            'Failed to restore prior Windows thread execution state via kernel32.dll.'
-        )
-        throw [System.Management.Automation.ErrorRecord]::new(
-            $winEx, 'RestoreExecutionStateFailed', [System.Management.Automation.ErrorCategory]::InvalidOperation, $restoreFlags
-        )
+function Invoke-AwakeDisplayUpdate {
+    [CmdletBinding()]
+    [OutputType([void])]
+    param (
+        [Parameter(Mandatory = $true)][pscustomobject]$Frame,
+        [Parameter(Mandatory = $true)][bool]$RequestDisplay
+    )
+
+    $stack = Get-AwakeThreadStack
+    if ($Frame.ThreadId -ne [System.Environment]::CurrentManagedThreadId -or
+        $null -eq $stack -or $stack.Count -eq 0 -or $stack.Peek().Id -ne $Frame.Id) {
+        throw 'Only the owning thread may update the active wake-lock frame.'
     }
+    $flags = $Frame.InheritedRawState -bor [uint32]2147483649
+    if ($RequestDisplay) { $flags = $flags -bor [uint32]2 }
+    if ($flags -eq $Frame.EffectiveRawState) { return }
+
+    if ((Invoke-Win32SetExecutionState -RawFlags $flags) -eq 0) {
+        throw 'Failed to change the Windows display wake request; ending the lock-aware session.'
+    }
+    $Frame.EffectiveRawState = $flags
+    $Frame.DisplayOn = [bool]($flags -band 2)
+    $Frame.Mode = if ($Frame.DisplayOn) { 'System + Display' } else { 'SystemOnly' }
 }
 
 function Get-AwakeAgentSkillTemplate {
@@ -496,7 +663,7 @@ function Get-AwakeAgentSkillTemplate {
     $agentsContent = @'
 # PSAwake Agent Rules & Context Directory
 
-Welcome! This is **PSAwake** (v2.4.0), a lightweight, zero-dependency, pure-PowerShell utility that uses official Windows Power Management APIs (`kernel32.dll` and `powrprof.dll`) to prevent idle system sleep and display power-offs.
+Welcome! This is **PSAwake** (v2.5.0), a lightweight, zero-dependency, pure-PowerShell utility that uses official Windows Power Management APIs (`kernel32.dll` and `powrprof.dll`) to prevent idle system sleep and display power-offs.
 
 ## __ICON_TOOLS__ Tech Stack & Platform Constraints
 - **Platform:** Windows ONLY (`$env:OS -eq 'Windows_NT'`). On non-Windows OS, fail-fast with `PlatformNotSupported`.
@@ -710,7 +877,11 @@ function Get-AwakeStatus {
     }
 
     $topFrame = if ($isActive) { $threadStack.Peek() } else { $null }
-    $remaining = if ($isActive -and $null -ne $topFrame.TargetEndTime) {
+    $remaining = if ($isActive -and $topFrame.PSObject.Properties['DeadlineSeconds'] -and $null -ne $topFrame.DeadlineSeconds) {
+        $secondsLeft = $topFrame.DeadlineSeconds - (Get-AwakeMonotonicTime)
+        [timespan]::FromSeconds([math]::Max(0, [math]::Ceiling($secondsLeft)))
+    }
+    elseif ($isActive -and $null -ne $topFrame.TargetEndTime) {
         $endUtc = if ($null -ne $topFrame.PSObject.Properties['TargetEndTimeUtc'] -and $null -ne $topFrame.TargetEndTimeUtc) {
             $topFrame.TargetEndTimeUtc
         }
@@ -724,12 +895,16 @@ function Get-AwakeStatus {
         $null
     }
 
+    $sessionMode = if (-not $isActive) { 'Inactive' }
+    elseif ($topFrame.PSObject.Properties['RestorePending'] -and $topFrame.RestorePending) { 'Restore pending' }
+    else { $topFrame.Mode }
+
     [PSCustomObject]@{
         PSTypeName        = 'PSAwake.Status'
         ProcessId         = $PID
         IsSessionActive   = $isActive
         NestingDepth      = $stackCount
-        SessionMode       = if ($isActive) { $topFrame.Mode } else { 'Inactive' }
+        SessionMode       = $sessionMode
         SourceCommand     = if ($isActive) { $topFrame.SourceCommand } else { $null }
         OperationName     = if ($isActive) { $topFrame.OperationName } else { $null }
         StartedAt         = if ($isActive) { $topFrame.StartedAt } else { $null }
@@ -747,8 +922,8 @@ function Start-Awake {
     Prevents idle-triggered Windows sleep or display timeout.
 
 .DESCRIPTION
-    Acquires a continuous Win32 SetThreadExecutionState request for an indefinite period,
-    a fixed duration, or until a local target time, and restores the thread's prior execution
+    Acquires a continuous Win32 SetThreadExecutionState request indefinitely, for a fixed
+    duration, until a target time, or while a process runs, and restores the thread's prior execution
     state when finished or interrupted with Ctrl+C.
 
 .PARAMETER Hours
@@ -756,6 +931,7 @@ function Start-Awake {
 
 .PARAMETER Minutes
     Minutes to keep the session awake. Accepts positional input (e.g., awake 45).
+    The -TimeLimit alias is also in minutes, not seconds.
 
 .PARAMETER Seconds
     Seconds to keep the session awake.
@@ -763,6 +939,14 @@ function Start-Awake {
 .PARAMETER Until
     Local target time string. Time-only strings (e.g., '17:00') roll forward to tomorrow if
     already past; explicit date/time strings must be in the future.
+
+.PARAMETER ProcessId
+    Keeps the system awake while the specified local process is running. Does not start or stop it.
+    Mutually exclusive with duration parameters and -Until. The current host cannot be the target.
+
+.PARAMETER AllowDisplayOffWhileLocked
+    Requires -DisplayOn. Drops this command's display request when the Windows session is locked,
+    and restores it on unlock if this command is still active. The system request is unchanged.
 
 .PARAMETER DisplayOn
     Also prevents idle display/monitor power-off.
@@ -813,9 +997,16 @@ function Start-Awake {
         [ValidateNotNullOrEmpty()]
         [string]$Until,
 
+        [Parameter(ParameterSetName = 'Process', Mandatory = $true)]
+        [ValidateRange(1, 2147483647)]
+        [int]$ProcessId,
+
         [Parameter()]
         [Alias('d')]
         [switch]$DisplayOn,
+
+        [Parameter()]
+        [switch]$AllowDisplayOffWhileLocked,
 
         [Parameter()]
         [switch]$NoProgress,
@@ -825,9 +1016,16 @@ function Start-Awake {
         [switch]$Quiet
     )
 
+    if ($AllowDisplayOffWhileLocked -and -not $DisplayOn) {
+        throw '-AllowDisplayOffWhileLocked requires -DisplayOn.'
+    }
+    if ($ProcessId -eq $PID) {
+        throw 'Start-Awake cannot bind to its own PowerShell host process.'
+    }
+
     $now = Get-AwakeNow
     $endTime = $null
-
+    $totalSeconds = ([long]$Hours * 3600L) + ([long]$Minutes * 60L) + [long]$Seconds
     if ($PSCmdlet.ParameterSetName -eq 'Until') {
         try {
             $endTime = Resolve-AwakeUntil -Until $Until -Now $now
@@ -835,72 +1033,113 @@ function Start-Awake {
         catch {
             $PSCmdlet.ThrowTerminatingError($_)
         }
-        $totalSeconds = [math]::Ceiling(($endTime.UtcDateTime - $now.UtcDateTime).TotalSeconds)
-    }
-    else {
-        $totalSeconds = ([long]$Hours * 3600L) + ([long]$Minutes * 60L) + [long]$Seconds
-        if ($totalSeconds -gt 0) {
-            $endTime = $now.AddSeconds($totalSeconds)
-        }
     }
 
     $inv = [System.Globalization.CultureInfo]::InvariantCulture
     $modeText = if ($DisplayOn) { 'System + Display' } else { 'System only (screen can sleep)' }
-    $targetDesc = if ($null -ne $endTime) { "until $($endTime.ToString('yyyy-MM-dd HH:mm:ss', $inv))" } else { 'indefinitely' }
+    if ($AllowDisplayOffWhileLocked) { $modeText = "$modeText; allow display off while locked" }
+    $targetDesc = if ($null -ne $endTime) { "until $($endTime.ToString('yyyy-MM-dd HH:mm:ss', $inv))" }
+    elseif ($totalSeconds -gt 0) { "for $totalSeconds seconds" }
+    elseif ($ProcessId -ne 0) { "until process $ProcessId exits" }
+    else { 'indefinitely' }
 
     if (-not $PSCmdlet.ShouldProcess("Windows Idle Power State ($modeText)", "Keep awake $targetDesc")) {
         return
     }
 
+    $frame = $null
+    $processHandle = $null
+    $isTimed = $null -ne $endTime -or $totalSeconds -gt 0
+    $hasInfoPref = $PSBoundParameters.ContainsKey('InformationAction')
+    $operationName = if ($ProcessId -ne 0) { "Process $ProcessId" } else { 'Interactive Timer' }
+    $isLocked = $false
     try {
         Initialize-AwakeInterop
-        $frame = Enter-AwakeState -DisplayOn:$DisplayOn -SourceCommand 'Start-Awake' -OperationName 'Interactive Timer' -TargetEndTime $endTime
-    }
-    catch {
-        $PSCmdlet.ThrowTerminatingError($_)
-    }
-
-    $hasInfoPref = $PSBoundParameters.ContainsKey('InformationAction')
-
-    try {
-        if ($null -ne $endTime) {
-            $endUtc = $endTime.UtcDateTime
-            Write-AwakeInfo -Message "Awake [$($frame.Mode)] until $($endTime.ToString('yyyy-MM-dd HH:mm:ss', $inv)). Press Ctrl+C to cancel..." -Quiet $Quiet.IsPresent -RespectCallerPreference $hasInfoPref
-
-            while ((Get-AwakeNow).UtcDateTime -lt $endUtc) {
-                $remainingSpan = $endUtc - (Get-AwakeNow).UtcDateTime
-                $remainingSec = [math]::Max(0, [math]::Ceiling($remainingSpan.TotalSeconds))
-
-                if (-not $NoProgress -and $totalSeconds -gt 0) {
-                    $elapsed = $totalSeconds - $remainingSec
-                    $percent = [math]::Min(100, [math]::Max(0, [int](($elapsed / $totalSeconds) * 100)))
-                    $fmtRem = Format-AwakeDuration -Duration $remainingSpan
-                    $status = "$fmtRem remaining (Ends $($endTime.ToString('HH:mm:ss', $inv)))"
-                    Write-Progress -Activity "Awake [$($frame.Mode)]" -Status $status -PercentComplete $percent
-                }
-
-                if ($remainingSec -le 0) { break }
-                Start-Sleep -Seconds ([math]::Min(5, $remainingSec))
+        if ($ProcessId -ne 0) {
+            $processHandle = Open-AwakeProcessHandle -ProcessId $ProcessId
+            if (Test-AwakeProcessExited -Handle $processHandle) {
+                throw "Process $ProcessId already exited; no wake request was acquired."
             }
         }
-        else {
-            Write-AwakeInfo -Message "Awake [$($frame.Mode)] indefinitely. Press Ctrl+C to stop..." -Quiet $Quiet.IsPresent -RespectCallerPreference $hasInfoPref
-            while ($true) {
-                Start-Sleep -Seconds 60
+        if ($AllowDisplayOffWhileLocked) {
+            $isLocked = (Get-AwakeSessionLockState) -eq 0
+        }
+        if ($null -ne $endTime) {
+            $untilSeconds = ($endTime.UtcDateTime - (Get-AwakeNow).UtcDateTime).TotalSeconds
+            if ($untilSeconds -le 0) { throw 'The -Until deadline passed before a wake request could be acquired.' }
+            $totalSeconds = $untilSeconds
+        }
+
+        $frame = Enter-AwakeState -DisplayOn:($DisplayOn -and -not $isLocked) -SourceCommand 'Start-Awake' `
+            -OperationName $operationName -TargetEndTime $endTime
+        if ($isTimed -and $null -eq $endTime) {
+            $frame.DeadlineSeconds = (Get-AwakeMonotonicTime) + $totalSeconds
+            $endTime = (Get-AwakeNow).AddSeconds($totalSeconds)
+            $frame.TargetEndTime = $endTime.LocalDateTime
+            $frame.TargetEndTimeUtc = $endTime.UtcDateTime
+        }
+
+        $activeDesc = if ($null -ne $frame.DeadlineSeconds) {
+            "for $totalSeconds seconds (estimated end $($endTime.ToString('yyyy-MM-dd HH:mm:ss', $inv)))"
+        }
+        else { $targetDesc }
+        Write-AwakeInfo -Message "Awake [$($frame.Mode)] $activeDesc. Press Ctrl+C to stop..." -Quiet $Quiet.IsPresent -RespectCallerPreference $hasInfoPref
+
+        $refreshLock = $false
+        while ($true) {
+            if ($null -ne $processHandle -and (Test-AwakeProcessExited -Handle $processHandle)) { break }
+            $waitSeconds = 60
+            if ($isTimed) {
+                $remainingSpan = if ($null -ne $frame.DeadlineSeconds) {
+                    [timespan]::FromSeconds($frame.DeadlineSeconds - (Get-AwakeMonotonicTime))
+                }
+                else { $endTime.UtcDateTime - (Get-AwakeNow).UtcDateTime }
+                if ($remainingSpan -le [timespan]::Zero) { break }
+                $waitSeconds = [math]::Min(5, [math]::Ceiling($remainingSpan.TotalSeconds))
             }
+
+            if ($AllowDisplayOffWhileLocked -and $refreshLock) {
+                $lockState = Get-AwakeSessionLockState
+                if ($isTimed) {
+                    $expired = if ($null -ne $frame.DeadlineSeconds) { (Get-AwakeMonotonicTime) -ge $frame.DeadlineSeconds }
+                    else { (Get-AwakeNow).UtcDateTime -ge $endTime.UtcDateTime }
+                    if ($expired) { break }
+                }
+                # On transient query failure, retain the last known state rather than toggle.
+                if ($lockState -eq 0 -or $lockState -eq 1) {
+                    $isLocked = $lockState -eq 0
+                    Invoke-AwakeDisplayUpdate -Frame $frame -RequestDisplay (-not $isLocked)
+                }
+            }
+            $refreshLock = $true
+            if ($AllowDisplayOffWhileLocked -or $null -ne $processHandle) { $waitSeconds = 1 }
+
+            if ($isTimed -and -not $NoProgress) {
+                $elapsed = $totalSeconds - $remainingSpan.TotalSeconds
+                $percent = [math]::Min(100, [math]::Max(0, [int](($elapsed / $totalSeconds) * 100)))
+                $fmtRem = Format-AwakeDuration -Duration $remainingSpan
+                Write-Progress -Activity 'Awake' -Status "$fmtRem remaining [$($frame.Mode)]" -PercentComplete $percent
+            }
+            Start-Sleep -Seconds $waitSeconds
         }
     }
     finally {
-        if (-not $NoProgress -and $null -ne $endTime) {
-            Write-Progress -Activity "Awake [$($frame.Mode)]" -Completed
-        }
-
         try {
-            Exit-AwakeState -Frame $frame
-            Write-AwakeInfo -Message 'Prior Windows sleep state restored.' -Quiet $Quiet.IsPresent -RespectCallerPreference $hasInfoPref
+            if ($null -ne $frame) {
+                try {
+                    Exit-AwakeState -Frame $frame
+                    Write-AwakeInfo -Message 'Prior Windows sleep state restored.' -Quiet $Quiet.IsPresent -RespectCallerPreference $hasInfoPref
+                }
+                catch {
+                    Write-Error -ErrorRecord $_ -ErrorAction Continue
+                }
+            }
         }
-        catch {
-            Write-Error -ErrorRecord $_ -ErrorAction Continue
+        finally {
+            if ($null -ne $processHandle) { $processHandle.Dispose() }
+            if ($null -ne $frame -and $isTimed -and -not $NoProgress) {
+                Write-Progress -Activity 'Awake' -Completed
+            }
         }
     }
 }
@@ -1003,18 +1242,18 @@ function Invoke-WithAwake {
         return
     }
 
-    try {
-        Initialize-AwakeInterop
-        $frame = Enter-AwakeState -DisplayOn:$DisplayOn -SourceCommand 'Invoke-WithAwake' -OperationName $operationLabel
-    }
-    catch {
-        $PSCmdlet.ThrowTerminatingError($_)
-    }
-
+    $frame = $null
+    $stopwatch = $null
     $hasInfoPref = $PSBoundParameters.ContainsKey('InformationAction')
-    $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
-
     try {
+        try {
+            Initialize-AwakeInterop
+            $frame = Enter-AwakeState -DisplayOn:$DisplayOn -SourceCommand 'Invoke-WithAwake' -OperationName $operationLabel
+        }
+        catch {
+            $PSCmdlet.ThrowTerminatingError($_)
+        }
+        $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
         Write-AwakeInfo -Message "[Awake: $($frame.Mode)] Running '$operationLabel'..." -Quiet $Quiet.IsPresent -RespectCallerPreference $hasInfoPref
 
         if ($PSCmdlet.ParameterSetName -eq 'ScriptBlock') {
@@ -1025,15 +1264,18 @@ function Invoke-WithAwake {
         }
     }
     finally {
-        $stopwatch.Stop()
-
-        try {
-            Exit-AwakeState -Frame $frame
-            $elapsed = Format-AwakeDuration -Duration $stopwatch.Elapsed -IncludeMilliseconds
-            Write-AwakeInfo -Message "[Awake] Completed '$operationLabel' in $elapsed. Prior sleep state restored." -Quiet $Quiet.IsPresent -RespectCallerPreference $hasInfoPref
-        }
-        catch {
-            Write-Error -ErrorRecord $_ -ErrorAction Continue
+        if ($null -ne $frame) {
+            try {
+                Exit-AwakeState -Frame $frame
+                if ($null -ne $stopwatch) {
+                    $stopwatch.Stop()
+                    $elapsed = Format-AwakeDuration -Duration $stopwatch.Elapsed -IncludeMilliseconds
+                    Write-AwakeInfo -Message "[Awake] Completed '$operationLabel' in $elapsed. Prior sleep state restored." -Quiet $Quiet.IsPresent -RespectCallerPreference $hasInfoPref
+                }
+            }
+            catch {
+                Write-Error -ErrorRecord $_ -ErrorAction Continue
+            }
         }
     }
 }
@@ -1378,15 +1620,19 @@ Register-ArgumentCompleter -CommandName @('Invoke-WithAwake', 'iawake') -Paramet
 
 $MyInvocation.MyCommand.ScriptBlock.Module.OnRemove = {
     $currentThread = [System.Environment]::CurrentManagedThreadId
-    $threadStack = $null
-    if ($script:AwakeStacks.TryRemove($currentThread, [ref]$threadStack) -and $threadStack.Count -gt 0) {
-        if ('AwakeInterop.PowerManagement' -as [type]) {
-            $frames = $threadStack.ToArray()
-            $baseFrame = $frames[$frames.Length - 1]
-            $restore = ([uint32]$baseFrame.PreviousRawState) -bor [uint32]2147483648
-            [void][AwakeInterop.PowerManagement]::SetThreadExecutionState([AwakeInterop.ExecutionState]$restore)
+    $threadStack = Get-AwakeThreadStack
+    if ($null -ne $threadStack -and $threadStack.Count -gt 0) {
+        $frames = $threadStack.ToArray()
+        $baseFrame = $frames[$frames.Length - 1]
+        $restore = ([uint32]$baseFrame.PreviousRawState) -bor [uint32]2147483648
+        try {
+            Restore-AwakeNativeState -RawFlags $restore
+            $removed = $null
+            [void]$script:AwakeStacks.TryRemove($currentThread, [ref]$removed)
         }
-        $threadStack.Clear()
+        catch {
+            Write-Error -ErrorRecord $_ -ErrorAction Continue
+        }
     }
 }
 

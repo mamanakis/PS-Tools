@@ -14,3 +14,4 @@ Thumbs.db
 
 # Development files
 to-do.md
+*.patch

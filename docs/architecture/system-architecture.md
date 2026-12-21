@@ -2,7 +2,7 @@
 
 ## 1. System Context
 
-`PSAwake` sits between interactive/automated PowerShell workloads and the Windows Power Manager. Rather than faking user input, it communicates directly with Win32 kernel and power-profile APIs via an inline C# P/Invoke boundary ([ADR-001](adr/ADR-001-win32-interop-over-synthetic-input.md)), while exposing an idiomatic PowerShell cmdlet surface, Extended Type System (ETS) metadata ([ADR-004](adr/ADR-004-ets-types-and-format-split.md)), native `Get-Help` topics, and a transactional offline distribution pipeline ([ADR-003](adr/ADR-003-single-quoted-installer-packaging.md)).
+`PSAwake` sits between interactive/automated PowerShell workloads and the Windows Power Manager. Rather than faking user input, it communicates directly with Win32 power, session, and process APIs via an inline C# P/Invoke boundary ([ADR-001](adr/ADR-001-win32-interop-over-synthetic-input.md)), while exposing an idiomatic PowerShell cmdlet surface, Extended Type System (ETS) metadata ([ADR-004](adr/ADR-004-ets-types-and-format-split.md)), native `Get-Help` topics, and a transactional offline distribution pipeline ([ADR-003](adr/ADR-003-single-quoted-installer-packaging.md)).
 
 ```mermaid
 flowchart LR
@@ -13,10 +13,11 @@ flowchart LR
         ETS["ETS, Formatting & Help\nPSAwake.Types.ps1xml\nPSAwake.Format.ps1xml\nen-US/about_PSAwake.help.txt"]
         Core["State & Time Engine\nAwakeStacks | Resolve-AwakeUntil | Format-AwakeDuration"]
         Seams["Interop Mock Seams\nInitialize-AwakeInterop\nInvoke-Win32SetExecutionState\nInvoke-Win32GetSystemExecutionState"]
-        Cs["Inline C# P/Invoke\nAwakeInterop.PowerManagement"]
+        Cs["Inline C# P/Invoke\nAwakeInteropV2.PowerManagement"]
     end
     subgraph OS["Windows OS"]
-        K32["kernel32.dll\nSetThreadExecutionState"]
+        K32["kernel32.dll\nSetThreadExecutionState\nOpenProcess / WaitForSingleObject"]
+        Wts["wtsapi32.dll\nWTSQuerySessionInformationW"]
         Pwr["powrprof.dll\nCallNtPowerInformation"]
     end
 
@@ -27,6 +28,7 @@ flowchart LR
     Core --> Seams
     Seams --> Cs
     Cs --> K32
+    Cs --> Wts
     Cs --> Pwr
 ```
 
@@ -38,8 +40,8 @@ The module ships with five runtime/help files. Importing `PSAwake.psd1` loads th
 
 | File | Architectural Role |
 |---|---|
-| `PSAwake.psd1` | Manifest declaring metadata (`v2.4.0`), `PowerShellVersion = '5.1'`, `CompatiblePSEditions = @('Desktop', 'Core')`, explicit exports (4 functions, 4 aliases), `TypesToProcess`, and `FormatsToProcess`. |
-| `PSAwake.psm1` | Single-file script module partitioned into three `#region` blocks: `Private Helpers` (12 functions), `Public Functions` (4 functions), and `Aliases, Completers & Best-Effort Unload`. |
+| `PSAwake.psd1` | Manifest declaring metadata (`v2.5.0`), `PowerShellVersion = '5.1'`, `CompatiblePSEditions = @('Desktop', 'Core')`, explicit exports (4 functions, 4 aliases), `TypesToProcess`, and `FormatsToProcess`. |
+| `PSAwake.psm1` | Single-file script module partitioned into three `#region` blocks: `Private Helpers`, `Public Functions` (4 functions), and `Aliases, Completers & Best-Effort Unload`. |
 | `PSAwake.Types.ps1xml` | ETS definitions for `PSAwake.Status` and `PSAwake.AgentSkillsExport`, including aliases and computed properties. |
 | `PSAwake.Format.ps1xml` | Table and list views for `PSAwake.Status` and `PSAwake.AgentSkillsExport`. |
 | `en-US/about_PSAwake.help.txt` | Native PowerShell conceptual help topic (`Get-Help about_PSAwake`). |
@@ -63,6 +65,8 @@ flowchart TB
     subgraph Domain["Domain & State Management Layer"]
         EAS["Enter-AwakeState"]
         XAS["Exit-AwakeState"]
+        Restore["Restore-AwakeNativeState"]
+        Display["Invoke-AwakeDisplayUpdate"]
         GTS["Get-AwakeThreadStack"]
         RAU["Resolve-AwakeUntil"]
         RAF["Resolve-AwakeFilePath"]
@@ -80,7 +84,9 @@ flowchart TB
         IAI["Initialize-AwakeInterop"]
         IWS["Invoke-Win32SetExecutionState"]
         IWG["Invoke-Win32GetSystemExecutionState"]
-        GAN["Get-AwakeNow"]
+        GAN["Get-AwakeNow / Get-AwakeMonotonicTime"]
+        Session["Get-AwakeSessionLockState"]
+        Process["Open-AwakeProcessHandle / Test-AwakeProcessExited"]
     end
 
     SA --> IAI
@@ -90,6 +96,9 @@ flowchart TB
     SA --> XAS
     SA --> WAI
     SA --> GAN
+    SA --> Session
+    SA --> Process
+    SA --> Display
 
     IWA --> IAI
     IWA --> RAF
@@ -107,10 +116,13 @@ flowchart TB
 
     EAS --> IWS
     EAS --> GTS
-    XAS --> IWS
+    XAS --> Restore
     XAS --> GTS
+    Display --> IWS
+    Display --> GTS
     OR --> GTS
-    OR --> IWS
+    OR --> Restore
+    Restore --> IWS
     GTS --> STK
 ```
 
@@ -118,7 +130,7 @@ flowchart TB
 
 ## 3. Composable Per-Thread Lock Stack & Flag-Merging Lifecycle
 
-Windows `SetThreadExecutionState` overwrites the calling OS thread's execution flags on every call. To support nested `Invoke-WithAwake` invocations on the same thread, isolate concurrent runspaces ([ADR-002](adr/ADR-002-thread-local-lock-stacks.md)), and coexist with external callers sharing the thread, `PSAwake` maintains `$script:AwakeStacks` (`ConcurrentDictionary<int, Stack<object>>` keyed by `CurrentManagedThreadId` via `Get-AwakeThreadStack`). It applies bitwise-OR flag merging on entry, enforces thread/frame-token ownership on exit, and restores the exact `PreviousRawState`.
+Windows `SetThreadExecutionState` overwrites the calling OS thread's execution flags on every call. To support nested `Invoke-WithAwake` invocations on the same thread, isolate concurrent runspaces ([ADR-002](adr/ADR-002-thread-local-lock-stacks.md)), and coexist with external callers sharing the thread, `PSAwake` maintains `$script:AwakeStacks` (`ConcurrentDictionary<int, Stack<object>>` keyed by `CurrentManagedThreadId` via `Get-AwakeThreadStack`). It merges flags on entry, verifies thread and frame ownership on exit, and restores the saved prior flags before removing frames. The diagram shows successful restoration; each restore can retry once if the initial call fails. If both attempts fail, the frame remains pending and `Get-AwakeStatus` reports `Restore pending` on that thread. An outer cleanup may unwind past completed children with pending restores, but not past live children. A later acquisition on the same thread attempts to recover pending cleanup first.
 
 ```mermaid
 sequenceDiagram
@@ -140,24 +152,34 @@ sequenceDiagram
     Win32-->>Inner: Previous = 0x80000003
     Inner->>Stack: Push Frame2 (Id, Tid, Prev=0x80000003, Eff=0x80000003)
 
-    Inner->>Stack: Verify Frame2 Ownership & Pop (finally)
+    Inner->>Stack: Verify Frame2 ownership (finally)
     Inner->>Win32: Set(0x80000003) [Restore Frame2.Prev]
+    Win32-->>Inner: Restore succeeded
+    Inner->>Stack: Pop Frame2
     Note over Outer: Outer DisplayOn lock remains intact
 
-    Outer->>Stack: Verify Frame1 Ownership & Pop (finally)
+    Outer->>Stack: Verify Frame1 ownership (finally)
     Outer->>Win32: Set(0x80000000) [Restore Frame1.Prev]
+    Win32-->>Outer: Restore succeeded
+    Outer->>Stack: Pop Frame1 and remove empty thread entry
     Outer-->>Caller: Return workload output / rethrow exception
 ```
 
 ### External Pre-Existing Thread Flag Merge (Empty Thread Stack Case)
 
-When the current thread's stack is empty and a caller requests `SystemOnly` (`0x80000001`), if `SetThreadExecutionState` returns a stronger pre-existing state such as `0x80000002` (`ES_CONTINUOUS | ES_DISPLAY_REQUIRED`), `Enter-AwakeState` immediately issues a second call with `0x80000003` (`requested | previous`) so the external display lock is never downgraded, while recording `PreviousRawState = 0x80000002` for clean restoration on exit. If that second merge call returns `0`, `Enter-AwakeState` performs a best-effort rollback to `PreviousRawState` before throwing `MergeExecutionStateFailed`.
+If acquisition reveals additional supported flags already set on the calling thread, `Enter-AwakeState` reapplies the merged mask. For example, a system-only request (`0x80000001`) over a pre-existing display-only request (`0x80000002`) leads to `0x80000003`, with `0x80000002` saved for restoration. If the merge call fails, acquisition attempts to roll back and throws `MergeExecutionStateFailed`. If rollback also fails, it retains a pending recovery frame.
+
+### Lock-aware display and process-bound requests
+
+`Start-Awake -AllowDisplayOffWhileLocked` queries the current Windows session at acquisition and about once a second while waiting. On a lock or unlock transition, it updates the effective display mask on the owner thread only if the mask has changed, without dropping inherited flags or its system request. The loop checks for expiry before reapplying display. If a session-state query temporarily fails, it retains the last known state.
+
+`Start-Awake -ProcessId` opens a handle with wait-only access before acquiring a wake request. It polls that handle rather than looking up the PID again, so an exit and subsequent PID reuse do not extend the request. On exit or cancellation, it restores the prior wake state and disposes the handle; it does not terminate the target.
 
 ---
 
 ## 4. Time, Timezone & DST Resolution Architecture
 
-`Resolve-AwakeUntil` normalizes all `-Until` inputs into an unambiguous `[datetimeoffset]` anchored to an injectable `$Now` and `$TimeZone`:
+Fixed durations run against a monotonic clock starting at acquisition; a wall-clock change does not alter the elapsed duration. `-Until` instead tracks an absolute wall-clock deadline. `Resolve-AwakeUntil` normalizes those inputs into a `[datetimeoffset]` anchored to an injectable `$Now` and `$TimeZone`:
 
 ```mermaid
 flowchart TD

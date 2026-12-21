@@ -232,6 +232,13 @@ Not a PSAwake block.
                     if ($during -ne $systemAndDisplay) { throw "Unexpected Win32 flags during acquisition: $during" }
                     $after = Invoke-Win32SetExecutionState -RawFlags $system
                     if ($after -ne $system) { throw "Expected the previous system-only state, got: $after" }
+
+                    $timer = [System.Diagnostics.Stopwatch]::StartNew()
+                    Start-Awake -Seconds 1 -DisplayOn -Quiet -NoProgress -ErrorAction Stop
+                    if ($timer.Elapsed.TotalMilliseconds -lt 900) { throw 'Start-Awake expired prematurely.' }
+                    if (Get-AwakeStatus -Quiet) { throw 'Start-Awake left an active or pending status after timing out.' }
+                    $afterTimeout = Invoke-Win32SetExecutionState -RawFlags $system
+                    if ($afterTimeout -ne $system) { throw "Timed Start-Awake did not restore the seeded system-only state: $afterTimeout" }
                 }
                 finally {
                     $restored = Invoke-Win32SetExecutionState -RawFlags ($prior -bor $continuous)

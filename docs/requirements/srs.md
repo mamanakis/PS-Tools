@@ -1,6 +1,6 @@
 # PSAwake — Software Requirements Specification
 
-**Version:** 2.4.0<br>
+**Version:** 2.5.0<br>
 **Module GUID:** `a4f8c9e2-7b31-4d9a-9c15-8e2f6b4019d3`  
 **Target Platform:** Windows (`$env:OS -eq 'Windows_NT'`)  
 **Supported Engines:** Windows PowerShell 5.1 (`Desktop`) and PowerShell 7+ (`Core`)  
@@ -27,15 +27,16 @@ This specification defines the functional, non-functional, interface, packaging,
 - **FR-01.2:** The module MUST NOT use synthetic input mechanisms (`SendKeys`, mouse jigglers, or UI automation).
 - **FR-01.3:** The module MUST use `powrprof.dll!CallNtPowerInformation` (`InformationLevel = 16 / SystemExecutionState`) to query OS-wide execution state without requiring Administrator elevation.
 - **FR-01.4:** On non-Windows operating systems (`$env:OS -ne 'Windows_NT'`), native interop initialization MUST throw a terminating `PlatformNotSupportedException` with `FullyQualifiedErrorId = 'PlatformNotSupported'`.
-- **FR-01.5:** Native C# interop types (`AwakeInterop.PowerManagement`) MUST be loaded lazily via `Add-Type` only when an actual power state operation or status query executes—never during `-WhatIf` dry runs.
+- **FR-01.5:** Native C# interop types (`AwakeInteropV2.PowerManagement`) MUST be loaded lazily via `Add-Type` only when an actual power state operation or status query executes—never during `-WhatIf` dry runs.
 
 ### FR-02: Timed & Indefinite Keep-Alive (`Start-Awake` / Alias `awake`)
-- **FR-02.1:** `Start-Awake` MUST support two parameter sets:
+- **FR-02.1:** `Start-Awake` MUST support three parameter sets:
   - `Duration` (default): `-Hours [int]`, `-Minutes [int]` (Position 0), `-Seconds [int]`. If all three are 0 or omitted, the command runs indefinitely until interrupted (`Ctrl+C`).
   - `Until`: `-Until [string]` (Mandatory), specifying a target clock time or full timestamp.
-- **FR-02.2:** Common switches: `-DisplayOn`, `-NoProgress`, `-Quiet`, plus standard `-WhatIf`/`-Confirm` via `SupportsShouldProcess = $true`.
-- **FR-02.3:** `Start-Awake` MUST acquire the Win32 execution state **once** before entering its wait loop (no repeated `SetThreadExecutionState` polling spam) and MUST restore the prior state in a `finally` block.
-- **FR-02.4:** For timed runs, `Start-Awake` MUST render `Write-Progress` updates unless `-NoProgress` is specified, and complete cleanly when the target time is reached.
+  - `Process`: `-ProcessId [int]` (Mandatory), binding to one existing local process until exit or cancellation. It MUST wait on a retained handle and MUST NOT terminate the target.
+- **FR-02.2:** Common switches: `-DisplayOn`, `-AllowDisplayOffWhileLocked` (requires `-DisplayOn`), `-NoProgress`, `-Quiet`, plus standard `-WhatIf`/`-Confirm` via `SupportsShouldProcess = $true`.
+- **FR-02.3:** `Start-Awake` MUST acquire the Win32 execution state before entering its wait loop and MUST restore it in a `finally` block before progress cleanup. Lock-aware runs MAY change the display request on the owning thread only when the effective mask changes, preserving inherited flags and the system request.
+- **FR-02.4:** Fixed durations MUST use elapsed time starting at acquisition; `-Until` MUST use its resolved wall-clock instant. Timed runs MUST render progress unless disabled.
 - **FR-02.5:** `Start-Awake` MUST declare `[OutputType([void])]`.
 
 ### FR-03: Scoped Workload Execution (`Invoke-WithAwake` / Alias `iawake`)
@@ -59,8 +60,8 @@ This specification defines the functional, non-functional, interface, packaging,
 - **FR-04.4:** If `SetThreadExecutionState` returns `0` during acquisition, merge, or restoration:
   - Acquisition failure throws terminating error (`SetExecutionStateFailed`).
   - Merge failure attempts best-effort rollback to `PreviousRawState` before throwing terminating error (`MergeExecutionStateFailed`).
-  - Restoration failure emits a non-terminating error (`RestoreExecutionStateFailed`) without masking workload exceptions.
-- **FR-04.5:** Module unload (`$MyInvocation.MyCommand.ScriptBlock.Module.OnRemove`) MUST perform best-effort restoration of the executing thread's baseline state and remove only that thread's stack entry.
+  - Restoration retries once on the initiating thread. If both attempts fail, retain recovery state, report `RestoreExecutionStateFailed` without masking workload errors, and allow a subsequent same-thread invocation or outer unwind to recover.
+- **FR-04.5:** Module unload (`$MyInvocation.MyCommand.ScriptBlock.Module.OnRemove`) MUST perform best-effort restoration of the executing thread's baseline state and remove only that thread’s stack entry after successful restoration.
 
 ### FR-05: Unprivileged Status Inspection (`Get-AwakeStatus` / Aliases `awakestatus`, `gawake`)
 - **FR-05.1:** `Get-AwakeStatus` MUST return a `[PSCustomObject]` with `PSTypeName = 'PSAwake.Status'` containing 12 base properties:
@@ -157,7 +158,7 @@ This specification defines the functional, non-functional, interface, packaging,
 | `MergeExecutionStateFailed` | `Enter-AwakeState` | Terminating | Re-applying merged external thread flags returns `0` (after best-effort rollback) |
 | `CrossThreadAwakeExit` | `Exit-AwakeState` | Terminating | Exiting a wake-lock frame from a thread other than its owner |
 | `InvalidAwakeFrameOwnership` | `Exit-AwakeState` | Terminating | Exiting a wake-lock frame that is not the active top frame on the thread |
-| `RestoreExecutionStateFailed` | `Exit-AwakeState` | Non-Terminating | Restoring `PreviousRawState` returns `0` |
+| `RestoreExecutionStateFailed` | `Exit-AwakeState` | Non-Terminating | Restoring `PreviousRawState` is unsuccessful after two attempts |
 
 ---
 

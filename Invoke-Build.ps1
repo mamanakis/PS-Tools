@@ -53,7 +53,8 @@
     Repository workspace root path to validate and build. Defaults to the script directory.
 
 .PARAMETER PassThru
-    Emits a structured PSAwake.BuildResult object to the pipeline.
+    Emits a structured PSAwake.BuildResult object to the pipeline. With -SkipStatic,
+    reads Version from the manifest as data if available, without validating the module.
 
 .EXAMPLE
     .\Invoke-Build.ps1 -Format
@@ -142,6 +143,7 @@ else {
 }
 
 $repoRoot     = (Resolve-Path -LiteralPath $targetWorkspace).ProviderPath
+$manifestPath = Join-Path -Path $repoRoot -ChildPath 'PSAwake.psd1'
 $settingsPath = Join-Path $repoRoot 'PSScriptAnalyzerSettings.psd1'
 $totalTimer   = [System.Diagnostics.Stopwatch]::StartNew()
 $gateResults  = [System.Collections.Generic.List[pscustomobject]]::new()
@@ -296,8 +298,7 @@ if (-not $SkipStatic) {
     Write-GateBanner -Text 'Gate 1/4: Manifest & XML Validation'
     $stepTimer.Restart()
 
-    $manifestPath = Join-Path $repoRoot 'PSAwake.psd1'
-    $manifest     = Test-ModuleManifest -Path $manifestPath -ErrorAction Stop
+    $manifest = Test-ModuleManifest -Path $manifestPath -ErrorAction Stop
 
     foreach ($xmlName in @('PSAwake.Types.ps1xml', 'PSAwake.Format.ps1xml')) {
         $xmlPath = Join-Path $repoRoot $xmlName
@@ -509,10 +510,27 @@ $tableText = $gateResults | Format-Table -AutoSize | Out-String
 Write-Information -MessageData $tableText -Tags 'Build' -InformationAction Continue
 
 if ($PassThru) {
+    $moduleVersion = $null
+    if (-not $SkipStatic) {
+        $moduleVersion = $manifest.Version.ToString()
+    }
+    elseif (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
+        # Version is optional metadata on the skip-static path, not a validation gate.
+        try {
+            $manifestData = Import-PowerShellDataFile -LiteralPath $manifestPath -ErrorAction Stop
+            if ($manifestData.ContainsKey('ModuleVersion')) {
+                $moduleVersion = [string]$manifestData['ModuleVersion']
+            }
+        }
+        catch {
+            Write-Verbose 'Could not read version metadata from PSAwake.psd1; returning a null Version.'
+        }
+    }
+
     [PSCustomObject]@{
         PSTypeName      = 'PSAwake.BuildResult'
         Succeeded       = $true
-        Version         = $manifest.Version.ToString()
+        Version         = $moduleVersion
         CoveragePercent = $coveragePercent
         TotalDuration   = $totalTimer.Elapsed
         Gates           = $gateResults.ToArray()

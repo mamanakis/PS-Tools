@@ -38,7 +38,7 @@ Because Pester cannot mock static .NET methods (`[AwakeInterop.PowerManagement]:
 | `Invoke-Win32GetSystemExecutionState` | Simulates OS-wide wake bitmasks and `$null` fallback paths without depending on other processes running on the test host. |
 | `Get-AwakeNow` + `Start-Sleep` | Advances simulated time instantaneously across multi-second timers and DST fall-back clock jumps (`01:30 MDT -> 01:00 MST -> 01:30 MST`). |
 | `Resolve-AwakeUntil -Now -TimeZone` | Tests UTC-7, UTC+0, UTC+5:30, UTC+14, cross-date UTC/MST boundaries, leap years, and `Mountain Standard Time` spring-forward gaps deterministically. |
-| `$TestDrive\SandboxRepo` (Dummy `PSAwake.Tests.ps1`) | Prevents infinite Pester recursion when `Describe 15` invokes `Invoke-Build.ps1` from inside `PSAwake.Tests.ps1`. The tagged-report fixture uses a separate workspace and a fresh same-edition process for real NUnit and JaCoCo export. |
+| `$TestDrive\SandboxRepo` and mocked `Invoke-Pester` | Exercises build-gate decisions without re-entering Pester or disrupting the outer collector. The tagged-report fixture runs real Pester in a separate workspace and fresh same-edition process to verify NUnit and JaCoCo exports. |
 | Multi-Runspace Thread Synchronization | Uses `[runspacefactory]::CreateRunspace()` and `ManualResetEventSlim` barriers in `Describe 12` to verify per-thread stack isolation when concurrent runspaces exit out of global LIFO order. |
 
 ---
@@ -85,3 +85,14 @@ When validating a change to these workflows, review a pull-request run and, once
 - [Requirements Traceability Matrix (RTM)](traceability-matrix.md)
 - [Detailed Design & Testability Rationale](../architecture/detailed-design.md)
 - [Coding Standards](../governance/coding-standards.md)
+
+## Interactive Windows wake lifecycle check
+
+Run on a disposable Windows workstation or interactive VM in **Windows PowerShell 5.1** and **PowerShell 7** (`-NoProfile`). The release test already exercises real Win32 acquisition and prior-state restoration after a one-second timeout without requiring an interactive desktop. Use a real console for the cancellation check below; exiting the entire owner process is not equivalent to releasing the request in a live shell.
+
+1. Open an **owner** console and a separate **observer** console. Import the same patched manifest in both (`Import-Module .\PSAwake.psd1`). Close other apps holding wake requests or use a clean VM. From the observer, capture `powercfg /query` and the baseline display/system request flags with `Get-AwakeStatus | Select-Object OSSystemRequired, OSDisplayRequired`. Expect both flags to be false before testing. If they are not, isolate the environment or use `powercfg /requests` from an elevated observer to identify the requester.
+2. On the owner, run `Start-Awake -Seconds 20 -DisplayOn`. Check the observer sees both flags become true, then both return to baseline after expiry. Confirm `Get-AwakeStatus -Quiet` on the same owner returns false.
+3. In the same owner console, run `Start-Awake -DisplayOn`, confirm both flags become true, and press **Ctrl+C** once. Keep the owner shell open. Verify it responds to commands, `Get-AwakeStatus -Quiet` is false, and both observer flags return to baseline. Repeat with a timed run while progress is visible.
+4. Run `Start-Awake -Minutes 2 -DisplayOn -AllowDisplayOffWhileLocked`. Lock the owner’s Windows session; verify the system flag remains set and the display flag clears, then unlock and verify the display flag returns. On a single desktop where an observer cannot be used while locked, sample the two flags periodically in the observer and review the samples after unlock. Repeat with a timer short enough to expire while locked; unlocking must not recreate the request. Use flags, not whether the monitor visibly turns off.
+5. Start a disposable ordinary process (for example Notepad) and run `Start-Awake -ProcessId <target PID>`. Verify the system flag clears after manually closing the target. Repeat, pressing Ctrl+C instead: the request must clear and the target must remain running. Do not use an unrelated process as the fixture.
+6. Capture `powercfg /query` again and compare with the original output: the active plan and settings should be unchanged. Record the Windows build, PowerShell edition/version, console host, and results. If available, repeat on AC and battery and record what the OS actually honors rather than assuming a set request overrides explicit sleep or device policy.
