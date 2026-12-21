@@ -119,22 +119,17 @@ To support nested operations on the same thread, isolate concurrent threads/runs
 
 ### 2.3 Release Algorithm (`exit_awake_state(frame)`)
 
-1. Let `tid = current_thread_id()`.
-2. If `frame != null`:
-   - If `frame.thread_id != tid`, fail immediately with `CrossThreadAwakeExit`.
-   - Let `stack = get_thread_stack(tid)`.
-   - If `stack == null || stack.is_empty() || stack.peek().id != frame.id`, fail immediately with `InvalidAwakeFrameOwnership`.
-3. Else:
-   - Let `stack = get_thread_stack(tid)`.
-   - If `stack == null || stack.is_empty()`, return immediately (no-op).
-4. `popped = stack.pop()`. (If `stack.is_empty()`, optionally remove `tid` from the thread map.)
-5. Call `res = SetThreadExecutionState(popped.previous_raw_state)`.
-6. If `res == 0`, emit a non-fatal diagnostic error (`RestoreExecutionStateFailed`).
+1. Require a frame token. If its owner is not the current thread, report `CrossThreadAwakeExit`.
+2. Find its ID from the top of this thread's stack without skipping any live child. Only completed children with pending cleanup may precede the matching frame.
+3. If the frame is missing or a live child blocks it, report `InvalidAwakeFrameOwnership`.
+4. Mark the frame as awaiting confirmed restoration. Restore its prior raw state with `ES_CONTINUOUS` on the acquiring thread, retrying once on failure.
+5. On success, pop the frame and remove the thread entry when empty. Outer unwind may remove already-completed children with unresolved restoration along with the outer frame, but never skip a live child.
+6. On continued failure keep the recovery frame, report `RestoreExecutionStateFailed`, and allow a subsequent acquisition on the same thread to recover it before opening a new frame. Status can report `Restore pending`.
 7. **Exception Isolation Rule:** When called from a `finally` / `defer` / `Drop` block while unwinding a workload error, a restoration failure MUST NEVER overwrite or suppress the primary workload error.
 
 ### 2.4 Shutdown / Unload Cleanup
 
-On module unload or graceful thread teardown, inspect **only the executing thread's** `stack` (`stacks[current_thread_id()]`). If non-empty, unwind to the bottom-most frame's `previous_raw_state`, invoke `SetThreadExecutionState(baseline)` best-effort, and remove that thread's stack entry.
+On module unload or graceful thread teardown, inspect **only the executing thread's** `stack` (`stacks[current_thread_id()]`). If non-empty, attempt to restore the bottom-most frame's `previous_raw_state` with `ES_CONTINUOUS`, retry once if needed, and remove that thread’s stack entry only on success.
 
 ---
 
@@ -148,17 +143,18 @@ On module unload or graceful thread teardown, inspect **only the executing threa
 | `minutes` | `int >= 0` | `0` | Mutually exclusive with `until`. |
 | `seconds` | `int >= 0` | `0` | Mutually exclusive with `until`. |
 | `until` | `string` | `null` | Mutually exclusive with `hours`/`minutes`/`seconds`. |
+| `process_id` | `int > 0` | `null` | Mutually exclusive with duration and `until`; reject self-binding. Open a wait-only handle before acquisition, release on its signal or cancellation, and dispose it without stopping the target. |
 | `display_on` | `bool` | `false` | Adds `ES_DISPLAY_REQUIRED`. |
+| `allow_display_off_while_locked` | `bool` | `false` | Requires `display_on`; adjust only this frame’s display contribution, preserving inherited flags, on the owning thread. |
 | `no_progress` | `bool` | `false` | Disables progress indicator during timed runs. |
 | `quiet` | `bool` | `false` | Suppresses informational banners. |
 | `dry_run` (`-WhatIf`) | `bool` | `false` | Validates inputs and prints planned action without loading Win32 interop or mutating OS state. |
 
 **Execution Rules:**
-- If `until` is omitted and `hours == 0 && minutes == 0 && seconds == 0`, run **indefinitely** until interrupted (`Ctrl+C`).
-- Acquire the Win32 execution state **exactly once** before entering the sleep loop (never poll `SetThreadExecutionState` inside the loop).
-- For timed runs, compute `target_end_time` as an unambiguous instant (`DateTimeOffset` / UTC-anchored timestamp) so countdown duration remains exact across DST fall-back clock jumps.
-- Sleep in short intervals (e.g., `<= 1s`), updating progress (unless `no_progress`) until `now >= target_end_time`.
-- Always call `exit_awake_state(frame)` in a `finally` / `defer` / `Drop` block.
+- If neither `until` nor `process_id` is specified and duration components are all zero, run until canceled (`Ctrl+C`).
+- Acquire the Win32 execution state before waiting. In lock-aware mode query at startup and during the wait. Unknown state at startup defaults to the normal display request; later unknown results retain the last known state. Write the execution state on the owner thread only if the effective mask changes. Do not reapply after completion.
+- For a fixed duration, measure elapsed time from acquisition with a monotonic clock and report a projected wall-clock `target_end_time`. Use the monotonic deadline for remaining status and progress. For `until`, compare wall-clock UTC directly with the resolved instant.
+- Call `exit_awake_state(frame)` in a `finally` / `defer` / `Drop` block, before progress teardown.
 
 ### 3.2 Scoped Workload Execution (`Invoke-WithAwake` / `exec`)
 
@@ -259,7 +255,7 @@ All parsing MUST be deterministic across locales/cultures (using invariant/Grego
 | `MergeExecutionStateFailed` | Fatal | `SetThreadExecutionState` returns `0` during external-flag merge (after best-effort rollback to `previous_raw_state`) |
 | `CrossThreadAwakeExit` | Fatal | `exit_awake_state` called from a thread other than `frame.thread_id` |
 | `InvalidAwakeFrameOwnership` | Fatal | `exit_awake_state` called with a frame token that is not at the top of the current thread's stack |
-| `RestoreExecutionStateFailed` | Non-Fatal | `SetThreadExecutionState` returns `0` during release |
+| `RestoreExecutionStateFailed` | Non-Fatal | `SetThreadExecutionState` returns `0` on both release attempts |
 
 ---
 

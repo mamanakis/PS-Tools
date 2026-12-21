@@ -11,15 +11,17 @@ This guide covers every exported cmdlet, parameter, Extended Type System (ETS) p
 
 ### 1.1 `Start-Awake` (Alias: `awake`)
 
-Keeps Windows awake indefinitely, for a fixed duration, or until a target timestamp.
+Keeps Windows awake indefinitely, for a fixed duration, until a target timestamp, or while an existing local process runs.
 
 | Parameter | Type | Default | Parameter Set | Description |
 |---|---|---|---|---|
 | `-Hours` | `int` | `0` | `Duration` | Hours to stay awake. |
-| `-Minutes` | `int` (Pos 0) | `0` | `Duration` | Minutes to stay awake. If `Hours`, `Minutes`, and `Seconds` are all `0`, runs indefinitely until `Ctrl+C`. |
+| `-Minutes` | `int` (Pos 0) | `0` | `Duration` | Minutes to stay awake. The `-TimeLimit` alias also takes **minutes**, unlike PowerToys `--time-limit` (seconds). If all three duration values are `0`, runs until `Ctrl+C`. |
 | `-Seconds` | `int` | `0` | `Duration` | Seconds to stay awake. |
 | `-Until` | `string` (Mandatory) | — | `Until` | Target time-only string (`17:00`, `5:30 PM`, rolls to tomorrow if past) or full timestamp (`2027-01-15 08:00`, `2026-12-14T02:00:00Z`, throws if in the past). |
-| `-DisplayOn` (`-d`) | `switch` | `false` | All | Also prevents the monitor from turning off (`ES_DISPLAY_REQUIRED`). |
+| `-ProcessId` | `int` (Mandatory) | — | Process | Hold a request until the specified local process exits. Cannot be combined with duration or `-Until`; cannot target the current PowerShell host. |
+| `-DisplayOn` (`-d`) | `switch` | `false` | All | Also requests that Windows keep the display on (`ES_DISPLAY_REQUIRED`). |
+| `-AllowDisplayOffWhileLocked` | `switch` | `false` | All | Requires `-DisplayOn`. Allows the current Windows session’s display to turn off while locked without releasing the system request. |
 | `-NoProgress` | `switch` | `false` | All | Disables the `Write-Progress` countdown bar during timed runs. |
 | `-Quiet` | `switch` | `false` | All | Suppresses Stream 6 (`Write-Information`) status messages. |
 | `-WhatIf` / `-Confirm` | `switch` | `false` | All | Dry-run / confirmation without loading Win32 interop or changing power state. |
@@ -36,7 +38,19 @@ awake -Until '17:00' -d
 
 # Keep awake until an explicit future timestamp (local or ISO-8601 UTC/offset)
 Start-Awake -Until '2027-01-15 08:00' -DisplayOn
+
+# Keep the system awake for two hours; let the display turn off while locked
+Start-Awake -Hours 2 -DisplayOn -AllowDisplayOffWhileLocked
+
+# Keep the system awake while an already-running local process runs
+Start-Awake -ProcessId 1234
 ```
+
+Fixed durations use elapsed time starting at acquisition; `-Until` instead tracks the specified wall-clock instant. `TargetEndTime` for a fixed duration is an estimate made at acquisition, while `Remaining` uses the elapsed timer.
+
+Lock awareness is opt-in for `Start-Awake` only. It checks the current Windows session about once a second. Locking drops only this invocation’s display request, and unlocking restores it only while the invocation remains active. It does not force the monitor off, reset or pause a timer, change Windows lock policy, or override display requests held by an outer invocation or another application. If the initial lock state is unknown, the normal `-DisplayOn` behavior applies until a valid state is read; transient query failures retain the last known state.
+
+Process binding requests only permission to wait for the target. The command does not start, stop, or follow children of that process. A missing, inaccessible, or already-exited target does not acquire a wake request. `Ctrl+C` releases PSAwake’s request without stopping the target. The target is resolved only for a real run, not for `-WhatIf`.
 
 ---
 
@@ -82,7 +96,7 @@ Reports active session locks on the calling thread alongside unprivileged OS-wid
 | Property / Alias | Type | Example | Purpose |
 |---|---|---|---|
 | `IsSessionActive` (`Active`) | `bool` | `True` | Whether this PowerShell thread holds an active lock. |
-| `SessionMode` (`Mode`) | `string` | `System + Display` | `Inactive`, `SystemOnly`, or `System + Display`. |
+| `SessionMode` (`Mode`) | `string` | `System + Display` | `Inactive`, `SystemOnly`, `System + Display`, or `Restore pending` if Windows did not confirm cleanup. |
 | `NestingDepth` (`Depth`) | `int` | `2` | Active depth of nested `Invoke-WithAwake` calls on this thread. |
 | `RemainingFormatted` | `string` | `1d 02:00:00` | `-`, `Indefinite`, or multi-day `Xd hh:mm:ss` countdown. |
 | `Elapsed` | `timespan?` | `00:14:22` | Elapsed runtime of the top-most session lock. |

@@ -11,6 +11,7 @@ This runbook explains Windows Power Management boundaries, common error identifi
 | **Corporate PC still shows the Windows lock screen after 10–15 minutes** | Domain/STIG Group Policy (`Interactive logon: Machine inactivity limit`) monitors physical HID (keyboard/mouse) input separately from `SetThreadExecutionState`. | **Expected Windows security boundary.** By design, `PSAwake` never injects fake keystrokes (`SendKeys`) to bypass security policies. Even when the lock screen engages, Windows keeps the underlying session awake and your background build, backup, or script continues running uninterrupted. |
 | **Laptop sleeps when closing the lid or pressing the power button** | `SetThreadExecutionState` inhibits *idle* sleep and display timers only; it does not override explicit hardware actions or manual sleep commands. | If clamshell operation is required, configure *"Choose what closing the lid does"* to **Do nothing** (on AC power) in Windows Power Options. |
 | **Laptop hibernates on critical battery** | Windows Critical Battery Action overrides thread execution requests to prevent data loss. | Connect AC power during long unattended workloads. |
+| **Idle-triggered maintenance does not run while `-DisplayOn` is active** | Windows Task Scheduler can treat an active display request as non-idle. | Use system-only mode unless the display is needed. An opt-in lock-aware request may release its own display flag while locked, but other applications can still keep it active. |
 | **Wake lock releases immediately when running an installer `.exe`** | Many GUI setup bootstrappers spawn a detached child process and exit the parent launcher immediately. | Wrap the launcher with `Start-Process -Wait` inside `Invoke-WithAwake`:<br>`iawake -DisplayOn { Start-Process .\setup.exe -Wait }` |
 
 ---
@@ -38,11 +39,13 @@ To inspect the exact process executable and kernel caller holding wake locks acr
 powercfg /requests
 ```
 
-Your `pwsh.exe` or `powershell.exe` process will be listed under `SYSTEM:` (and `DISPLAY:` when `-DisplayOn` is used).
+Look for your `pwsh.exe` or `powershell.exe` under `SYSTEM:` and under `DISPLAY:` while its display request is active. With `-AllowDisplayOffWhileLocked`, that display request can be absent while locked. Request flags are not proof that Windows will ignore manual sleep, battery limits, or device policy.
 
 ---
 
 ## 3. Common Error Reference (`FullyQualifiedErrorId`)
+
+`RestoreExecutionStateFailed` means the same-thread restore did not succeed after two attempts. `Get-AwakeStatus` on that thread reports `Restore pending` for tracked, unresolved cleanup. A subsequent awake invocation on the same thread retries pending restoration before acquiring a new request. If the request persists, close that PowerShell host.
 
 | Error ID | Cause | How to Fix |
 |---|---|---|

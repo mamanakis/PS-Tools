@@ -5,6 +5,17 @@ All notable changes to **PSAwake** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `Start-Awake -ProcessId` binds a foreground wake request to an existing local process without controlling it.
+- `Start-Awake -DisplayOn -AllowDisplayOffWhileLocked` releases only its display request while locked and restores it on unlock if still active.
+
+### Fixed
+- Fixed-duration wake requests now use monotonic time starting at acquisition; `-Until` remains a wall-clock deadline.
+- Cleanup retries once on the owning thread, keeps unresolved state visible, and restores the request before clearing progress.
+- Expanded real Windows timeout coverage and documented interactive Ctrl+C, session-lock, and process-lifetime validation.
+
 ## [2.4.0] - 2026-12-21
 
 ### Security

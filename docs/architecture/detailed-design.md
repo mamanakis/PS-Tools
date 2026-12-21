@@ -95,7 +95,7 @@ flowchart TB
 | `Exit-AwakeState` | Private | Verifies thread (`CrossThreadAwakeExit`) and top-frame (`InvalidAwakeFrameOwnership`) ownership, pops the frame from the thread stack, removes empty thread entries, and restores `PreviousRawState`. | Isolates cleanup and ownership enforcement so `finally` blocks in `Start-Awake` and `Invoke-WithAwake` behave identically. |
 | `Get-AwakeAgentSkillTemplate` | Private | Returns the built-in templates keyed by destination path. | Keeps template content separate from file writing and cleanup in `Export-AwakeAgentSkills`. |
 | `Get-AwakeStatus` | **Public** | Combines top of the current thread's stack (`Get-AwakeThreadStack`) with `Invoke-Win32GetSystemExecutionState` to emit `PSAwake.Status` (or `[bool]` with `-Quiet`). | User-facing inspection API (`awakestatus`, `gawake`) and data source for `$PROFILE` prompt badge. |
-| `Start-Awake` | **Public** | Orchestrates timed (`Duration` / `Until`) or indefinite keep-alive loops with optional `Write-Progress`. | User-facing interactive timer cmdlet (`awake`). |
+| `Start-Awake` | **Public** | Orchestrates foreground keep-alive by elapsed duration, absolute deadline, process lifetime, or cancellation. Optional lock awareness updates only display on the owner thread. | User-facing interactive timer cmdlet (`awake`). |
 | `Invoke-WithAwake` | **Public** | Executes a `ScriptBlock` or validated `FilePath` inside a scoped wake lock while preserving output, exceptions, and `$LASTEXITCODE`. | User-facing automation wrapper cmdlet (`iawake`). |
 | `Get-AwakeAgentPathKind` | Private | Checks file kinds and linked ancestors before export or cleanup. | Preserves paths outside the owned export set. |
 | `Get-AwakeAgentExportHash` | Private | Computes a SHA-256 marker bound to the original export path and body. | Separates unchanged generated files from edited or moved copies. |
@@ -120,9 +120,9 @@ Each private seam was designed specifically to unlock deterministic Pester testi
   - Returning `$null` from `Invoke-Win32GetSystemExecutionState` to verify graceful degradation of OS-wide status properties.
 
 ### 3.2 Clock & Timezone Seams (`Get-AwakeNow`, `Resolve-AwakeUntil -Now -TimeZone`)
-- **Why separated:** `Start-Awake` reads time exclusively through `Get-AwakeNow`, and `Resolve-AwakeUntil` accepts optional `-Now [datetimeoffset]` and `-TimeZone [TimeZoneInfo]` parameters (defaulting to current time/zone in production).
+- **Why separated:** `Start-Awake` reads wall time through `Get-AwakeNow` and elapsed time through `Get-AwakeMonotonicTime`, and `Resolve-AwakeUntil` accepts optional `-Now [datetimeoffset]` and `-TimeZone [TimeZoneInfo]` parameters (defaulting to current time/zone in production).
 - **What it enables in Pester:**
-  - Mocking `Get-AwakeNow` and `Start-Sleep` lets timed countdown tests complete in milliseconds while exercising `Write-Progress`, `-Until`, and DST fall-back tick sequences (`01:30 MDT -> 01:00 MST -> 01:30 MST`).
+  - Mocking the clock seams and `Start-Sleep` lets timed countdown tests complete in milliseconds while exercising `Write-Progress`, `-Until`, and DST fall-back tick sequences (`01:30 MDT -> 01:00 MST -> 01:30 MST`).
   - Passing explicit `-Now` and `-TimeZone` inside `InModuleScope PSAwake` tests UTC-7, UTC+0, UTC+5:30, UTC+14, cross-date UTC/local boundaries, midnight boundaries (`23:59:59.950`), leap years (`2028-02-28`/`29` vs `2026-02-28`), DST spring-forward gaps (`Mountain Standard Time`), and non-US cultures (`en-GB`, `fi-FI`, `de-DE`, `ar-SA`) with zero flakiness regardless of runner location.
 
 ### 3.3 Pure Helper Functions (`Format-AwakeDuration`, `Resolve-AwakeFilePath`)
@@ -135,7 +135,7 @@ Each private seam was designed specifically to unlock deterministic Pester testi
 
 ## 4. Pester Test Suite Allocation (`PSAwake.Tests.ps1`)
 
-`PSAwake.Tests.ps1` uses **16 `Describe` blocks covering numbered topics 1–17** (topics 5 and 6 share a block). The suite targets distinct behavioral contracts and risk surfaces to achieve `>= 85%` coverage across `PSAwake.psm1`, `Build-PSAwakeInstaller.ps1`, and `Invoke-Build.ps1` (see [Test Strategy](../verification/test-strategy.md) and [Traceability Matrix](../verification/traceability-matrix.md)):
+`PSAwake.Tests.ps1` uses **17 `Describe` blocks covering numbered topics 1–18** (topics 5 and 6 share a block). The suite targets distinct behavioral contracts and risk surfaces to achieve `>= 85%` coverage across `PSAwake.psm1`, `Build-PSAwakeInstaller.ps1`, and `Invoke-Build.ps1` (see [Test Strategy](../verification/test-strategy.md) and [Traceability Matrix](../verification/traceability-matrix.md)):
 
 | Describe Block | Focus Area | Primary Functions / Files Verified |
 |---|---|---|
@@ -152,11 +152,12 @@ Each private seam was designed specifically to unlock deterministic Pester testi
 | **12. Extended Branch Coverage** | Covers `Write-Progress`, `-Until` happy/error paths, indefinite loop interruption, external flag merge & merge-failure rollback, `Get-AwakeStatus` clamping & null/external-OS `-Quiet` semantics, `TabExpansion2` completers, `Module.OnRemove`, frame ownership errors, and concurrent non-LIFO runspaces. | All remaining branches in `PSAwake.psm1` |
 | **13. Time, Timezone, DST & Culture Edge Cases** | Matrix tests across 4 UTC offsets, cross-date UTC/MST boundary, midnight/millisecond/year-end, leap years, invalid dates/clocks, ISO-8601 `Z`/`+05:30`, MST DST spring-forward gaps & fall-back countdowns, and 4 cultures (`en-GB`, `fi-FI`, `de-DE`, `ar-SA`). | `Resolve-AwakeUntil`, `Format-AwakeDuration`, `Start-Awake`, `PSAwake.Types.ps1xml` |
 | **14. Agent Skills Export** | Verifies generated filenames and encoding, skip/overwrite behavior, `-WhatIf`, `-Clean`, and both repository wrappers. | `Export-AwakeAgentSkills`, `Get-AwakeAgentSkillTemplate`, `PSAwake.ps1`, `Export-AwakeAgentSkills.ps1` |
-| **15. `Invoke-Build.ps1` Quality Gates & Coverage** | Copies repo into `$TestDrive\SandboxRepo` with a lightweight dummy `PSAwake.Tests.ps1` (preventing infinite Pester recursion) to test `-SkipTests`, `-FixEncoding -Format`, `-Coverage -ShowMissed`, coverage enforcement, and tagged report output from a clean same-edition PowerShell process. | `Invoke-Build.ps1` |
+| **15. `Invoke-Build.ps1` Quality Gates & Coverage** | Exercises the format, package, and coverage gate decisions in a sandbox with `Invoke-Pester` mocked. Verifies real NUnit and JaCoCo output separately in a clean same-edition PowerShell process. | `Invoke-Build.ps1` |
 | **16. Verified Release Bootstrap** | Tests stable tag resolution, confirmation, checksum and signature failure handling, and `-VerifyOnly`, using substituted network and Cosign results. | `Install-PSAwakeVerified.ps1` |
 | **17. Staged Formatting** | Verifies the staged source drives the result and neither the working file nor the index changes on pass or failure. | `tools/Test-StagedFormatting.ps1` |
+| **18. Wake Lifecycle** | Verifies monotonic timing, lock-state transitions, PID handle lifetime, pending restore recovery, and cleanup before progress. | `PSAwake.psm1` |
 
-> **Why `Describe 15` uses a dummy `PSAwake.Tests.ps1` in `$TestDrive`:** Because `Invoke-Build.ps1` itself invokes Pester on `PSAwake.Tests.ps1`, running `Invoke-Build.ps1` against the real repository root from inside `PSAwake.Tests.ps1` would cause infinite recursion. Sandboxing a copy in `$TestDrive` with a fast smoke test exercises the gate logic. The tagged-report test uses its own minimal workspace and runs Gate 3 in a fresh process so the outer Pester run cannot share its reporting or coverage state.
+> **Why `Describe 15` isolates Pester:** A nested `Invoke-Pester` in the outer test process can interfere with coverage collection. The in-process gate tests stub Pester results and run against a separate sandbox. The tagged-report fixture uses a minimal suite in a fresh process of the same edition to verify real reports without changing the outer collector.
 
 ---
 

@@ -29,8 +29,9 @@ LONG DESCRIPTION
 
     Exported Commands and Aliases:
       - Start-Awake (awake)
-          Keeps Windows awake indefinitely, for a specified duration, or until
-          a local or ISO-8601 target time.
+          Keeps Windows awake indefinitely, for a fixed elapsed duration, until
+          a local or ISO-8601 target time, or while a specified process runs.
+          -TimeLimit is a minutes alias; PowerToys --time-limit uses seconds.
       - Invoke-WithAwake (iawake)
           Holds a wake lock for the duration of a ScriptBlock or validated
           script/executable (.ps1, .cmd, .bat, .exe, .com), preserving pipeline
@@ -63,6 +64,12 @@ EXAMPLES
     Keep awake until 5:00 PM local time (rolls forward to tomorrow if past):
         awake -Until '17:00' -DisplayOn
 
+    Let the display turn off when this Windows session is locked (Start-Awake only):
+        Start-Awake -Hours 2 -DisplayOn -AllowDisplayOffWhileLocked
+
+    Keep awake while an existing local process runs, without controlling it:
+        Start-Awake -ProcessId 1234
+
     From a source checkout, wrap local validation with a safe transcript label:
         Invoke-WithAwake -Name 'Local validation' -DisplayOn {
             .\Invoke-Build.ps1 -SkipPackage
@@ -87,6 +94,8 @@ TROUBLESHOOTING NOTE
       logon: Machine inactivity limit') monitor physical HID input separately
       from SetThreadExecutionState. Even if the lock screen engages, PSAwake
       keeps the underlying Windows session and background workloads running.
+    - Idle Maintenance: A display request can suppress Task Scheduler idle
+      detection. Use system-only mode unless the display is needed.
     - Hardware Sleep Actions: SetThreadExecutionState prevents idle sleep and
       display timeouts only; it does not override manual sleep, laptop
       lid-close sleep, or critical battery hibernation.
