@@ -39,6 +39,11 @@ LONG DESCRIPTION
           Returns a PSAwake.Status object (or [bool] with -Quiet) combining
           current session lock depth with OS-wide wake flags and Extended Type
           System (ETS) properties such as PromptBadge and RemainingFormatted.
+      - Export-AwakeAgentSkills
+          Exports AI agent configuration files (AGENTS.md, CLAUDE.md, and
+          .agents/skills/keep-alive/SKILL.md) using UTF-8 (no BOM) and LF
+          line endings, or removes them with -Clean. Also accessible via
+          .\PSAwake.ps1 -ExportAgentSkills and .\Export-AwakeAgentSkills.ps1.
 
     Stream Discipline and Secret Safety:
       Status banners are written exclusively to Stream 6 (Information) and can
@@ -68,6 +73,11 @@ EXAMPLES
     Inspect current session and OS-wide wake status:
         Get-AwakeStatus
         awakestatus | Select-Object -Property Summary
+
+    Export AI agent configuration files and keep-alive skill metadata:
+        Export-AwakeAgentSkills -Path . -Force -PassThru
+        .\PSAwake.ps1 -ExportAgentSkills
+        .\PSAwake.ps1 -ExportAgentSkills -Clean
 
 TROUBLESHOOTING NOTE
     - Group Policy Lock Screens: Corporate inactivity policies ('Interactive

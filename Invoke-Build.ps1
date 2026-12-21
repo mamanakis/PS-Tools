@@ -124,6 +124,8 @@ $stepTimer    = [System.Diagnostics.Stopwatch]::new()
 $scriptTargets = @(
     'PSAwake.psm1',
     'PSAwake.psd1',
+    'PSAwake.ps1',
+    'Export-AwakeAgentSkills.ps1',
     'PSAwake.Tests.ps1',
     'PSScriptAnalyzerSettings.psd1',
     'Build-PSAwakeInstaller.ps1',
@@ -264,6 +266,8 @@ $stepTimer.Restart()
 $lintTargets = @(
     'PSAwake.psm1',
     'PSAwake.psd1',
+    'PSAwake.ps1',
+    'Export-AwakeAgentSkills.ps1',
     'PSAwake.Tests.ps1',
     'Build-PSAwakeInstaller.ps1',
     'Invoke-Build.ps1'

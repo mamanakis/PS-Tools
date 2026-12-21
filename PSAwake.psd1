@@ -35,7 +35,8 @@
     FunctionsToExport    = @(
         'Start-Awake',
         'Invoke-WithAwake',
-        'Get-AwakeStatus'
+        'Get-AwakeStatus',
+        'Export-AwakeAgentSkills'
     )
 
     # Cmdlets to export from this module

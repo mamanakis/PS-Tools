@@ -108,6 +108,32 @@ if ((awakestatus).IsAnyAwake) {
 
 ---
 
+### 1.4 `Export-AwakeAgentSkills`
+
+Exports AI agent configuration files (`AGENTS.md`, `CLAUDE.md`, and `.agents/skills/keep-alive/SKILL.md`) with UTF-8 (no BOM) and LF line endings.
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `-Path` | `string` | Module root | Target directory where agent files are written or cleaned. |
+| `-Clean` | `switch` | `false` | Removes generated `.agents/`, `AGENTS.md`, and `CLAUDE.md`. |
+| `-Force` | `switch` | `false` | Overwrites existing agent files without failing or skipping. |
+| `-PassThru` | `switch` | `false` | Returns a `PSAwake.AgentSkillsExport` summary object. |
+| `-WhatIf` / `-Confirm` | `switch` | `false` | Previews or confirms file creation, overwrite, or removal. |
+
+```powershell
+# Export via module cmdlet
+Export-AwakeAgentSkills -Path . -Force -PassThru
+
+# Export via primary CLI wrapper or stand-alone script
+.\PSAwake.ps1 -ExportAgentSkills
+.\Export-AwakeAgentSkills.ps1 -Force -PassThru
+
+# Clean generated agent files
+.\PSAwake.ps1 -ExportAgentSkills -Clean
+```
+
+---
+
 ## 2. Common Recipes & Patterns
 
 ### 2.1 Clean Pipeline Output & Stream 6 Logging

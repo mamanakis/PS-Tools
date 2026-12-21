@@ -15,7 +15,7 @@ This document explains *how* `PSAwake` is structured internally, *why* each func
 
 ## 2. Module Function Allocation (`PSAwake.psm1`)
 
-`PSAwake.psm1` contains **14 functions** (**11 private helpers** and **3 public cmdlets**). Each function has a strict, non-overlapping responsibility:
+`PSAwake.psm1` contains **15 functions** (**11 private helpers** and **4 public cmdlets**). Each function has a strict, non-overlapping responsibility:
 
 | Function | Visibility | Responsibility | Primary Reason for Extraction |
 |---|---|---|---|
@@ -33,6 +33,7 @@ This document explains *how* `PSAwake` is structured internally, *why* each func
 | `Get-AwakeStatus` | **Public** | Combines top of the current thread's stack (`Get-AwakeThreadStack`) with `Invoke-Win32GetSystemExecutionState` to emit `PSAwake.Status` (or `[bool]` with `-Quiet`). | User-facing inspection API (`awakestatus`, `gawake`) and data source for `$PROFILE` prompt badge. |
 | `Start-Awake` | **Public** | Orchestrates timed (`Duration` / `Until`) or indefinite keep-alive loops with optional `Write-Progress`. | User-facing interactive timer cmdlet (`awake`). |
 | `Invoke-WithAwake` | **Public** | Executes a `ScriptBlock` or validated `FilePath` inside a scoped wake lock while preserving output, exceptions, and `$LASTEXITCODE`. | User-facing automation wrapper cmdlet (`iawake`). |
+| `Export-AwakeAgentSkills` | **Public** | Generates or cleans `AGENTS.md`, `CLAUDE.md`, and `.agents/skills/keep-alive/SKILL.md` using UTF-8 (no BOM) and LF line endings, returning `PSAwake.AgentSkillsExport` with `-PassThru`. | Consolidates AI agent bootstrapping templates into the module as a single source of truth. |
 
 ---
 

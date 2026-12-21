@@ -47,6 +47,7 @@ For enterprise `AllSigned` code-signing (`-NoImport`), manual `.zip` installatio
 | `Start-Awake` | `awake` | Keeps Windows awake indefinitely, for a duration, or until a local target time. |
 | `Invoke-WithAwake` | `iawake` | Wraps a `{ ScriptBlock }` or `.ps1`/`.exe`/`.cmd`/`.bat`/`.com` file and restores prior state on exit. |
 | `Get-AwakeStatus` | `awakestatus`, `gawake` | Reports session nesting depth, computed ETS properties, and OS-wide `powrprof.dll` flags. |
+| `Export-AwakeAgentSkills` | — | Exports `AGENTS.md`, `CLAUDE.md`, and `.agents/skills/keep-alive/SKILL.md` for AI coding tools. |
 
 ---
 
@@ -130,6 +131,21 @@ Run all four validation gates locally (Manifest/XML schema, `PSScriptAnalyzer`, 
 
 # Enforce the >= 85% code coverage gate and inspect any uncovered lines
 .\Invoke-Build.ps1 -Coverage -ShowMissed
+```
+
+### AI Agent Bootstrapping & Skills Export
+
+Generate `AGENTS.md`, `CLAUDE.md`, and `.agents/skills/keep-alive/SKILL.md` in any workspace so AI coding assistants can bootstrap PSAwake rules and keep-alive workflows:
+
+```powershell
+# Export agent configuration and skill files via the primary CLI wrapper
+.\PSAwake.ps1 -ExportAgentSkills
+
+# Overwrite existing files and inspect the structured export summary
+.\PSAwake.ps1 -ExportAgentSkills -Force -PassThru
+
+# Remove generated agent configuration files
+.\PSAwake.ps1 -ExportAgentSkills -Clean
 ```
 
 ---
