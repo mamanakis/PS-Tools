@@ -166,17 +166,24 @@ jobs:
         shell: pwsh
         run: .\Invoke-Build.ps1 -InstallTools -CheckFormat -SkipTests -SkipPackage
 
-      - name: Run the shared Pester and coverage gate
-        shell: ${{ matrix.shell }}
-        env:
+      - name: Run the shared Pester and coverage gate (Core)
+        if: matrix.shell == 'pwsh'
+        shell: pwsh
+        env: &release_pester_env
           EXPECTED_EDITION: ${{ matrix.edition }}
-        run: |
+        run: &release_pester_run |
           if ($PSVersionTable.PSEdition -cne $env:EXPECTED_EDITION -or
               ($env:EXPECTED_EDITION -eq 'Desktop' -and $PSVersionTable.PSVersion.ToString() -notmatch '^5\.1(\.|$)') -or
               ($env:EXPECTED_EDITION -eq 'Core' -and $PSVersionTable.PSVersion.Major -ne 7)) {
               throw "Unexpected PowerShell engine: $($PSVersionTable.PSVersion) ($($PSVersionTable.PSEdition))."
           }
           .\Invoke-Build.ps1 -InstallTools -SkipStatic -SkipPackage -Coverage -Verbosity Normal
+
+      - name: Run the shared Pester and coverage gate (Desktop)
+        if: matrix.shell == 'powershell'
+        shell: powershell
+        env: *release_pester_env
+        run: *release_pester_run
 
       - name: Download the exact build artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -186,15 +193,16 @@ jobs:
           merge-multiple: true
           digest-mismatch: error
 
-      - name: Verify checksums and smoke-test the exact installer and ZIP
-        shell: ${{ matrix.shell }}
-        env:
+      - name: Verify checksums and smoke-test the exact installer and ZIP (Core)
+        if: matrix.shell == 'pwsh'
+        shell: pwsh
+        env: &release_smoke_env
           EXPECTED_SUMS_SHA256: ${{ needs.build.outputs.sums_sha256 }}
           RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
           MODULE_VERSION: ${{ needs.build.outputs.module_version }}
           INSTALL_EDITION: ${{ matrix.edition }}
           MODULE_DIR: ${{ matrix.module_dir }}
-        run: |
+        run: &release_smoke_run |
           $ErrorActionPreference = 'Stop'
           $dir = Join-Path $env:RUNNER_TEMP 'psawake-release'
           $sums = Join-Path $dir 'SHA256SUMS.txt'
@@ -263,13 +271,20 @@ jobs:
               '```'
           ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
 
-      - name: Test installer lifecycle and native wake-lock restoration
-        shell: ${{ matrix.shell }}
-        env:
+      - name: Verify checksums and smoke-test the exact installer and ZIP (Desktop)
+        if: matrix.shell == 'powershell'
+        shell: powershell
+        env: *release_smoke_env
+        run: *release_smoke_run
+
+      - name: Test installer lifecycle and native wake-lock restoration (Core)
+        if: matrix.shell == 'pwsh'
+        shell: pwsh
+        env: &release_lifecycle_env
           MODULE_VERSION: ${{ needs.build.outputs.module_version }}
           INSTALL_EDITION: ${{ matrix.edition }}
           MODULE_DIR: ${{ matrix.module_dir }}
-        run: |
+        run: &release_lifecycle_run |
           $ErrorActionPreference = 'Stop'
           $pins = Import-PowerShellDataFile -LiteralPath .\PSAwake.BuildSettings.psd1
           Import-Module -Name Pester -RequiredVersion $pins.PesterVersion -Force
@@ -299,6 +314,12 @@ jobs:
               'Profile: UTF-8 and UTF-16 byte preservation, backups, and idempotence checked in sandboxed Documents folders.'
               'Confirmation: injected decisions exercise decline-all and approve-one-edition behavior; they do not test the interactive prompt UI.'
           ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
+
+      - name: Test installer lifecycle and native wake-lock restoration (Desktop)
+        if: matrix.shell == 'powershell'
+        shell: powershell
+        env: *release_lifecycle_env
+        run: *release_lifecycle_run
 
   publish:
     name: Sign and publish verified assets
