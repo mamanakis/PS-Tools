@@ -6,8 +6,8 @@ Only the latest minor release of `PSAwake` receives security updates.
 
 | Version | Supported |
 | --- | --- |
-| 2.2.x | Yes |
-| < 2.2.0 | No |
+| 2.3.x | Yes |
+| < 2.3.0 | No |
 
 ## Reporting a Vulnerability
 

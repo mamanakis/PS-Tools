@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-21
+
 ### Added
 - **Systems Engineering Documentation Tree (`docs/`):** Organized engineering, architecture, verification, operations, and governance docs under `docs/`, adding the master index (`docs/README.md`), Architecture Decision Records (`ADR-001`..`ADR-004`), `docs/verification/test-strategy.md`, `docs/verification/traceability-matrix.md`, `docs/operations/installation-and-deployment.md`, `docs/operations/troubleshooting.md`, and `docs/governance/release-process.md`.
 - **Native PowerShell Conceptual & Linked Help (`Get-Help`):** Added `en-US/about_PSAwake.help.txt` (bundled in the offline installer and release archive) and `.LINK` cross-references in the installer and build scripts.
@@ -68,8 +70,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial `PSAwake` module release featuring `Start-Awake` (`awake`), `Invoke-WithAwake` (`iawake`), strongly typed C# `[Flags] uint` `ExecutionState` interop, and argument tab-completers.
 
-[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.2.0...HEAD
-[2.2.0]: https://github.com/mamanakis/PS-Tools/compare/v2.1.0...v2.2.0
+[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.3.0...HEAD
+[2.3.0]: https://github.com/mamanakis/PS-Tools/compare/v2.2.0...v2.3.0
 [2.1.0]: https://github.com/mamanakis/PS-Tools/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/mamanakis/PS-Tools/releases/tag/v2.0.0
 [1.1.0]: https://github.com/mamanakis/PS-Tools/releases/tag/v1.1.0

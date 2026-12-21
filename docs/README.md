@@ -1,6 +1,6 @@
 # PSAwake — Documentation Index
 
-Welcome to the **PSAwake** engineering, operations, and governance documentation tree (`v2.2.0`). Use the audience guide and directory map below to jump directly to the right reference.
+Welcome to the **PSAwake** engineering, operations, and governance documentation tree (`v2.3.0`). Use the audience guide and directory map below to jump directly to the right reference.
 
 ---
 

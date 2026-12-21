@@ -36,7 +36,7 @@ The module is composed of five coordinated runtime/help files loaded via `PSAwak
 
 | File | Architectural Role |
 |---|---|
-| `PSAwake.psd1` | Manifest declaring metadata (`v2.2.0`), `PowerShellVersion = '5.1'`, `CompatiblePSEditions = @('Desktop', 'Core')`, explicit exports (3 functions, 4 aliases), `TypesToProcess`, and `FormatsToProcess`. |
+| `PSAwake.psd1` | Manifest declaring metadata (`v2.3.0`), `PowerShellVersion = '5.1'`, `CompatiblePSEditions = @('Desktop', 'Core')`, explicit exports (3 functions, 4 aliases), `TypesToProcess`, and `FormatsToProcess`. |
 | `PSAwake.psm1` | Single-file script module partitioned into three `#region` blocks: `Private Helpers` (11 functions), `Public Functions` (3 functions), and `Aliases, Completers & Best-Effort Unload`. |
 | `PSAwake.Types.ps1xml` | ETS definitions for `PSAwake.Status` (`AliasProperty`, `ScriptProperty`, `PropertySet`). |
 | `PSAwake.Format.ps1xml` | Presentation layer defining `PSAwake.Status.TableView` (default) and `PSAwake.Status.ListView`. |

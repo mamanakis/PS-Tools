@@ -70,8 +70,8 @@ In hardened environments enforcing `Set-ExecutionPolicy AllSigned`, use `-NoImpo
 # 2. Sign the PowerShell module and XML files with your code-signing certificate
 $cert = Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Select-Object -First 1
 $modPaths = @(
-    "$HOME\Documents\WindowsPowerShell\Modules\PSAwake\2.2.0",
-    "$HOME\Documents\PowerShell\Modules\PSAwake\2.2.0"
+    "$HOME\Documents\WindowsPowerShell\Modules\PSAwake\2.3.0",
+    "$HOME\Documents\PowerShell\Modules\PSAwake\2.3.0"
 )
 foreach ($dir in $modPaths) {
     Get-ChildItem -LiteralPath $dir -Include '*.psd1', '*.psm1', '*.ps1xml' -Recurse |
@@ -87,10 +87,10 @@ Get-AwakeStatus
 
 ## 4. Manual Archive / Repository Copy
 
-If deploying from a release `.zip` (`PSAwake-v2.2.0.zip`) or directly from a Git checkout:
+If deploying from a release `.zip` (`PSAwake-v2.3.0.zip`) or directly from a Git checkout:
 
 ```powershell
-$modDir = Join-Path ($env:PSModulePath -split ';' | Select-Object -First 1) 'PSAwake\2.2.0'
+$modDir = Join-Path ($env:PSModulePath -split ';' | Select-Object -First 1) 'PSAwake\2.3.0'
 New-Item -Path $modDir -ItemType Directory -Force | Out-Null
 Copy-Item -LiteralPath .\PSAwake.psd1, .\PSAwake.psm1, .\PSAwake.Types.ps1xml, .\PSAwake.Format.ps1xml -Destination $modDir -Force
 Copy-Item -LiteralPath .\en-US -Destination $modDir -Recurse -Force

@@ -1,6 +1,6 @@
 # PSAwake — User Guide & Command Reference
 
-This guide covers every exported cmdlet, parameter, Extended Type System (ETS) property, and common pipeline/automation pattern in **PSAwake v2.2.0**.
+This guide covers every exported cmdlet, parameter, Extended Type System (ETS) property, and common pipeline/automation pattern in **PSAwake v2.3.0**.
 
 - For installation, offline deployment, `AllSigned` signing, and `$PROFILE` setup, see [Installation & Deployment](installation-and-deployment.md).
 - For operational caveats and error resolution, see [Troubleshooting](troubleshooting.md).
