@@ -60,12 +60,33 @@ Pushing a `v*` tag triggers `.github/workflows/release.yml`, which executes two 
 - Runs `PSScriptAnalyzer` (`1.25.0`) across all 5 PowerShell source/build/test files with zero warnings allowed.
 - Runs the full `Pester` (`6.3.0`) suite on both **PowerShell 7 (`pwsh`)** and **Windows PowerShell 5.1 (`powershell`)**.
 
-### Stage 2: `publish` (`environment: release`, `contents: write`)
+### Stage 2: `publish` (`environment: release`, `contents: write`, `id-token: write`)
 - Protected by the GitHub `release` environment approval gate.
 - Compiles `dist\Install-PSAwake.ps1` via `Build-PSAwakeInstaller.ps1` and smoke-tests `-AddPromptBadge -WhatIf` and `-Edition Core`.
 - Packages the versioned archive `PSAwake-vX.Y.Z.zip` containing `PSAwake/<Version>/{PSAwake.psd1, PSAwake.psm1, PSAwake.Types.ps1xml, PSAwake.Format.ps1xml, en-US/about_PSAwake.help.txt, README.md, LICENSE, CHANGELOG.md}`.
 - Generates `SHA256SUMS.txt` covering both `Install-PSAwake.ps1` and `PSAwake-vX.Y.Z.zip`.
+- Uses the pinned `sigstore/cosign-installer` action and its default Cosign CLI. Signs `SHA256SUMS.txt` with GitHub Actions OpenID Connect and verifies the signature against the exact `release.yml` tag identity before publishing. Signing or verification failure blocks publication. The release includes `SHA256SUMS.txt.sigstore.json`.
 - Extracts the `## [X.Y.Z]` release notes section from `CHANGELOG.md`, appends the SHA-256 checksum block, and idempotently creates or updates the GitHub Release via `gh release`.
+
+### Verify downloaded assets before running or extracting them
+
+Download `SHA256SUMS.txt`, `SHA256SUMS.txt.sigstore.json`, and the installer and ZIP from the same release. In that directory, run the following in PowerShell with Cosign v3 installed. Set `$tag` to the exact release tag, including any prerelease suffix. Older releases without the bundle cannot be verified this way.
+
+```powershell
+$tag = 'vX.Y.Z' # Replace with the expected release tag.
+$identity = "https://github.com/mamanakis/PS-Tools/.github/workflows/release.yml@refs/tags/$tag"
+cosign verify-blob --bundle './SHA256SUMS.txt.sigstore.json' --certificate-identity $identity `
+    --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' './SHA256SUMS.txt'
+if ($LASTEXITCODE -ne 0) { throw 'Release signature verification failed.' }
+
+$signedSums = Get-Content -LiteralPath './SHA256SUMS.txt' -ErrorAction Stop
+foreach ($name in @('Install-PSAwake.ps1', "PSAwake-$tag.zip")) {
+    $hash = (Get-FileHash -LiteralPath "./$name" -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+    if ($signedSums -cnotcontains "$hash  $name") { throw "Checksum mismatch for $name." }
+}
+```
+
+Cosign verifies the authenticity of the checksum file; it does not replace Authenticode or satisfy PowerShell's `AllSigned` execution policy.
 
 ---
 

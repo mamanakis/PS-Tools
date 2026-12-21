@@ -117,6 +117,7 @@ jobs:
     environment: release
     permissions:
       contents: write
+      id-token: write
 
     steps:
       - name: Checkout tagged commit
@@ -195,6 +196,28 @@ jobs:
           $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           [System.IO.File]::WriteAllText($notesFile, ($notesBody + "`n" + $checksumBlock + "`n"), $utf8NoBom)
 
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign and verify release checksums with Cosign
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sumsPath = '.\dist\SHA256SUMS.txt'
+          $bundlePath = '.\dist\SHA256SUMS.txt.sigstore.json'
+          $identity = "https://github.com/$($env:GITHUB_REPOSITORY)/.github/workflows/release.yml@$($env:GITHUB_REF)"
+
+          & cosign sign-blob --yes --bundle $bundlePath $sumsPath
+          if ($LASTEXITCODE -ne 0) {
+              throw "Cosign signing failed with exit code $LASTEXITCODE."
+          }
+
+          & cosign verify-blob --bundle $bundlePath --certificate-identity $identity `
+              --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' $sumsPath
+          if ($LASTEXITCODE -ne 0) {
+              throw "Cosign verification failed with exit code $LASTEXITCODE."
+          }
+
       - name: Create or Update GitHub Release
         shell: pwsh
         env:
@@ -204,13 +227,26 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $notesFile    = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           $isPrerelease = $env:RELEASE_TAG -match '-'
-          $assets       = Get-ChildItem -Path .\dist\* -Include 'Install-PSAwake.ps1', 'PSAwake-*.zip', 'SHA256SUMS.txt' |
-              ForEach-Object { $_.FullName }
+          $assetPaths = @(
+              '.\dist\Install-PSAwake.ps1'
+              ".\dist\PSAwake-$($env:RELEASE_TAG).zip"
+              '.\dist\SHA256SUMS.txt'
+              '.\dist\SHA256SUMS.txt.sigstore.json'
+          )
+          $assets = foreach ($path in $assetPaths) {
+              if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+                  throw "Missing required release asset: $path"
+              }
+              (Get-Item -LiteralPath $path).FullName
+          }
 
           # Idempotent: upload/clobber if release already exists, otherwise create it
           & gh release view $env:RELEASE_TAG *> $null
           if ($LASTEXITCODE -eq 0) {
               & gh release upload $env:RELEASE_TAG @assets --clobber
+              if ($LASTEXITCODE -ne 0) {
+                  throw "gh release upload failed with exit code $LASTEXITCODE."
+              }
               & gh release edit $env:RELEASE_TAG --notes-file $notesFile
           }
           else {
