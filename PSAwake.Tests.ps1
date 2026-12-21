@@ -1601,7 +1601,7 @@ Describe 'Tagged report fixture' {
             try {
                 $xmlReport = [System.Xml.XmlDocument]::new()
                 $xmlReport.Load($reader)
-                $xmlReport.DocumentElement.Name | Should -BeExactly $reportRoots[$reportName]
+                $xmlReport.DocumentElement.PSBase.LocalName | Should -BeExactly $reportRoots[$reportName]
             }
             finally {
                 $reader.Dispose()
