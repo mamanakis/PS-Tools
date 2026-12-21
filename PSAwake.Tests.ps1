@@ -1573,29 +1573,42 @@ Describe '15. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
 Describe '16. Verified Release Bootstrap' -Skip:($env:OS -ne 'Windows_NT') {
     BeforeAll {
         $script:bootstrap = Join-Path $PSScriptRoot 'Install-PSAwakeVerified.ps1'
-        $script:bootstrapGetCommand = Get-Command -Name Get-Command -CommandType Cmdlet
     }
 
     BeforeEach {
-        $script:cosignFixture = Join-Path $TestDrive 'fake-cosign.cmd'
-        Set-Content -LiteralPath $script:cosignFixture -Value '@exit /b 0' -Encoding Ascii
-        $script:payloadFixture = 'param([string]$Scope, [switch]$NoImport) "fixture-install:$Scope/$NoImport"'
-        $payloadPath = Join-Path $TestDrive 'original-payload.ps1'
-        [System.IO.File]::WriteAllText($payloadPath, $script:payloadFixture)
+        # Mocks called by the bootstrap run in a different script scope.
+        # Use TestDrive files to share fixture paths and preserve exact download bytes.
+        $fixtureRoot = Join-Path -Path $TestDrive -ChildPath 'VerifiedRelease'
+        $null = [System.IO.Directory]::CreateDirectory($fixtureRoot)
+        # Use a physical path: Set-Content can misresolve a new file on TestDrive: on Windows.
+        $cosignPath = Join-Path -Path $fixtureRoot -ChildPath 'fake-cosign.cmd'
+        Set-Content -LiteralPath $cosignPath -Value '@exit /b 0' -Encoding Ascii -ErrorAction Stop
+        $payloadPath = Join-Path -Path $fixtureRoot -ChildPath 'Install-PSAwake.ps1'
+        $payload = 'param([string]$Scope, [switch]$NoImport) "fixture-install:$Scope/$NoImport"'
+        [System.IO.File]::WriteAllText($payloadPath, $payload)
         $fixtureHash = (Get-FileHash -LiteralPath $payloadPath -Algorithm SHA256).Hash.ToLowerInvariant()
-        $script:sumsFixture = "$fixtureHash  Install-PSAwake.ps1`n"
-        Mock -CommandName Get-Command -MockWith { & $script:bootstrapGetCommand @PesterBoundParameters }
+        [System.IO.File]::WriteAllText((Join-Path -Path $fixtureRoot -ChildPath 'SHA256SUMS.txt'), "$fixtureHash  Install-PSAwake.ps1`n")
+        [System.IO.File]::WriteAllText((Join-Path -Path $fixtureRoot -ChildPath 'SHA256SUMS.txt.sigstore.json'), '{}')
+
+        Mock -CommandName Get-Command -MockWith { Microsoft.PowerShell.Core\Get-Command @PesterBoundParameters }
         Mock -CommandName Get-Command -ParameterFilter { $Name -eq 'cosign.exe' } -MockWith {
-            [PSCustomObject]@{ Path = $script:cosignFixture }
+            $drive = Get-PSDrive -Name TestDrive -PSProvider FileSystem -ErrorAction Stop
+            $cosignPath = Join-Path -Path $drive.Root -ChildPath 'VerifiedRelease\fake-cosign.cmd'
+            $fixture = Get-Item -LiteralPath $cosignPath -ErrorAction Stop
+            [PSCustomObject]@{ Path = $fixture.FullName }
         }
         Mock -CommandName Invoke-RestMethod -MockWith { [PSCustomObject]@{ tag_name = 'v2.3.0' } }
         Mock -CommandName Invoke-WebRequest -MockWith {
-            switch -Wildcard ($Uri.ToString()) {
-                '*/releases/download/v2.3.0/SHA256SUMS.txt' { [System.IO.File]::WriteAllText($OutFile, $script:sumsFixture) }
-                '*/releases/download/v2.3.0/SHA256SUMS.txt.sigstore.json' { [System.IO.File]::WriteAllText($OutFile, '{}') }
-                '*/releases/download/v2.3.0/Install-PSAwake.ps1' { [System.IO.File]::WriteAllText($OutFile, $script:payloadFixture) }
+            $asset = switch -Wildcard ($Uri.ToString()) {
+                '*/releases/download/v2.3.0/SHA256SUMS.txt' { 'SHA256SUMS.txt' }
+                '*/releases/download/v2.3.0/SHA256SUMS.txt.sigstore.json' { 'SHA256SUMS.txt.sigstore.json' }
+                '*/releases/download/v2.3.0/Install-PSAwake.ps1' { 'Install-PSAwake.ps1' }
                 default { throw "Unexpected fixture download: $Uri" }
             }
+            $drive = Get-PSDrive -Name TestDrive -PSProvider FileSystem -ErrorAction Stop
+            $fixtureRoot = Join-Path -Path $drive.Root -ChildPath 'VerifiedRelease'
+            $source = Join-Path -Path $fixtureRoot -ChildPath $asset
+            Copy-Item -LiteralPath $source -Destination $OutFile -ErrorAction Stop
         }
         Mock -CommandName Read-Host -MockWith { 'INSTALL' }
     }
@@ -1619,14 +1632,17 @@ Describe '16. Verified Release Bootstrap' -Skip:($env:OS -ne 'Windows_NT') {
     }
 
     It 'Stops on a nonzero verifier exit before requesting the installer' {
-        Set-Content -LiteralPath $script:cosignFixture -Value '@exit /b 1' -Encoding Ascii
-        { & $script:bootstrap -Tag 'v2.3.0' } | Should -Throw
+        Set-Variable -Name PSNativeCommandUseErrorActionPreference -Value $false
+        $cosignPath = Join-Path -Path $TestDrive -ChildPath 'VerifiedRelease\fake-cosign.cmd'
+        Set-Content -LiteralPath $cosignPath -Value '@exit /b 1' -Encoding Ascii -ErrorAction Stop
+        { & $script:bootstrap -Tag 'v2.3.0' } | Should -Throw '*Cosign could not verify the checksum manifest*'
         Should -Invoke -CommandName Invoke-WebRequest -Times 2 -Exactly -Scope It
         Should -Invoke -CommandName Read-Host -Times 0 -Exactly -Scope It
     }
 
     It 'Rejects changed installer bytes before prompting' {
-        $script:payloadFixture += ' # bytes changed after the manifest was generated'
+        $payloadPath = Join-Path -Path $TestDrive -ChildPath 'VerifiedRelease/Install-PSAwake.ps1'
+        [System.IO.File]::AppendAllText($payloadPath, ' # bytes changed after the manifest was generated')
         { & $script:bootstrap -Tag 'v2.3.0' } | Should -Throw '*SHA-256*'
         Should -Invoke -CommandName Read-Host -Times 0 -Exactly -Scope It
     }
@@ -1646,12 +1662,16 @@ Describe '17. Staged formatting is non-mutating' {
         $fixture = Join-Path -Path $repo -ChildPath 'fixture.ps1'
         $checker = Join-Path -Path $PSScriptRoot -ChildPath 'tools/Test-StagedFormatting.ps1'
         $indexPath = Join-Path -Path $repo -ChildPath '.git/index'
+        # Use multiline indentation drift, which is covered by the shared formatter rules.
+        $clean = "if (`$true) {`n    Write-Output 'fixture'`n}"
+        $drift = "if (`$true) {`nWrite-Output 'fixture'`n}"
         foreach ($expectedPass in @($true, $false)) {
-            $staged = if ($expectedPass) { "Write-Output 'staged'" } else { "if(`$true){Write-Output 'staged'}" }
+            $staged = if ($expectedPass) { $clean } else { $drift }
+            $unstaged = if ($expectedPass) { $drift } else { $clean }
             [System.IO.File]::WriteAllText($fixture, "$staged`n")
             & git -C $repo -c core.autocrlf=false add -- PSAwake.BuildSettings.psd1 PSScriptAnalyzerSettings.psd1 fixture.ps1
             if ($LASTEXITCODE -ne 0) { throw 'Could not stage hook fixture.' }
-            [System.IO.File]::WriteAllText($fixture, "if(`$true){Write-Output 'unstaged'}`n")
+            [System.IO.File]::WriteAllText($fixture, "$unstaged`n")
             $indexHash = (Get-FileHash -LiteralPath $indexPath -Algorithm SHA256).Hash
             $fileHash = (Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash
             if ($expectedPass) {

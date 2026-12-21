@@ -1,5 +1,14 @@
 #Requires -Version 5.1
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
+
+# These inputs and fixtures are used across Pester script blocks.
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'InstallerPath', Justification = 'Pester container data is read in nested setup and test blocks.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Version', Justification = 'Pester container data is read in nested setup and test blocks.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Edition', Justification = 'Pester container data is read in nested setup and test blocks.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ModuleDirectory', Justification = 'Pester container data is read in nested setup and test blocks.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'versionRoot', Justification = 'Pester shares BeforeEach setup with the It blocks.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'profilePath', Justification = 'Pester shares BeforeEach setup with the It blocks.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'install', Justification = 'Pester shares BeforeEach setup with the It blocks.')]
 param (
     [string]$InstallerPath,
     [string]$Version,
