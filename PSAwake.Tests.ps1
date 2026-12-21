@@ -256,9 +256,9 @@ Describe '10. Module Manifest & Format.ps1xml Validation' {
             $manifest = Test-ModuleManifest -Path $script:manifestPath -ErrorAction Stop
 
             $manifest.Name                     | Should -Be 'PSAwake'
-            $manifest.Version                  | Should -Be ([version]'2.2.0')
+            $manifest.Version                  | Should -Be ([version]'2.3.0')
             $manifest.RootModule               | Should -Be 'PSAwake.psm1'
-            $manifest.ExportedFunctions.Keys   | Should -HaveCount 3
+            $manifest.ExportedFunctions.Keys   | Should -HaveCount 4
             $manifest.ExportedAliases.Keys     | Should -HaveCount 4
 
             # Verify rawpsd1 contains no '*' wildcards that degrade PowerShell auto-discovery
@@ -499,10 +499,10 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
 
         It 'Throws when module script contains invalid PowerShell syntax' {
             $badSyntaxSrc = Join-Path $TestDrive 'BadSyntaxSource'
-            New-Item -Path $badSyntaxSrc -ItemType Directory -Force | Out-Null
+            New-Item -Path (Join-Path $badSyntaxSrc 'en-US') -ItemType Directory -Force | Out-Null
 
-            foreach ($reqFile in @('PSAwake.psd1', 'PSAwake.Types.ps1xml', 'PSAwake.Format.ps1xml')) {
-                Copy-Item -LiteralPath (Join-Path $PSScriptRoot $reqFile) -Destination $badSyntaxSrc -Force
+            foreach ($reqFile in @('PSAwake.psd1', 'PSAwake.Types.ps1xml', 'PSAwake.Format.ps1xml', 'en-US\about_PSAwake.help.txt')) {
+                Copy-Item -LiteralPath (Join-Path $PSScriptRoot $reqFile) -Destination (Join-Path $badSyntaxSrc $reqFile) -Force
             }
             Set-Content -LiteralPath (Join-Path $badSyntaxSrc 'PSAwake.psm1') -Value 'function Broken-Syntax { if ($true) {'
 
@@ -541,7 +541,7 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
                 $m = Test-ModuleManifest -Path (Join-Path $dir 'PSAwake.psd1') -ErrorAction Stop
                 $m.Version.ToString() | Should -Be $ver
 
-                foreach ($f in @('PSAwake.psd1', 'PSAwake.psm1', 'PSAwake.Types.ps1xml', 'PSAwake.Format.ps1xml')) {
+                foreach ($f in @('PSAwake.psd1', 'PSAwake.psm1', 'PSAwake.Types.ps1xml', 'PSAwake.Format.ps1xml', 'en-US\about_PSAwake.help.txt')) {
                     $b = [System.IO.File]::ReadAllBytes((Join-Path $dir $f))
                     $b[0..2] | Should -Be @(0xEF, 0xBB, 0xBF)
                 }
@@ -1254,7 +1254,99 @@ Describe '13. Time, Timezone, DST, and Culture Edge Cases' {
     }
 }
 
-Describe '14. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
+Describe '14. Agent Skills Export' {
+    BeforeEach {
+        $script:agentSandbox = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -Path $script:agentSandbox -ItemType Directory -Force | Out-Null
+    }
+
+    It 'Generates AGENTS.md, CLAUDE.md, and .agents/skills/keep-alive/SKILL.md with UTF-8 no BOM and LF endings' {
+        $infoMessages = $null
+        $result = Export-AwakeAgentSkills -Path $script:agentSandbox -PassThru -InformationVariable infoMessages -InformationAction SilentlyContinue
+
+        $result | Should -Not -BeNullOrEmpty
+        $result.PSTypeNames | Should -Contain 'PSAwake.AgentSkillsExport'
+        $result.Action | Should -Be 'Export'
+        $result.TargetPath | Should -Be $script:agentSandbox
+        $result.CreatedCount | Should -Be 3
+        $result.OverwrittenCount | Should -Be 0
+        $result.SkippedCount | Should -Be 0
+        $infoMessages.Count | Should -Be 3
+
+        foreach ($rel in @('AGENTS.md', 'CLAUDE.md', '.agents\skills\keep-alive\SKILL.md')) {
+            $full = Join-Path $script:agentSandbox $rel
+            Test-Path -LiteralPath $full -PathType Leaf | Should -BeTrue
+
+            $bytes = [System.IO.File]::ReadAllBytes($full)
+            $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
+            $hasBom | Should -BeFalse
+
+            $text = [System.IO.File]::ReadAllText($full)
+            $text | Should -Not -Match "`r`n"
+            $text | Should -Match "`n"
+        }
+
+        $tableOut = $result | Out-String -Width 140
+        $tableOut | Should -Match 'Export\s+3\s+0\s+0\s+0'
+    }
+
+    It 'Skips existing files without -Force and overwrites them with -Force' {
+        $agentsFile = Join-Path $script:agentSandbox 'AGENTS.md'
+        Set-Content -LiteralPath $agentsFile -Value 'CUSTOM_SENTINEL' -NoNewline
+
+        $skipResult = Export-AwakeAgentSkills -Path $script:agentSandbox -PassThru -InformationAction SilentlyContinue
+        $skipResult.SkippedCount | Should -Be 1
+        $skipResult.CreatedCount | Should -Be 2
+        [System.IO.File]::ReadAllText($agentsFile) | Should -Be 'CUSTOM_SENTINEL'
+
+        $forceResult = Export-AwakeAgentSkills -Path $script:agentSandbox -Force -PassThru -InformationAction SilentlyContinue
+        $forceResult.OverwrittenCount | Should -Be 3
+        [System.IO.File]::ReadAllText($agentsFile) | Should -Match 'PSAwake Agent Rules'
+    }
+
+    It 'Respects -WhatIf without creating or removing files' {
+        Export-AwakeAgentSkills -Path $script:agentSandbox -WhatIf
+        Test-Path -LiteralPath (Join-Path $script:agentSandbox 'AGENTS.md') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:agentSandbox '.agents') | Should -BeFalse
+
+        Export-AwakeAgentSkills -Path $script:agentSandbox -InformationAction SilentlyContinue
+        Export-AwakeAgentSkills -Path $script:agentSandbox -Clean -WhatIf
+        Test-Path -LiteralPath (Join-Path $script:agentSandbox 'AGENTS.md') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $script:agentSandbox '.agents') | Should -BeTrue
+    }
+
+    It 'Removes generated .agents/, AGENTS.md, and CLAUDE.md when -Clean is specified' {
+        Export-AwakeAgentSkills -Path $script:agentSandbox -InformationAction SilentlyContinue
+
+        $cleanResult = Export-AwakeAgentSkills -Path $script:agentSandbox -Clean -PassThru -InformationAction SilentlyContinue
+        $cleanResult.Action | Should -Be 'Clean'
+        $cleanResult.RemovedCount | Should -Be 3
+
+        Test-Path -LiteralPath (Join-Path $script:agentSandbox '.agents') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:agentSandbox 'AGENTS.md') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:agentSandbox 'CLAUDE.md') | Should -BeFalse
+
+        $secondClean = Export-AwakeAgentSkills -Path $script:agentSandbox -Clean -PassThru -InformationAction SilentlyContinue
+        $secondClean.RemovedCount | Should -Be 0
+        $secondClean.SkippedCount | Should -Be 3
+    }
+
+    It 'Supports invocation through PSAwake.ps1 and Export-AwakeAgentSkills.ps1 wrappers' {
+        $cliScript = Join-Path $PSScriptRoot 'PSAwake.ps1'
+        $wrapperScript = Join-Path $PSScriptRoot 'Export-AwakeAgentSkills.ps1'
+
+        $cliRes = & $cliScript -ExportAgentSkills -Path $script:agentSandbox -PassThru -InformationAction SilentlyContinue
+        $cliRes.CreatedCount | Should -Be 3
+
+        $wrapRes = & $wrapperScript -Path $script:agentSandbox -Force -PassThru -InformationAction SilentlyContinue
+        $wrapRes.OverwrittenCount | Should -Be 3
+
+        $cleanRes = & $cliScript -ExportAgentSkills -Path $script:agentSandbox -Clean -PassThru -InformationAction SilentlyContinue
+        $cleanRes.RemovedCount | Should -Be 3
+    }
+}
+
+Describe '15. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
     BeforeAll {
         $script:invokeBuildPath = Join-Path $PSScriptRoot 'Invoke-Build.ps1'
         $script:sandboxBuildDir = Join-Path $TestDrive 'SandboxRepo'
@@ -1267,7 +1359,6 @@ Describe '14. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
             'PSAwake.Format.ps1xml',
             'PSScriptAnalyzerSettings.psd1',
             'Build-PSAwakeInstaller.ps1',
-            'Invoke-Build.ps1',
             'README.md',
             'CHANGELOG.md'
         )
@@ -1276,6 +1367,10 @@ Describe '14. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
             if (Test-Path -LiteralPath $src -PathType Leaf) {
                 Copy-Item -LiteralPath $src -Destination $script:sandboxBuildDir -Force
             }
+        }
+        $srcEnUs = Join-Path $PSScriptRoot 'en-US'
+        if (Test-Path -LiteralPath $srcEnUs -PathType Container) {
+            Copy-Item -LiteralPath $srcEnUs -Destination $script:sandboxBuildDir -Recurse -Force
         }
 
         $dummyTests = @(
@@ -1347,6 +1442,8 @@ Describe '14. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
     }
 
     It 'Runs -Coverage -MinCoverage 10 -ShowMissed -PassThru against sandbox workspace' {
+        Remove-Item -LiteralPath (Join-Path -Path $script:sandboxBuildDir -ChildPath 'Build-PSAwakeInstaller.ps1') -Force -ErrorAction SilentlyContinue
+
         $buildResult = & $script:invokeBuildPath `
             -WorkspacePath $script:sandboxBuildDir `
             -SkipPackage `

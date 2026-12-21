@@ -1,0 +1,98 @@
+TOPIC
+    about_PSAwake
+
+SHORT DESCRIPTION
+    Prevents idle-triggered Windows system sleep and display power-off using
+    official Win32 Power Management APIs without Administrator privileges.
+
+LONG DESCRIPTION
+    PSAwake is a lightweight, zero-dependency keep-alive module for Windows
+    PowerShell 5.1 (Desktop) and PowerShell 7+ (Core), analogous to macOS
+    caffeinate or PowerToys Awake.
+
+    Instead of simulating keyboard or mouse input (such as SendKeys or mouse
+    jigglers), PSAwake calls official Windows APIs directly:
+
+      - kernel32.dll!SetThreadExecutionState to acquire, merge, and restore
+        per-thread execution state flags (ES_CONTINUOUS, ES_SYSTEM_REQUIRED,
+        and ES_DISPLAY_REQUIRED).
+      - powrprof.dll!CallNtPowerInformation (SystemExecutionState) to inspect
+        OS-wide wake requests across all running processes without requiring
+        elevation.
+
+    PSAwake tracks active wake locks on per-thread LIFO stacks keyed by
+    CurrentManagedThreadId. Nested calls on the same thread merge flags with
+    bitwise OR so an inner SystemOnly call never downgrades an outer
+    DisplayRequired lock, and finally blocks restore the exact prior execution
+    state. Concurrent runspaces remain isolated per thread with strict frame
+    ownership checks.
+
+    Exported Commands and Aliases:
+      - Start-Awake (awake)
+          Keeps Windows awake indefinitely, for a specified duration, or until
+          a local or ISO-8601 target time.
+      - Invoke-WithAwake (iawake)
+          Holds a wake lock for the duration of a ScriptBlock or validated
+          script/executable (.ps1, .cmd, .bat, .exe, .com), preserving pipeline
+          output, terminating errors, and $LASTEXITCODE.
+      - Get-AwakeStatus (awakestatus, gawake)
+          Returns a PSAwake.Status object (or [bool] with -Quiet) combining
+          current session lock depth with OS-wide wake flags and Extended Type
+          System (ETS) properties such as PromptBadge and RemainingFormatted.
+      - Export-AwakeAgentSkills
+          Exports AI agent configuration files (AGENTS.md, CLAUDE.md, and
+          .agents/skills/keep-alive/SKILL.md) using UTF-8 (no BOM) and LF
+          line endings, or removes them with -Clean. Also accessible via
+          .\PSAwake.ps1 -ExportAgentSkills and .\Export-AwakeAgentSkills.ps1.
+
+    Stream Discipline and Secret Safety:
+      Status banners are written exclusively to Stream 6 (Information) and can
+      be silenced with -Quiet, keeping Stream 1 pipeline output clean. During
+      -WhatIf dry runs and transcript logging, Invoke-WithAwake uses -Name (or
+      a generic label) and never echoes raw ScriptBlock contents.
+
+EXAMPLES
+    Keep the system awake indefinitely until Ctrl+C:
+        Start-Awake
+
+    Keep both system and display awake for 90 minutes:
+        awake 90 -DisplayOn
+
+    Keep awake until 5:00 PM local time (rolls forward to tomorrow if past):
+        awake -Until '17:00' -DisplayOn
+
+    Wrap a long-running build or backup with a safe transcript label:
+        Invoke-WithAwake -Name 'Nightly Backup' -DisplayOn {
+            robocopy D:\Data E:\Backup /MIR /Z
+        }
+
+    Stream pipeline output cleanly to CSV while suppressing Stream 6 banners:
+        iawake -Quiet { Get-ChildItem C:\Logs -Recurse } |
+            Export-Csv .\logs.csv -NoTypeInformation
+
+    Inspect current session and OS-wide wake status:
+        Get-AwakeStatus
+        awakestatus | Select-Object -Property Summary
+
+    Export AI agent configuration files and keep-alive skill metadata:
+        Export-AwakeAgentSkills -Path . -Force -PassThru
+        .\PSAwake.ps1 -ExportAgentSkills
+        .\PSAwake.ps1 -ExportAgentSkills -Clean
+
+TROUBLESHOOTING NOTE
+    - Group Policy Lock Screens: Corporate inactivity policies ('Interactive
+      logon: Machine inactivity limit') monitor physical HID input separately
+      from SetThreadExecutionState. Even if the lock screen engages, PSAwake
+      keeps the underlying Windows session and background workloads running.
+    - Hardware Sleep Actions: SetThreadExecutionState prevents idle sleep and
+      display timeouts only; it does not override manual sleep, laptop
+      lid-close sleep, or critical battery hibernation.
+    - Detached Launchers: When wrapping an installer that spawns a child GUI
+      process and exits immediately, use Start-Process -Wait inside
+      Invoke-WithAwake so the wake lock persists until completion.
+
+SEE ALSO
+    Start-Awake
+    Invoke-WithAwake
+    Get-AwakeStatus
+    https://github.com/mamanakis/PS-Tools/blob/main/docs/README.md

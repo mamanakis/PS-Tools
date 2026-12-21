@@ -151,6 +151,9 @@ jobs:
           foreach ($f in $moduleFiles) {
               Copy-Item -LiteralPath $f -Destination $stageDir -Force
           }
+          if (Test-Path -LiteralPath 'en-US' -PathType Container) {
+              Copy-Item -LiteralPath 'en-US' -Destination $stageDir -Recurse -Force
+          }
 
           $zipName = "PSAwake-$($env:RELEASE_TAG).zip"
           $zipPath = Join-Path (Convert-Path .\dist) $zipName

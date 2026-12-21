@@ -49,6 +49,12 @@
 .EXAMPLE
     .\Invoke-Build.ps1 -Coverage -ShowMissed -Verbosity Normal
     Runs all gates, enforces >= 85% code coverage, and lists any missed commands.
+
+.LINK
+    https://github.com/mamanakis/PS-Tools/blob/main/docs/governance/coding-standards.md
+
+.LINK
+    https://github.com/mamanakis/PS-Tools/blob/main/docs/governance/release-process.md
 #>
 [CmdletBinding()]
 [OutputType([pscustomobject])]
@@ -118,6 +124,8 @@ $stepTimer    = [System.Diagnostics.Stopwatch]::new()
 $scriptTargets = @(
     'PSAwake.psm1',
     'PSAwake.psd1',
+    'PSAwake.ps1',
+    'Export-AwakeAgentSkills.ps1',
     'PSAwake.Tests.ps1',
     'PSScriptAnalyzerSettings.psd1',
     'Build-PSAwakeInstaller.ps1',
@@ -133,7 +141,7 @@ if ($FixEncoding) {
         Where-Object { $_.Extension -in @('.ps1', '.psm1', '.psd1', '.ps1xml') }
 
     foreach ($file in $crlfFiles) {
-        $raw  = Get-Content -LiteralPath $file.FullName -Raw
+        $raw  = [System.IO.File]::ReadAllText($file.FullName)
         $norm = ($raw -replace "\r?\n", "`r`n").TrimEnd() + "`r`n"
         [System.IO.File]::WriteAllText($file.FullName, $norm, $utf8NoBom)
     }
@@ -145,15 +153,38 @@ if ($FixEncoding) {
         'LICENSE',
         'README.md',
         'CHANGELOG.md',
+        'CODE_OF_CONDUCT.md',
+        'CONTRIBUTING.md',
+        'SECURITY.md',
+        'SUPPORT.md',
+        '.github\pull_request_template.md',
+        '.github\ISSUE_TEMPLATE\bug_report.md',
+        '.github\ISSUE_TEMPLATE\feature_request.md',
+        '.github\ISSUE_TEMPLATE\config.yml',
         '.github\workflows\ci.yml',
         '.github\workflows\release.yml'
     )
     foreach ($rel in $lfTargets) {
         $full = Join-Path $repoRoot $rel
         if (Test-Path -LiteralPath $full -PathType Leaf) {
-            $raw  = Get-Content -LiteralPath $full -Raw
+            $raw  = [System.IO.File]::ReadAllText($full)
             $norm = ($raw -replace "\r?\n", "`n").TrimEnd() + "`n"
             [System.IO.File]::WriteAllText($full, $norm, $utf8NoBom)
+        }
+    }
+
+    $lfTreeSpecs = @(
+        @{ Path = (Join-Path -Path $repoRoot -ChildPath 'docs'); Filter = '*.md' },
+        @{ Path = (Join-Path -Path $repoRoot -ChildPath 'en-US'); Filter = '*.help.txt' }
+    )
+    foreach ($spec in $lfTreeSpecs) {
+        if (Test-Path -LiteralPath $spec.Path -PathType Container) {
+            $treeFiles = Get-ChildItem -LiteralPath $spec.Path -Filter $spec.Filter -File -Recurse
+            foreach ($docFile in $treeFiles) {
+                $raw  = [System.IO.File]::ReadAllText($docFile.FullName)
+                $norm = ($raw -replace "\r?\n", "`n").TrimEnd() + "`n"
+                [System.IO.File]::WriteAllText($docFile.FullName, $norm, $utf8NoBom)
+            }
         }
     }
     Write-Information -MessageData 'Normalized CRLF (PS/XML) and LF (YAML/Docs/Config) UTF-8 files.' -Tags 'Build' -InformationAction Continue
@@ -185,7 +216,7 @@ if ($Format) {
         $hasBom   = ($rawBytes.Length -ge 3 -and [System.BitConverter]::ToString($rawBytes, 0, 3) -eq 'EF-BB-BF')
         $encoding = [System.Text.UTF8Encoding]::new($hasBom)
 
-        $original  = ((Get-Content -LiteralPath $fullPath -Raw) -replace "\r?\n", "`r`n").TrimEnd() + "`r`n"
+        $original  = ([System.IO.File]::ReadAllText($fullPath) -replace "\r?\n", "`r`n").TrimEnd() + "`r`n"
         $formatted = Invoke-Formatter -ScriptDefinition $original -Settings $settingsPath
         $formatted = ($formatted -replace "\r?\n", "`r`n").TrimEnd() + "`r`n"
 
@@ -235,6 +266,8 @@ $stepTimer.Restart()
 $lintTargets = @(
     'PSAwake.psm1',
     'PSAwake.psd1',
+    'PSAwake.ps1',
+    'Export-AwakeAgentSkills.ps1',
     'PSAwake.Tests.ps1',
     'Build-PSAwakeInstaller.ps1',
     'Invoke-Build.ps1'
@@ -244,33 +277,44 @@ $findings     = [System.Collections.Generic.List[object]]::new()
 $checkedCount = 0
 
 # Run Invoke-ScriptAnalyzer in an isolated runspace so host debugger/coverage hooks (e.g. Pester 6 on PS 5.1) cannot mutate enumerated state
-$psaRunner = [powershell]::Create()
-try {
-    $null = $psaRunner.AddCommand('Import-Module').AddParameter('Name', 'PSScriptAnalyzer').AddParameter('ErrorAction', 'Stop')
-    $null = $psaRunner.Invoke()
-    if ($psaRunner.HadErrors) {
-        throw $psaRunner.Streams.Error[0]
-    }
+for ($psaAttempt = 1; $psaAttempt -le 3; $psaAttempt++) {
+    $findings.Clear()
+    $checkedCount = 0
+    $psaRunner = [powershell]::Create()
+    try {
+        $null = $psaRunner.AddCommand('Import-Module').AddParameter('Name', 'PSScriptAnalyzer').AddParameter('ErrorAction', 'Stop')
+        $null = $psaRunner.Invoke()
+        if ($psaRunner.HadErrors) {
+            throw $psaRunner.Streams.Error[0]
+        }
 
-    foreach ($relFile in $lintTargets) {
-        $fullFile = Join-Path $repoRoot $relFile
-        if (Test-Path -LiteralPath $fullFile -PathType Leaf) {
-            $checkedCount++
-            $psaRunner.Commands.Clear()
-            $psaRunner.Streams.Error.Clear()
-            $null = $psaRunner.AddCommand('Invoke-ScriptAnalyzer').AddParameter('Path', $fullFile).AddParameter('Settings', $settingsPath)
-            $res = $psaRunner.Invoke()
-            if ($psaRunner.HadErrors) {
-                throw $psaRunner.Streams.Error[0]
-            }
-            foreach ($item in $res) {
-                $findings.Add($item)
+        foreach ($relFile in $lintTargets) {
+            $fullFile = Join-Path $repoRoot $relFile
+            if (Test-Path -LiteralPath $fullFile -PathType Leaf) {
+                $checkedCount++
+                $psaRunner.Commands.Clear()
+                $psaRunner.Streams.Error.Clear()
+                $null = $psaRunner.AddCommand('Invoke-ScriptAnalyzer').AddParameter('Path', $fullFile).AddParameter('Settings', $settingsPath)
+                $res = $psaRunner.Invoke()
+                if ($psaRunner.HadErrors) {
+                    throw $psaRunner.Streams.Error[0]
+                }
+                foreach ($item in $res) {
+                    $findings.Add($item)
+                }
             }
         }
+        break
     }
-}
-finally {
-    $psaRunner.Dispose()
+    catch {
+        if ($psaAttempt -ge 3) {
+            throw
+        }
+        Start-Sleep -Milliseconds 200
+    }
+    finally {
+        $psaRunner.Dispose()
+    }
 }
 
 $stepTimer.Stop()

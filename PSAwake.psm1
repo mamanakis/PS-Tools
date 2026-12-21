@@ -488,6 +488,162 @@ function Exit-AwakeState {
     }
 }
 
+function Get-AwakeAgentSkillTemplate {
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    param()
+
+    $agentsContent = @'
+# PSAwake Agent Rules & Context Directory
+
+Welcome! This is **PSAwake** (v2.3.0), a lightweight, zero-dependency, pure-PowerShell utility that uses official Windows Power Management APIs (`kernel32.dll` and `powrprof.dll`) to prevent idle system sleep and display power-offs.
+
+## __ICON_TOOLS__ Tech Stack & Platform Constraints
+- **Platform:** Windows ONLY (`$env:OS -eq 'Windows_NT'`). On non-Windows OS, fail-fast with `PlatformNotSupported`.
+- **PowerShell Versions:** 100% feature parity and compatibility required for both:
+  1. **Windows PowerShell 5.1 (Desktop)** (`.NET Framework 4.x`)
+  2. **PowerShell 7+ (Core)** (`.NET 6/8+`)
+- **Syntax Compatibility Rules:** 
+  - Do NOT use PowerShell 7-only syntax (e.g., no ternary operators `?:`, no null-coalescing `??`, no pipeline chains `&&` / `||`).
+  - Keep everything compatible with 5.1 Desktop.
+- **Dependencies:** **Zero external runtime dependencies** (no NuGet, no external binaries). Only inline C# interop loaded lazily via `Add-Type`.
+
+## __ICON_FOLDER__ Repository Layout
+- `PSAwake.psd1` / `PSAwake.psm1`: Primary module manifest and script module.
+- `PSAwake.Types.ps1xml` / `PSAwake.Format.ps1xml`: ETS computed properties and CLI presentation views.
+- `PSAwake.Tests.ps1`: Full Pester test suite (14 `Describe` blocks).
+- `Build-PSAwakeInstaller.ps1`: Compiles the offline, self-contained `dist\Install-PSAwake.ps1` installer.
+- `Invoke-Build.ps1`: Local build gate orchestrator (Linter, Manifest check, Pester runner, Coverage check, Installer build).
+- `docs/`: Comprehensive V-model architecture, detailed design, requirements, and operations documentation.
+- `en-US/about_PSAwake.help.txt`: Native conceptual help file.
+
+## __ICON_SIREN__ Guidelines & Rules of Engagement
+
+### ALWAYS:
+- Run `.\Invoke-Build.ps1 -Format` to ensure files adhere to the strict formatting settings in `PSScriptAnalyzerSettings.psd1`.
+- Run Pester tests and enforce the **coverage gate (>= 85%)** using:
+  ```powershell
+  .\Invoke-Build.ps1 -Coverage -ShowMissed
+  ```
+- Ensure file encodings align with `.gitattributes` and `.editorconfig`:
+  - UTF-8 (no BOM), **CRLF** for `.ps1`, `.psm1`, `.psd1`, and `.ps1xml`.
+  - UTF-8 (no BOM), **LF** for `.md`, YAML, and help `.txt` files.
+- Put `$null` on the left of comparison operators (e.g., `$null -ne $variable`).
+- Log diagnostic messages to **Stream 6 (Write-Information)** via `Write-AwakeInfo`, respecting the `-Quiet` flag. Do NOT use `Write-Host` within runtime commands.
+
+### ASK FIRST:
+- Making changes to the underlying Win32 state-merging, thread-local lock stack structure (`$script:AwakeStacks`), or P/Invoke signatures.
+- Modifying default XML types or format views.
+
+### NEVER:
+- Use synthetic inputs like `SendKeys` or mouse jigglers.
+- Modify the global `$ErrorActionPreference` or write properties to automatic variables like `$global:LASTEXITCODE` (use return-object models instead).
+- Expose raw scriptblocks or passwords in transcripts.
+
+## __ICON_CRANE__ Common Developer Workflows
+
+### Running Quality Gates Locally:
+```powershell
+# Format, check linting, run tests, compile installer
+.\Invoke-Build.ps1 -FixEncoding -Format -Coverage -Verbosity Normal
+```
+
+### Compiling and Testing the Offline Installer:
+```powershell
+# Compile the installer
+.\Build-PSAwakeInstaller.ps1
+# Preview sandboxed installation
+.\dist\Install-PSAwake.ps1 -AddPromptBadge -WhatIf
+```
+'@
+
+    $claudeContent = @'
+# Claude Code Guidelines - PSAwake
+
+This project is a Windows API-based sleep prevention module compatible with Windows PowerShell 5.1 and PowerShell 7+.
+
+## Build and Validation Commands
+- **Run build gate (Lint, format, tests, coverage):** `powershell -ExecutionPolicy Bypass -File .\Invoke-Build.ps1 -Coverage`
+- **Format files:** `powershell -ExecutionPolicy Bypass -File .\Invoke-Build.ps1 -Format`
+- **Build installer:** `powershell -ExecutionPolicy Bypass -File .\Build-PSAwakeInstaller.ps1`
+
+## Style & Code Structure
+- **Windows Only:** Use `[Runtime.InteropServices.OSPlatform]::Windows` or check `$env:OS` to ensure OS compliance.
+- **PS 5.1 Parity:** Do not write modern C# or PS7 language features (no ternary, null-coalescing, switch-file, or parallel pipelines).
+- **P/Invoke:** All C# Interop must be declared using `Add-Type` dynamically inside helper functions to preserve clean import state.
+- **Output:** Avoid `Write-Host` or `Write-Output` for internal logging. Always route debugging and execution trace data through `Write-Information` (Stream 6) via `Write-AwakeInfo`.
+- **Comparisons:** Always put `$null` on the left of comparisons: `$null -eq $Var`.
+- **Line Endings:** Scripts (`.ps1`, `.psm1`, `.psd1`, `.ps1xml`) must be saved with **CRLF** line endings. Document files (`.md`, `.txt`) must be saved with **LF** line endings.
+- **Error Action:** Do not override `$ErrorActionPreference` globally; use local `-ErrorAction` parameters.
+'@
+
+    $skillContent = @'
+# Skill: Long-Running Keep-Alive (via PSAwake)
+
+This skill enables an AI agent to protect long-running background tasks, integration tests, or compilation loops from being interrupted by Windows idle-sleep or screen timeouts on the developer's host machine.
+
+## __ICON_BULB__ Description
+This skill leverages the repository's native `PSAwake` keep-alive engine to temporarily acquire a Win32 thread-local wake lock for the duration of an executed scriptblock or process command.
+
+## __ICON_TARGET__ When to Use
+- When you are commanded to run heavy tasks (e.g., `.\Invoke-Build.ps1 -Coverage` or complex Terraform deployments) that will take more than 2-3 minutes to execute.
+- When running unattended automation on a Windows workstation where domain Group Policies (GPOs) might forcefully log off or sleep inactive sessions.
+
+## __ICON_GEAR__ How to Activate and Execute
+
+### Step 1: Import the Local Module
+Before running the intensive workload, locate the directory and import the module manifest:
+```powershell
+Import-Module .\PSAwake.psd1 -Force
+```
+
+### Step 2: Wrap the Workload in a Wake Lock
+Use `Invoke-WithAwake` (or its alias `iawake`) to execute the long-running process safely. This merges execution flags and guarantees a clean state restore even on error or terminal cancellation.
+
+#### Example A: Wrapping a Local Build/Test Script
+```powershell
+iawake -Name "Full Verification Suite" -DisplayOn {
+    .\Invoke-Build.ps1 -FixEncoding -Format -Coverage -Verbosity Normal
+}
+```
+
+#### Example B: Running a CLI Tool With Arguments
+```powershell
+iawake -Name "Database Migration" -DisplayOn {
+    npm run migrate -- --force
+}
+```
+
+#### Example C: Keeping Awake until a Specific Hour (e.g., end of workday)
+If you want to keep the current session open for interactive tasks:
+```powershell
+Start-Awake -Until '17:00' -DisplayOn
+```
+
+## __ICON_SHIELD__ Fault Tolerance & Safety
+- **Ctrl+C Handling:** If you or the parent process interrupts execution, the underlying `finally` block in the stack automatically restores the previous Win32 sleep state.
+- **Error Preservation:** If the nested script block fails, the wake lock is released immediately, and the original workload exception is propagated without being masked.
+'@
+
+    $agentsContent = $agentsContent.
+    Replace('__ICON_TOOLS__', [char]::ConvertFromUtf32(0x1F6E0)).
+    Replace('__ICON_FOLDER__', [char]::ConvertFromUtf32(0x1F4C1)).
+    Replace('__ICON_SIREN__', [char]::ConvertFromUtf32(0x1F6A8)).
+    Replace('__ICON_CRANE__', [char]::ConvertFromUtf32(0x1F3D7))
+
+    $skillContent = $skillContent.
+    Replace('__ICON_BULB__', [char]::ConvertFromUtf32(0x1F4A1)).
+    Replace('__ICON_TARGET__', [char]::ConvertFromUtf32(0x1F3AF)).
+    Replace('__ICON_GEAR__', "$([char]0x2699)$([char]0xFE0F)").
+    Replace('__ICON_SHIELD__', [char]::ConvertFromUtf32(0x1F6E1))
+
+    $templates = [ordered]@{}
+    $templates['AGENTS.md'] = $agentsContent
+    $templates['CLAUDE.md'] = $claudeContent
+    $templates['.agents\skills\keep-alive\SKILL.md'] = $skillContent
+    return $templates
+}
+
 #endregion Private Helpers
 
 #region Public Functions
@@ -512,6 +668,18 @@ function Get-AwakeStatus {
 .EXAMPLE
     if (awakestatus -Quiet) { 'Wake lock active' }
     Returns a simple boolean for scripts or prompt functions.
+
+.LINK
+    about_PSAwake
+
+.LINK
+    Start-Awake
+
+.LINK
+    Invoke-WithAwake
+
+.LINK
+    https://github.com/mamanakis/PS-Tools/blob/main/docs/operations/user-guide.md
 #>
     [CmdletBinding()]
     [Alias('awakestatus', 'gawake')]
@@ -608,6 +776,18 @@ function Start-Awake {
 .EXAMPLE
     awake 60 -DisplayOn
     Prevents idle system and display sleep for 60 minutes.
+
+.LINK
+    about_PSAwake
+
+.LINK
+    Invoke-WithAwake
+
+.LINK
+    Get-AwakeStatus
+
+.LINK
+    https://github.com/mamanakis/PS-Tools/blob/main/docs/operations/user-guide.md
 #>
     [CmdletBinding(DefaultParameterSetName = 'Duration', SupportsShouldProcess = $true)]
     [Alias('awake')]
@@ -757,6 +937,18 @@ function Invoke-WithAwake {
 .EXAMPLE
     iawake -Name 'Nightly Backup' { .\Backup.ps1 } -DisplayOn
     Runs Backup.ps1 with system and display kept awake, using a safe label for transcripts.
+
+.LINK
+    about_PSAwake
+
+.LINK
+    Start-Awake
+
+.LINK
+    Get-AwakeStatus
+
+.LINK
+    https://github.com/mamanakis/PS-Tools/blob/main/docs/operations/user-guide.md
 #>
     [CmdletBinding(DefaultParameterSetName = 'ScriptBlock', SupportsShouldProcess = $true)]
     [Alias('iawake')]
@@ -842,6 +1034,177 @@ function Invoke-WithAwake {
         }
         catch {
             Write-Error -ErrorRecord $_ -ErrorAction Continue
+        }
+    }
+}
+
+function Export-AwakeAgentSkills {
+    <#
+.SYNOPSIS
+    Exports AI agent configuration files and keep-alive skill metadata into a workspace.
+
+.DESCRIPTION
+    Generates AGENTS.md, CLAUDE.md, and .agents/skills/keep-alive/SKILL.md in the target
+    directory using UTF-8 (no BOM) encoding and LF line endings. Supports -Clean to remove
+    generated files, -Force to overwrite existing files, -PassThru to emit a structured
+    PSAwake.AgentSkillsExport summary object, and -WhatIf/-Confirm safety.
+
+.PARAMETER Path
+    Target root directory where agent configuration files are written or cleaned.
+    Defaults to the module root ($PSScriptRoot).
+
+.PARAMETER Clean
+    Removes generated .agents/, AGENTS.md, and CLAUDE.md from the target directory.
+
+.PARAMETER Force
+    Overwrites existing agent configuration files instead of skipping them.
+
+.PARAMETER PassThru
+    Returns a PSAwake.AgentSkillsExport custom object detailing target directory,
+    generated/removed paths, and actions completed.
+
+.EXAMPLE
+    Export-AwakeAgentSkills -Path .
+    Generates AGENTS.md, CLAUDE.md, and .agents/skills/keep-alive/SKILL.md in the current directory.
+
+.EXAMPLE
+    Export-AwakeAgentSkills -Path . -Force -PassThru
+    Overwrites existing agent files and returns a PSAwake.AgentSkillsExport summary object.
+
+.EXAMPLE
+    Export-AwakeAgentSkills -Path . -Clean
+    Removes generated .agents/, AGENTS.md, and CLAUDE.md from the current directory.
+
+.LINK
+    about_PSAwake
+
+.LINK
+    https://github.com/mamanakis/PS-Tools/blob/main/docs/operations/user-guide.md
+#>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Exports multiple agent skill files and preserves the public command name.')]
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType('PSAwake.AgentSkillsExport', [pscustomobject])]
+    param (
+        [Parameter()]
+        [ValidateNotNullOrEmpty()]
+        [string]$Path = $PSScriptRoot,
+
+        [Parameter()]
+        [switch]$Clean,
+
+        [Parameter()]
+        [switch]$Force,
+
+        [Parameter()]
+        [switch]$PassThru
+    )
+
+    $resolvedTarget = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+    $hasInfoPref = $PSBoundParameters.ContainsKey('InformationAction')
+
+    $createdPaths     = [System.Collections.Generic.List[string]]::new()
+    $overwrittenPaths = [System.Collections.Generic.List[string]]::new()
+    $skippedPaths     = [System.Collections.Generic.List[string]]::new()
+    $removedPaths     = [System.Collections.Generic.List[string]]::new()
+    $results          = [System.Collections.Generic.List[pscustomobject]]::new()
+
+    if ($Clean) {
+        $cleanTargets = @(
+            @{ Relative = '.agents'; Full = (Join-Path -Path $resolvedTarget -ChildPath '.agents'); IsDir = $true },
+            @{ Relative = 'AGENTS.md'; Full = (Join-Path -Path $resolvedTarget -ChildPath 'AGENTS.md'); IsDir = $false },
+            @{ Relative = 'CLAUDE.md'; Full = (Join-Path -Path $resolvedTarget -ChildPath 'CLAUDE.md'); IsDir = $false }
+        )
+
+        foreach ($item in $cleanTargets) {
+            if (Test-Path -LiteralPath $item.Full) {
+                if ($PSCmdlet.ShouldProcess($item.Full, 'Remove agent skills artifact')) {
+                    if ($item.IsDir) {
+                        Remove-Item -LiteralPath $item.Full -Recurse -Force
+                    }
+                    else {
+                        Remove-Item -LiteralPath $item.Full -Force
+                    }
+                    $removedPaths.Add($item.Full)
+                    $results.Add([PSCustomObject]@{
+                            RelativePath = $item.Relative
+                            FullPath     = $item.Full
+                            Status       = 'Removed'
+                        })
+                    Write-AwakeInfo -Message "Removed $($item.Relative) ($($item.Full))" -RespectCallerPreference $hasInfoPref
+                }
+            }
+            else {
+                $skippedPaths.Add($item.Full)
+                $results.Add([PSCustomObject]@{
+                        RelativePath = $item.Relative
+                        FullPath     = $item.Full
+                        Status       = 'NotFound'
+                    })
+            }
+        }
+    }
+    else {
+        $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+        $templates = Get-AwakeAgentSkillTemplate
+
+        foreach ($relPath in $templates.Keys) {
+            $destPath = Join-Path -Path $resolvedTarget -ChildPath $relPath
+            $exists   = Test-Path -LiteralPath $destPath -PathType Leaf
+
+            if ($exists -and -not $Force) {
+                $skippedPaths.Add($destPath)
+                $results.Add([PSCustomObject]@{
+                        RelativePath = $relPath
+                        FullPath     = $destPath
+                        Status       = 'Skipped'
+                    })
+                Write-AwakeInfo -Message "Skipped existing $relPath (use -Force to overwrite)." -RespectCallerPreference $hasInfoPref
+                continue
+            }
+
+            $actionVerb = if ($exists) { 'Overwrite agent skills file' } else { 'Create agent skills file' }
+            if ($PSCmdlet.ShouldProcess($destPath, $actionVerb)) {
+                $parentDir = Split-Path -Path $destPath -Parent
+                if (-not (Test-Path -LiteralPath $parentDir -PathType Container)) {
+                    [void](New-Item -Path $parentDir -ItemType Directory -Force)
+                }
+
+                $normalizedLf = ($templates[$relPath] -replace "\r?\n", "`n").TrimEnd() + "`n"
+                [System.IO.File]::WriteAllText($destPath, $normalizedLf, $utf8NoBom)
+
+                if ($exists) {
+                    $overwrittenPaths.Add($destPath)
+                    $results.Add([PSCustomObject]@{
+                            RelativePath = $relPath
+                            FullPath     = $destPath
+                            Status       = 'Overwritten'
+                        })
+                    Write-AwakeInfo -Message "Overwrote $relPath ($destPath)" -RespectCallerPreference $hasInfoPref
+                }
+                else {
+                    $createdPaths.Add($destPath)
+                    $results.Add([PSCustomObject]@{
+                            RelativePath = $relPath
+                            FullPath     = $destPath
+                            Status       = 'Created'
+                        })
+                    Write-AwakeInfo -Message "Created $relPath ($destPath)" -RespectCallerPreference $hasInfoPref
+                }
+            }
+        }
+    }
+
+    if ($PassThru) {
+        [PSCustomObject]@{
+            PSTypeName       = 'PSAwake.AgentSkillsExport'
+            TargetPath       = $resolvedTarget
+            Action           = if ($Clean) { 'Clean' } else { 'Export' }
+            Force            = [bool]$Force
+            CreatedPaths     = $createdPaths.ToArray()
+            OverwrittenPaths = $overwrittenPaths.ToArray()
+            SkippedPaths     = $skippedPaths.ToArray()
+            RemovedPaths     = $removedPaths.ToArray()
+            Results          = $results.ToArray()
         }
     }
 }
@@ -941,7 +1304,7 @@ $MyInvocation.MyCommand.ScriptBlock.Module.OnRemove = {
 }
 
 Export-ModuleMember `
-    -Function @('Start-Awake', 'Invoke-WithAwake', 'Get-AwakeStatus') `
+    -Function @('Start-Awake', 'Invoke-WithAwake', 'Get-AwakeStatus', 'Export-AwakeAgentSkills') `
     -Alias @('awake', 'iawake', 'awakestatus', 'gawake')
 
 #endregion Aliases, Completers & Best-Effort Unload

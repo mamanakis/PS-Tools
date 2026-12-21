@@ -1,6 +1,6 @@
 # PSAwake — Software Requirements Specification
 
-**Version:** 2.1.0  
+**Version:** 2.3.0  
 **Module GUID:** `a4f8c9e2-7b31-4d9a-9c15-8e2f6b4019d3`  
 **Target Platform:** Windows (`$env:OS -eq 'Windows_NT'`)  
 **Supported Engines:** Windows PowerShell 5.1 (`Desktop`) and PowerShell 7+ (`Core`)  
@@ -12,7 +12,7 @@
 
 `PSAwake` is a lightweight, pure-PowerShell keep-alive utility for Windows (analogous to macOS `caffeinate` or PowerToys Awake). It prevents idle-triggered system sleep and display timeout using official Windows Power Management APIs (`kernel32.dll` and `powrprof.dll`) with **zero external runtime dependencies** and **no Administrator privileges required**.
 
-This specification defines the functional, non-functional, interface, packaging, and verification requirements implemented across the repository so that an independent agent or engineer can reproduce an equivalent codebase.
+This specification defines the functional, non-functional, interface, packaging, and verification requirements implemented across the repository so that an independent agent or engineer can reproduce an equivalent codebase. See also the [Behavioral Specification](behavioral-spec.md) and [Requirements Traceability Matrix](../verification/traceability-matrix.md).
 
 ---
 
@@ -82,7 +82,7 @@ This specification defines the functional, non-functional, interface, packaging,
 ### FR-07: Extended Type System & Custom Views
 - **FR-07.1:** `PSAwake.Types.ps1xml` MUST define for `PSAwake.Status`:
   - `AliasProperty`: `Active` (`IsSessionActive`), `Mode` (`SessionMode`), `Depth` (`NestingDepth`).
-  - `ScriptProperty`: `IsAnyAwake`, `IsIndefinite`, `Elapsed`, `RemainingFormatted` (`-` when inactive, `Indefinite` when active without `TargetEndTime`, multi-day formatted otherwise), `PromptBadge` (`[AWAKE+DISP]`, `[AWAKE]`, `[OS:AWAKE]`, or empty).
+  - `ScriptProperty`: `IsAnyAwake`, `IsIndefinite`, `Elapsed`, `RemainingFormatted` (`-` when inactive, `Indefinite` when active without `TargetEndTime`, multi-day formatted otherwise), `PromptBadge` (`[AWAKE+DISP]`, `[AWAKE]`, `[OS:AWAKE]`, `[OS:AWAKE+DISP]`, or empty).
   - `PropertySet`: `Summary` (`IsSessionActive`, `SessionMode`, `NestingDepth`, `RemainingFormatted`, `OSSystemRequired`, `OSDisplayRequired`, `OperationName`).
 - **FR-07.2:** `PSAwake.Format.ps1xml` MUST define:
   - `PSAwake.Status.TableView`: Compact 7-column default table (`Active`, `SessionMode`, `Depth`, `Remaining`, `OSSystem`, `OSDisplay`, `Operation`).
@@ -94,7 +94,7 @@ This specification defines the functional, non-functional, interface, packaging,
   - `Invoke-WithAwake` / `iawake`: `-FilePath` (filtering to directories and supported executable/script extensions, quoting paths containing spaces).
 
 ### FR-09: Self-Contained Offline Installer (`Build-PSAwakeInstaller.ps1` -> `dist\Install-PSAwake.ps1`)
-- **FR-09.1:** `Build-PSAwakeInstaller.ps1` MUST validate all 4 required source files (`PSAwake.psd1`, `PSAwake.Types.ps1xml`, `PSAwake.Format.ps1xml`, `PSAwake.psm1`), verify manifest/XML/AST syntax, compute UTF-8 BOM SHA-256 hashes, embed payloads as single-quoted escaped PowerShell strings (immune to here-string collisions), AST-validate the generated output, and write `dist\Install-PSAwake.ps1` as UTF-8 without BOM.
+- **FR-09.1:** `Build-PSAwakeInstaller.ps1` MUST validate all 5 required source files (`PSAwake.psd1`, `PSAwake.Types.ps1xml`, `PSAwake.Format.ps1xml`, `PSAwake.psm1`, and `en-US\about_PSAwake.help.txt`), verify manifest/XML/AST syntax, compute UTF-8 BOM SHA-256 hashes, embed payloads as single-quoted escaped PowerShell strings (immune to here-string collisions), AST-validate the generated output, and write `dist\Install-PSAwake.ps1` as UTF-8 without BOM.
 - **FR-09.2:** The generated `Install-PSAwake.ps1` MUST support:
   - `-Edition` (`All`, `Desktop`, `Core`)
   - `-Scope` (`CurrentUser`, `AllUsers` with elevation check)
@@ -108,22 +108,22 @@ This specification defines the functional, non-functional, interface, packaging,
 
 ### FR-10: Local Build & Quality Gate Orchestrator (`Invoke-Build.ps1`)
 - **FR-10.1:** `Invoke-Build.ps1` MUST support:
-  - Pre-Gate A (`-FixEncoding`): Normalizes repository encodings to match `.editorconfig` and `.gitattributes`.
+  - Pre-Gate A (`-FixEncoding`): Normalizes repository encodings to match `.editorconfig` and `.gitattributes` (including `docs/**/*.md` and `en-US/*.help.txt`).
   - Pre-Gate B (`-Format`): Auto-formats indentation and whitespace via `Invoke-Formatter` using `PSScriptAnalyzerSettings.psd1`.
   - Gate 1: Manifest (`Test-ModuleManifest`) and XML schema well-formedness check.
   - Gate 2: `PSScriptAnalyzer` strict static analysis (zero warnings/errors).
-  - Gate 3: Pester 5+ unit/integration suite (`-SkipTests`, `-Coverage`, `-MinCoverage` default `85`, `-ShowMissed`, `-Verbosity`). Outputs JaCoCo XML to `coverage-local.xml`.
+  - Gate 3: Pester 5+/6+ unit/integration suite (`-SkipTests`, `-Coverage`, `-MinCoverage` default `85`, `-ShowMissed`, `-Verbosity`). Outputs JaCoCo XML to `coverage-local.xml`.
   - Gate 4: Offline installer compilation via `Build-PSAwakeInstaller.ps1` (`-SkipPackage`).
   - `-WorkspacePath` (sandbox execution) and `-PassThru` (`PSAwake.BuildResult` object).
 
 ### FR-11: CI/CD & Automated GitHub Releases
-- **FR-11.1:** `.github\workflows\ci.yml` MUST trigger on push/PR to `main`/`master` and `workflow_dispatch` with `contents: read` permissions, SHA-pinned GitHub Actions, exact-pinned `PSScriptAnalyzer` (`1.25.0`) and `Pester` (`6.3.0`), and three sequential jobs on `windows-latest`:
+- **FR-11.1:** `.github\workflows\ci.yml` MUST trigger on push/PR to `main`/`master` and `workflow_dispatch` with `contents: read` permissions, `@v7` GitHub Actions, exact-pinned `PSScriptAnalyzer` (`1.25.0`) and `Pester` (`6.3.0`), and three sequential jobs on `windows-latest`:
   1. `lint`: Non-mutating formatting check via `Invoke-Formatter`, manifest validation, and `PSScriptAnalyzer`.
   2. `test`: Matrix across PowerShell 7 (`pwsh`) and Windows PowerShell 5.1 (`powershell`), enforcing `>= 85%` code coverage across `PSAwake.psm1`, `Build-PSAwakeInstaller.ps1`, and `Invoke-Build.ps1`, writing Markdown step summaries, and uploading NUnit + JaCoCo artifacts (14-day retention).
   3. `package`: Compile `dist\Install-PSAwake.ps1`, compute `.sha256`, smoke-test `-AddPromptBadge -WhatIf` and `-Edition Core`, and upload artifacts (30-day retention).
-- **FR-11.2:** `.github\workflows\release.yml` MUST trigger on `v*` Git tags with SHA-pinned Actions and two jobs:
+- **FR-11.2:** `.github\workflows\release.yml` MUST trigger on `v*` Git tags with `@v7` Actions and two jobs:
   1. `verify`: Enforce SemVer tag (`vX.Y.Z` or `vX.Y.Z-prerelease`) matches `PSAwake.psd1` `ModuleVersion`, run pinned `PSScriptAnalyzer` (on Core leg), and run pinned `Pester` across both PowerShell 7 and Windows PowerShell 5.1.
-  2. `publish` (`environment: release`, `contents: write`): Compile & smoke-test `Install-PSAwake.ps1`, package versioned `PSAwake-<tag>.zip` (`PSAwake/<Version>/*`), generate `SHA256SUMS.txt`, extract matching `CHANGELOG.md` section, and idempotently create or update the GitHub Release via `gh release`.
+  2. `publish` (`environment: release`, `contents: write`): Compile & smoke-test `Install-PSAwake.ps1`, package versioned `PSAwake-<tag>.zip` (`PSAwake/<Version>/*` including `en-US/`), generate `SHA256SUMS.txt`, extract matching `CHANGELOG.md` section, and idempotently create or update the GitHub Release via `gh release`.
 
 ---
 
@@ -168,9 +168,40 @@ PS-Tools/
 ├── .githooks/
 │   └── pre-commit
 ├── .github/
+│   ├── pull_request_template.md
+│   ├── ISSUE_TEMPLATE/
+│   │   ├── bug_report.md
+│   │   ├── config.yml
+│   │   └── feature_request.md
 │   └── workflows/
 │       ├── ci.yml
 │       └── release.yml
+├── docs/
+│   ├── README.md
+│   ├── requirements/
+│   │   ├── srs.md
+│   │   └── behavioral-spec.md
+│   ├── architecture/
+│   │   ├── system-architecture.md
+│   │   ├── detailed-design.md
+│   │   └── adr/
+│   │       ├── README.md
+│   │       ├── ADR-001-win32-interop-over-synthetic-input.md
+│   │       ├── ADR-002-thread-local-lock-stacks.md
+│   │       ├── ADR-003-single-quoted-installer-packaging.md
+│   │       └── ADR-004-ets-types-and-format-split.md
+│   ├── verification/
+│   │   ├── test-strategy.md
+│   │   └── traceability-matrix.md
+│   ├── operations/
+│   │   ├── user-guide.md
+│   │   ├── installation-and-deployment.md
+│   │   └── troubleshooting.md
+│   └── governance/
+│       ├── coding-standards.md
+│       └── release-process.md
+├── en-US/
+│   └── about_PSAwake.help.txt
 ├── PSAwake.psd1
 ├── PSAwake.psm1
 ├── PSAwake.Types.ps1xml
@@ -180,8 +211,12 @@ PS-Tools/
 ├── Build-PSAwakeInstaller.ps1
 ├── Invoke-Build.ps1
 ├── CHANGELOG.md
+├── CODE_OF_CONDUCT.md
+├── CONTRIBUTING.md
 ├── LICENSE
 ├── README.md
+├── SECURITY.md
+├── SUPPORT.md
 └── dist/                         # gitignored build output
     └── Install-PSAwake.ps1
 ```

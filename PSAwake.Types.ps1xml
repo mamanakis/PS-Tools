@@ -117,4 +117,61 @@
 
     </Members>
   </Type>
+
+  <Type>
+    <Name>PSAwake.AgentSkillsExport</Name>
+    <Members>
+
+      <AliasProperty>
+        <Name>Path</Name>
+        <ReferencedMemberName>TargetPath</ReferencedMemberName>
+      </AliasProperty>
+
+      <ScriptProperty>
+        <Name>CreatedCount</Name>
+        <GetScriptBlock>
+          if ($null -ne $this.CreatedPaths) { $this.CreatedPaths.Count } else { 0 }
+        </GetScriptBlock>
+      </ScriptProperty>
+
+      <ScriptProperty>
+        <Name>OverwrittenCount</Name>
+        <GetScriptBlock>
+          if ($null -ne $this.OverwrittenPaths) { $this.OverwrittenPaths.Count } else { 0 }
+        </GetScriptBlock>
+      </ScriptProperty>
+
+      <ScriptProperty>
+        <Name>SkippedCount</Name>
+        <GetScriptBlock>
+          if ($null -ne $this.SkippedPaths) { $this.SkippedPaths.Count } else { 0 }
+        </GetScriptBlock>
+      </ScriptProperty>
+
+      <ScriptProperty>
+        <Name>RemovedCount</Name>
+        <GetScriptBlock>
+          if ($null -ne $this.RemovedPaths) { $this.RemovedPaths.Count } else { 0 }
+        </GetScriptBlock>
+      </ScriptProperty>
+
+      <MemberSet>
+        <Name>PSStandardMembers</Name>
+        <Members>
+          <PropertySet>
+            <Name>DefaultDisplayPropertySet</Name>
+            <ReferencedProperties>
+              <Name>Action</Name>
+              <Name>TargetPath</Name>
+              <Name>CreatedCount</Name>
+              <Name>OverwrittenCount</Name>
+              <Name>SkippedCount</Name>
+              <Name>RemovedCount</Name>
+            </ReferencedProperties>
+          </PropertySet>
+        </Members>
+      </MemberSet>
+
+    </Members>
+  </Type>
 </Types>

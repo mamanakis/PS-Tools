@@ -2,14 +2,14 @@
 
 ## 1. System Context
 
-`PSAwake` sits between interactive/automated PowerShell workloads and the Windows Power Manager. Rather than faking user input, it communicates directly with Win32 kernel and power-profile APIs via an inline C# P/Invoke boundary, while exposing an idiomatic PowerShell cmdlet surface, Extended Type System (ETS) metadata, and an offline distribution pipeline.
+`PSAwake` sits between interactive/automated PowerShell workloads and the Windows Power Manager. Rather than faking user input, it communicates directly with Win32 kernel and power-profile APIs via an inline C# P/Invoke boundary ([ADR-001](adr/ADR-001-win32-interop-over-synthetic-input.md)), while exposing an idiomatic PowerShell cmdlet surface, Extended Type System (ETS) metadata ([ADR-004](adr/ADR-004-ets-types-and-format-split.md)), native `Get-Help` topics, and a transactional offline distribution pipeline ([ADR-003](adr/ADR-003-single-quoted-installer-packaging.md)).
 
 ```mermaid
 flowchart LR
     User["User / Script / CI Workload"]
     subgraph PS["PowerShell Session (5.1 Desktop or 7+ Core)"]
         Pub["Public Cmdlets\nStart-Awake | Invoke-WithAwake | Get-AwakeStatus"]
-        ETS["ETS & Formatting\nPSAwake.Types.ps1xml\nPSAwake.Format.ps1xml"]
+        ETS["ETS, Formatting & Help\nPSAwake.Types.ps1xml\nPSAwake.Format.ps1xml\nen-US/about_PSAwake.help.txt"]
         Core["State & Time Engine\nAwakeStacks | Resolve-AwakeUntil | Format-AwakeDuration"]
         Seams["Interop Mock Seams\nInitialize-AwakeInterop\nInvoke-Win32SetExecutionState\nInvoke-Win32GetSystemExecutionState"]
         Cs["Inline C# P/Invoke\nAwakeInterop.PowerManagement"]
@@ -32,14 +32,15 @@ flowchart LR
 
 ## 2. Module Runtime Architecture
 
-The module is composed of four tightly coordinated runtime files loaded via `PSAwake.psd1`:
+The module is composed of five coordinated runtime/help files loaded via `PSAwake.psd1`:
 
 | File | Architectural Role |
 |---|---|
-| `PSAwake.psd1` | Manifest declaring metadata, `PowerShellVersion = '5.1'`, `CompatiblePSEditions = @('Desktop', 'Core')`, explicit exports (3 functions, 4 aliases), `TypesToProcess`, and `FormatsToProcess`. |
-| `PSAwake.psm1` | Single-file script module partitioned into three `#region` blocks: `Private Helpers` (10 functions), `Public Functions` (3 functions), and `Aliases, Completers & Best-Effort Unload`. |
+| `PSAwake.psd1` | Manifest declaring metadata (`v2.3.0`), `PowerShellVersion = '5.1'`, `CompatiblePSEditions = @('Desktop', 'Core')`, explicit exports (3 functions, 4 aliases), `TypesToProcess`, and `FormatsToProcess`. |
+| `PSAwake.psm1` | Single-file script module partitioned into three `#region` blocks: `Private Helpers` (11 functions), `Public Functions` (3 functions), and `Aliases, Completers & Best-Effort Unload`. |
 | `PSAwake.Types.ps1xml` | ETS definitions for `PSAwake.Status` (`AliasProperty`, `ScriptProperty`, `PropertySet`). |
 | `PSAwake.Format.ps1xml` | Presentation layer defining `PSAwake.Status.TableView` (default) and `PSAwake.Status.ListView`. |
+| `en-US/about_PSAwake.help.txt` | Native PowerShell conceptual help topic (`Get-Help about_PSAwake`). |
 
 ### Internal Layering Inside `PSAwake.psm1`
 
@@ -53,12 +54,13 @@ flowchart TB
 
     subgraph UX["Interactive UX & Lifecycle"]
         AC["Register-ArgumentCompleter\n(-Minutes, -Hours, -Until, -FilePath)"]
-        OR["Module.OnRemove\n(Best-Effort State Restore)"]
+        OR["Module.OnRemove\n(Per-Thread Best-Effort Restore)"]
     end
 
     subgraph Domain["Domain & State Management Layer"]
         EAS["Enter-AwakeState"]
         XAS["Exit-AwakeState"]
+        GTS["Get-AwakeThreadStack"]
         RAU["Resolve-AwakeUntil"]
         RAF["Resolve-AwakeFilePath"]
         FAD["Format-AwakeDuration"]
@@ -87,55 +89,56 @@ flowchart TB
 
     GAS --> IAI
     GAS --> IWG
-    GAS --> STK
+    GAS --> GTS
 
     EAS --> IAI
     EAS --> IWS
-    EAS --> STK
+    EAS --> GTS
     XAS --> IWS
-    XAS --> STK
-    OR --> STK
+    XAS --> GTS
+    OR --> GTS
     OR --> IWS
+    GTS --> STK
 ```
 
 ---
 
-## 3. Composable Lock Stack & Flag-Merging Lifecycle
+## 3. Composable Per-Thread Lock Stack & Flag-Merging Lifecycle
 
-Windows `SetThreadExecutionState` overwrites the calling thread's execution flags on every call. To support nested `Invoke-WithAwake` invocations and coexist with external callers sharing the same thread, `PSAwake` maintains `$script:AwakeStack` and applies bitwise-OR flag merging on entry and exact `PreviousRawState` restoration on exit.
+Windows `SetThreadExecutionState` overwrites the calling OS thread's execution flags on every call. To support nested `Invoke-WithAwake` invocations on the same thread, isolate concurrent runspaces ([ADR-002](adr/ADR-002-thread-local-lock-stacks.md)), and coexist with external callers sharing the thread, `PSAwake` maintains `$script:AwakeStacks` (`ConcurrentDictionary<int, Stack<object>>` keyed by `CurrentManagedThreadId` via `Get-AwakeThreadStack`). It applies bitwise-OR flag merging on entry, enforces thread/frame-token ownership on exit, and restores the exact `PreviousRawState`.
 
 ```mermaid
 sequenceDiagram
     participant Caller
     participant Outer as Invoke-WithAwake (-DisplayOn)
     participant Inner as Invoke-WithAwake (SystemOnly)
-    participant Stack as $script:AwakeStack
+    participant Stack as $script:AwakeStacks[ThreadId]
     participant Win32 as kernel32!SetThreadExecutionState
 
     Caller->>Outer: Enter (-DisplayOn)
     Outer->>Win32: Set(0x80000003) [Continuous|System|Display]
     Win32-->>Outer: Previous = 0x80000000 (Continuous)
-    Outer->>Stack: Push Frame1 (Prev=0x80000000, Eff=0x80000003)
+    Outer->>Stack: Push Frame1 (Id, Tid, Prev=0x80000000, Eff=0x80000003)
 
     Outer->>Inner: Enter (SystemOnly)
     Inner->>Stack: Peek Frame1 (Eff=0x80000003)
     Note over Inner: Bitwise OR preserves DisplayRequired (0x80000003)
     Inner->>Win32: Set(0x80000003)
     Win32-->>Inner: Previous = 0x80000003
-    Inner->>Stack: Push Frame2 (Prev=0x80000003, Eff=0x80000003)
+    Inner->>Stack: Push Frame2 (Id, Tid, Prev=0x80000003, Eff=0x80000003)
 
-    Inner->>Stack: Pop Frame2 (finally)
+    Inner->>Stack: Verify Frame2 Ownership & Pop (finally)
     Inner->>Win32: Set(0x80000003) [Restore Frame2.Prev]
     Note over Outer: Outer DisplayOn lock remains intact
 
-    Outer->>Stack: Pop Frame1 (finally)
+    Outer->>Stack: Verify Frame1 Ownership & Pop (finally)
     Outer->>Win32: Set(0x80000000) [Restore Frame1.Prev]
     Outer-->>Caller: Return workload output / rethrow exception
 ```
 
-### External Pre-Existing Thread Flag Merge (Empty Stack Case)
+### External Pre-Existing Thread Flag Merge (Empty Thread Stack Case)
 
-When `$script:AwakeStack.Count -eq 0` and a caller requests `SystemOnly` (`0x80000001`), if `SetThreadExecutionState` returns a stronger pre-existing state such as `0x80000002` (`ES_CONTINUOUS | ES_DISPLAY_REQUIRED`), `Enter-AwakeState` immediately issues a second call with `0x80000003` (`requested | previous`) so the external display lock is never downgraded, while recording `PreviousRawState = 0x80000002` for clean restoration on exit.
+When the current thread's stack is empty and a caller requests `SystemOnly` (`0x80000001`), if `SetThreadExecutionState` returns a stronger pre-existing state such as `0x80000002` (`ES_CONTINUOUS | ES_DISPLAY_REQUIRED`), `Enter-AwakeState` immediately issues a second call with `0x80000003` (`requested | previous`) so the external display lock is never downgraded, while recording `PreviousRawState = 0x80000002` for clean restoration on exit. If that second merge call returns `0`, `Enter-AwakeState` performs a best-effort rollback to `PreviousRawState` before throwing `MergeExecutionStateFailed`.
 
 ---
 
@@ -149,7 +152,7 @@ flowchart TD
     Parse{"Has explicit ISO-8601\noffset (Z or +/-HH:mm)?"}
     Iso["ParseExact / DateTimeOffset\nInvariantCulture"]
     FullOrTime{"Time-only string\n(e.g. '17:00', '5:30 PM')?"}
-    TimeOnly["Combine $Now.Date + WallClock"]
+    TimeOnly["Convert $Now to Target TimeZone\nCombine Local Date + WallClock"]
     Roll{"Target <= $Now?"}
     AddDay["Add 1 Calendar Day\n(Wall-Clock Preserved)"]
     FullLocal["Parse Full Local Date/Time\n(Invariant & CurrentCulture)"]
@@ -182,15 +185,16 @@ flowchart TD
 
 ## 5. Offline Installer Architecture
 
-`Build-PSAwakeInstaller.ps1` acts as a zero-dependency compiler that turns the 4 module source files into a single, human-readable, SHA-256-verified script (`dist\Install-PSAwake.ps1`).
+`Build-PSAwakeInstaller.ps1` acts as a zero-dependency compiler that packages the 5 module runtime and conceptual help files into a single, human-readable, SHA-256-verified script (`dist\Install-PSAwake.ps1`).
 
 ```mermaid
 flowchart LR
-    subgraph Source["Repository Source Files"]
+    subgraph Source["Repository Source Files (5)"]
         F1["PSAwake.psd1"]
         F2["PSAwake.psm1"]
         F3["PSAwake.Types.ps1xml"]
         F4["PSAwake.Format.ps1xml"]
+        F5["en-US/about_PSAwake.help.txt"]
     end
 
     subgraph Compiler["Build-PSAwakeInstaller.ps1"]
@@ -204,15 +208,16 @@ flowchart LR
 
     subgraph Target["Target Windows Machine"]
         Iso["Isolated & { ... } Scope\n(irm | iex safe)"]
-        D51["Desktop 5.1 Module Dir\n(UTF-8 BOM + SHA-256 Check)"]
-        C7["Core 7+ Module Dir\n(UTF-8 BOM + SHA-256 Check)"]
+        Stg["Transactional .staging-* Dir\n(UTF-8 BOM + SHA-256 + Manifest Check)"]
+        D51["Desktop 5.1 Module Dir\n(Atomic Swap + .backup-* Rollback)"]
+        C7["Core 7+ Module Dir\n(Atomic Swap + .backup-* Rollback)"]
         Prof["$PROFILE Prompt Badge\n(Idempotent Marker Block)"]
     end
 
     Source --> V1 --> H1 --> E1 --> V2 --> Art
-    Art --> Iso
-    Iso --> D51
-    Iso --> C7
+    Art --> Iso --> Stg
+    Stg --> D51
+    Stg --> C7
     Iso --> Prof
 ```
 
@@ -220,13 +225,13 @@ flowchart LR
 
 ## 6. Local Build & CI/CD Pipeline Architecture
 
-Local verification (`Invoke-Build.ps1`) and GitHub Actions (`.github\workflows\ci.yml` and `release.yml`) enforce identical quality gates.
+Local verification (`Invoke-Build.ps1`) and GitHub Actions (`.github\workflows\ci.yml` and `release.yml`) enforce identical quality gates. See [Test Strategy](../verification/test-strategy.md) and [Release Process](../governance/release-process.md) for operational details.
 
 ```mermaid
 flowchart TB
     subgraph Local["Local Developer Workflow"]
         Hook[".githooks/pre-commit\nAuto-format staged PS files"]
-        IB["Invoke-Build.ps1\nPre-Gates (-FixEncoding, -Format)\nGate 1: Manifest & XML\nGate 2: PSScriptAnalyzer\nGate 3: Pester 5+ & >=85% Coverage\nGate 4: Build-PSAwakeInstaller.ps1"]
+        IB["Invoke-Build.ps1\nPre-Gates (-FixEncoding, -Format)\nGate 1: Manifest & XML\nGate 2: PSScriptAnalyzer (Isolated Runspace)\nGate 3: Pester 5+/6+ & >=85% Coverage\nGate 4: Build-PSAwakeInstaller.ps1"]
     end
 
     subgraph CI["GitHub Actions: ci.yml (push / PR / dispatch)"]
@@ -241,9 +246,9 @@ flowchart TB
     end
 
     subgraph Rel["GitHub Actions: release.yml (tag v*)"]
-        V7["Job: verify (PS 7 + Lint)\nTag == Manifest Version\nPSScriptAnalyzer + Pester"]
-        V5["Job: verify (Windows PS 5.1)\nTag == Manifest Version\nPester"]
-        Pub["Job: publish (pwsh)\nBuild Installer + Zip\nGenerate SHA256SUMS.txt\nExtract CHANGELOG.md\ngh release create/upload"]
+        V7["Job: verify (PS 7 + Lint)\nTag == Manifest Version\nPSScriptAnalyzer 1.25.0 + Pester 6.3.0"]
+        V5["Job: verify (Windows PS 5.1)\nTag == Manifest Version\nPester 6.3.0"]
+        Pub["Job: publish (environment: release)\nBuild Installer + Zip (with en-US/)\nGenerate SHA256SUMS.txt\nExtract CHANGELOG.md\ngh release create/upload"]
         V7 --> Pub
         V5 --> Pub
     end

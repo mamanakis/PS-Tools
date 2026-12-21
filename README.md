@@ -22,63 +22,21 @@ Compatible with both **Windows PowerShell 5.1 (`Desktop`)** and **PowerShell 7+ 
 
 ---
 
-## Repository Layout
-
-```text
-PSAwake/
-├── PSAwake.psd1                  # Module manifest (v2.2.0, PSData tags, lazy-load exports)
-├── PSAwake.psm1                  # Core module implementation & argument completers
-├── PSAwake.Types.ps1xml          # ETS computed properties & Summary PropertySet
-├── PSAwake.Format.ps1xml         # Compact Table and List views for PSAwake.Status
-├── PSAwake.Tests.ps1             # Pester 5+ unit & sandboxed installer integration tests
-├── PSScriptAnalyzerSettings.psd1 # Strict PowerShell 5.1 & 7.4 static analysis rules
-├── Build-PSAwakeInstaller.ps1    # Compiles single-file dist\Install-PSAwake.ps1
-├── Invoke-Build.ps1              # Local 4-gate runner (Manifest, Lint, Pester, Package)
-├── .github/workflows/ci.yml      # Matrix CI pipeline (PS 7 Core + Windows PS 5.1 Desktop)
-└── README.md                     # Module documentation
-```
-
----
-
-## Installation
-
-### Quick Web Install (`irm | iex`)
-
-Install the latest release directly from GitHub Releases in Windows PowerShell 5.1 or PowerShell 7+:
+## Quick Installation
 
 ```powershell
-# Default CurrentUser install (PS 5.1 + PS 7+)
+# Quick Web Install (CurrentUser across Windows PowerShell 5.1 + PowerShell 7+)
 irm https://github.com/mamanakis/PS-Tools/releases/latest/download/Install-PSAwake.ps1 | iex
 
-# Install with the live $PROFILE prompt badge enabled
+# Web Install with the live $PROFILE prompt badge enabled
 & ([scriptblock]::Create((irm https://github.com/mamanakis/PS-Tools/releases/latest/download/Install-PSAwake.ps1))) -AddPromptBadge
-```
 
-### Option A: Single-Script Offline / Workstation Installer (Recommended)
-
-Build (or download from CI artifacts) `Install-PSAwake.ps1` to deploy `PSAwake` across both Windows PowerShell 5.1 and PowerShell 7+ and optionally wire up your `$PROFILE` prompt badge:
-
-```powershell
-# Compile the self-contained installer from source
+# Or compile & run the SHA-256-verified offline installer from source
 .\Build-PSAwakeInstaller.ps1
-
-# Install for CurrentUser (PS 5.1 + PS 7+) and add the live prompt indicator
 .\dist\Install-PSAwake.ps1 -AddPromptBadge
-
-# Clean uninstall (removes module folders and cleans $PROFILE markers)
-.\dist\Install-PSAwake.ps1 -Uninstall
 ```
 
-### Option B: Manual Module Copy
-
-Place the runtime files (`PSAwake.psd1`, `PSAwake.psm1`, `PSAwake.Types.ps1xml`, `PSAwake.Format.ps1xml`) inside your user `Modules` path for zero-overhead lazy-loading:
-
-```powershell
-$modDir = Join-Path ($env:PSModulePath -split ';' | Select-Object -First 1) 'PSAwake\2.2.0'
-New-Item -Path $modDir -ItemType Directory -Force
-Copy-Item .\PSAwake.psd1, .\PSAwake.psm1, .\PSAwake.Types.ps1xml, .\PSAwake.Format.ps1xml -Destination $modDir
-Import-Module PSAwake -Force
-```
+For enterprise `AllSigned` code-signing (`-NoImport`), manual `.zip` installation, `$PROFILE` customization, and uninstallation (`-Uninstall`), see [Installation & Deployment](docs/operations/installation-and-deployment.md).
 
 ---
 
@@ -89,6 +47,7 @@ Import-Module PSAwake -Force
 | `Start-Awake` | `awake` | Keeps Windows awake indefinitely, for a duration, or until a local target time. |
 | `Invoke-WithAwake` | `iawake` | Wraps a `{ ScriptBlock }` or `.ps1`/`.exe`/`.cmd`/`.bat`/`.com` file and restores prior state on exit. |
 | `Get-AwakeStatus` | `awakestatus`, `gawake` | Reports session nesting depth, computed ETS properties, and OS-wide `powrprof.dll` flags. |
+| `Export-AwakeAgentSkills` | — | Exports `AGENTS.md`, `CLAUDE.md`, and `.agents/skills/keep-alive/SKILL.md` for AI coding tools. |
 
 ---
 
@@ -141,31 +100,25 @@ awakestatus | Select-Object Summary
 if ((awakestatus).IsAnyAwake) {
     Write-Output 'An active session or OS wake request is present.'
 }
+
+# Built-in PowerShell conceptual & command help
+Get-Help about_PSAwake
+Get-Help Start-Awake -Full
 ```
 
 ---
 
-## Optional `$PROFILE` Prompt Indicator
+## Documentation Index
 
-Using `-AddPromptBadge` with `Install-PSAwake.ps1` (or pasting the snippet below into `$PROFILE`) displays `[AWAKE]` / `[AWAKE+DISP]` (green) only when a `PSAwake` command is currently active in the session, and otherwise leaves the default prompt unchanged:
+Full systems engineering, architecture, verification, operations, and governance documentation lives under [`docs/`](docs/README.md):
 
-```powershell
-if (-not (Test-Path Variable:\Global:__OriginalPrompt)) {
-    $global:__OriginalPrompt = $function:prompt
-}
-
-function global:prompt {
-    try {
-        $st = Get-AwakeStatus -ErrorAction SilentlyContinue
-        if ($st -and $st.IsSessionActive -and $st.PromptBadge) {
-            Write-Host "$($st.PromptBadge) " -NoNewline -ForegroundColor Green
-        }
-    }
-    catch {}
-
-    & $global:__OriginalPrompt
-}
-```
+| Section | Documents |
+|---|---|
+| **Operations & Usage** | [User Guide](docs/operations/user-guide.md) · [Installation & Deployment](docs/operations/installation-and-deployment.md) · [Troubleshooting](docs/operations/troubleshooting.md) |
+| **Requirements** | [Software Requirements (SRS)](docs/requirements/srs.md) · [Behavioral Specification](docs/requirements/behavioral-spec.md) |
+| **Architecture & Design** | [System Architecture](docs/architecture/system-architecture.md) · [Detailed Design](docs/architecture/detailed-design.md) · [Architecture Decision Records (ADRs)](docs/architecture/adr/README.md) |
+| **Verification & Quality** | [Test Strategy](docs/verification/test-strategy.md) · [Traceability Matrix (RTM)](docs/verification/traceability-matrix.md) |
+| **Governance** | [Coding Standards](docs/governance/coding-standards.md) · [Release Process](docs/governance/release-process.md) · [Changelog](CHANGELOG.md) |
 
 ---
 
@@ -180,10 +133,33 @@ Run all four validation gates locally (Manifest/XML schema, `PSScriptAnalyzer`, 
 .\Invoke-Build.ps1 -Coverage -ShowMissed
 ```
 
+### AI Agent Bootstrapping & Skills Export
+
+Generate `AGENTS.md`, `CLAUDE.md`, and `.agents/skills/keep-alive/SKILL.md` in any workspace so AI coding assistants can bootstrap PSAwake rules and keep-alive workflows:
+
+```powershell
+# Export agent configuration and skill files via the primary CLI wrapper
+.\PSAwake.ps1 -ExportAgentSkills
+
+# Overwrite existing files and inspect the structured export summary
+.\PSAwake.ps1 -ExportAgentSkills -Force -PassThru
+
+# Remove generated agent configuration files
+.\PSAwake.ps1 -ExportAgentSkills -Clean
+```
+
 ---
 
 ## Operational Scope & Limitations
 
 - **Idle Sleep Only:** `SetThreadExecutionState` prevents *idle-triggered* system sleep and display power-off under the active Windows power plan. It does not block manual user sleep, hardware lid-close actions, or critical battery hibernation.
 - **GPO Inactivity Lock Screens:** On enterprise/STIG-hardened endpoints, Group Policy (`Interactive logon: Machine inactivity limit`) monitors physical HID input separately from `SetThreadExecutionState`. Even if the lock screen engages, `PSAwake` keeps the underlying Windows session and background tasks awake and running.
-- **Detached Child Processes:** When wrapping a launcher that spawns a background GUI process and exits immediately, pass `-Wait` (e.g., `iawake { Start-Process .\setup.exe -Wait }`) so the wake lock persists until the child process exits.
+- **Detached Child Processes:** When wrapping a launcher that spawns a background GUI process and exits immediately, pass `-Wait` (e.g., `iawake { Start-Process .\setup.exe -Wait }`) so the wake lock persists until the child process exits. See [Troubleshooting](docs/operations/troubleshooting.md) for details.
+
+---
+
+## Community & Security
+
+- **Contributing:** See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup and PR guidelines.
+- **Security:** Report vulnerabilities privately via [SECURITY.md](SECURITY.md) (GitHub Security Advisories).
+- **Support & Conduct:** See [SUPPORT.md](SUPPORT.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
