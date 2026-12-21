@@ -121,9 +121,10 @@ This specification defines the functional, non-functional, interface, packaging,
   1. `lint`: Non-mutating formatting check via `Invoke-Formatter`, manifest validation, and `PSScriptAnalyzer`.
   2. `test`: Matrix across PowerShell 7 (`pwsh`) and Windows PowerShell 5.1 (`powershell`), enforcing `>= 85%` code coverage across `PSAwake.psm1`, `Build-PSAwakeInstaller.ps1`, and `Invoke-Build.ps1`, writing Markdown step summaries, and uploading NUnit + JaCoCo artifacts (14-day retention).
   3. `package`: Compile `dist\Install-PSAwake.ps1`, compute `.sha256`, smoke-test `-AddPromptBadge -WhatIf` and `-Edition Core`, and upload artifacts (30-day retention).
-- **FR-11.2:** `.github\workflows\release.yml` MUST trigger on `v*` Git tags with `@v7` Actions and two jobs:
-  1. `verify`: Enforce SemVer tag (`vX.Y.Z` or `vX.Y.Z-prerelease`) matches `PSAwake.psd1` `ModuleVersion`, run pinned `PSScriptAnalyzer` (on Core leg), and run pinned `Pester` across both PowerShell 7 and Windows PowerShell 5.1.
-  2. `publish` (`environment: release`, `contents: write`): Compile & smoke-test `Install-PSAwake.ps1`, package versioned `PSAwake-<tag>.zip` (`PSAwake/<Version>/*` including `en-US/`), generate `SHA256SUMS.txt`, extract matching `CHANGELOG.md` section, and idempotently create or update the GitHub Release via `gh release`.
+- **FR-11.2:** `.github\workflows\release.yml` MUST run on `v*` tag pushes and support a verification-only manual rehearsal. It MUST use three stages:
+  1. `build` (`contents: read`): Match the version in the release tag to `PSAwake.psd1`, package the installer and versioned ZIP once, and produce a checksum manifest and release notes. Preserve the build artifact ID and checksum-manifest SHA-256 as job outputs.
+  2. `verify` (`contents: read`): Run pinned PSScriptAnalyzer on Core and pinned Pester on both PowerShell 7 and Windows PowerShell 5.1. Both legs MUST verify the hashes and smoke-test the installer and ZIP downloaded by the build artifact ID.
+  3. `publish` (`environment: release`, `contents: write`, `id-token: write`): On a tag push only, require both verification legs to pass, redownload that artifact, and fail closed on any mismatch. Sign and verify the exact checksum manifest using Cosign and publish without rebuilding or overwriting an existing release or draft.
 
 > **Repository tooling (informative):** Trivy, zizmor, Pinact, and Dependabot supplement `FR-11` with advisory findings and update PRs. They do not add runtime dependencies or modify the CI and release gates described above. See [Advisory Security Checks and Action Updates](../architecture/system-architecture.md#advisory-security-checks-and-action-updates).
 

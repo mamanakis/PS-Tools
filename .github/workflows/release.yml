@@ -4,116 +4,284 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Tag to rehearse (vX.Y.Z or vX.Y.Z-prerelease; never publishes)'
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+concurrency:
+  group: psawake-release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  build:
+    name: Build release assets once
+    runs-on: windows-latest
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      sums_sha256: ${{ steps.package.outputs.sums_sha256 }}
+      notes_sha256: ${{ steps.package.outputs.notes_sha256 }}
+      release_tag: ${{ steps.package.outputs.release_tag }}
+      module_version: ${{ steps.package.outputs.module_version }}
+      commit_sha: ${{ steps.package.outputs.commit_sha }}
+
+    steps:
+      - name: Checkout workflow commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Validate version and package assets
+        id: package
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:RELEASE_TAG
+          if ($tag -cnotmatch '\Av(?<ver>(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))(?<pre>-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z') {
+              throw 'Use a release tag in the form vX.Y.Z or vX.Y.Z-prerelease.'
+          }
+          $version = $Matches['ver']
+          if ($Matches.ContainsKey('pre')) {
+              foreach ($part in ($Matches['pre'].Substring(1) -split '\.')) {
+                  if ($part -cmatch '\A0[0-9]+\z') { throw 'Numeric prerelease identifiers cannot have leading zeros.' }
+              }
+          }
+          $manifest = Test-ModuleManifest -Path .\PSAwake.psd1
+          if ($version -cne $manifest.Version.ToString()) {
+              throw "Tag $tag does not match the module version $($manifest.Version)."
+          }
+          $commit = & git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $commit -cnotmatch '\A[0-9a-f]{40}\z') {
+              throw 'Could not resolve the checked-out source commit.'
+          }
+
+          $dir = Join-Path $env:RUNNER_TEMP 'psawake-release'
+          $packageRoot = Join-Path $env:RUNNER_TEMP 'psawake-package'
+          $moduleRoot = Join-Path $packageRoot 'PSAwake'
+          $versionDir = Join-Path $moduleRoot $version
+          $null = [System.IO.Directory]::CreateDirectory($dir)
+          $null = [System.IO.Directory]::CreateDirectory($versionDir)
+
+          $installer = .\Build-PSAwakeInstaller.ps1 -OutputPath (Join-Path $dir 'Install-PSAwake.ps1')
+          $moduleFiles = @(
+              'PSAwake.psd1', 'PSAwake.psm1', 'PSAwake.Types.ps1xml', 'PSAwake.Format.ps1xml',
+              'README.md', 'LICENSE', 'CHANGELOG.md'
+          )
+          Copy-Item -LiteralPath $moduleFiles -Destination $versionDir
+          $helpDir = Join-Path $versionDir 'en-US'
+          $null = New-Item -Path $helpDir -ItemType Directory
+          Copy-Item -LiteralPath '.\en-US\about_PSAwake.help.txt' -Destination $helpDir
+          $zip = Join-Path $dir "PSAwake-$tag.zip"
+          Compress-Archive -LiteralPath $moduleRoot -DestinationPath $zip
+
+          $hashLines = foreach ($path in @($installer.FullName, $zip)) {
+              $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+              "$hash  $(Split-Path -Path $path -Leaf)"
+          }
+          $sums = Join-Path $dir 'SHA256SUMS.txt'
+          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+          [System.IO.File]::WriteAllLines($sums, [string[]]$hashLines, $utf8NoBom)
+
+          $notesBody = ''
+          $changelog = Get-Content -LiteralPath .\CHANGELOG.md -Raw
+          $escapedVersion = [regex]::Escape($version)
+          if ($changelog -match "(?ms)^##\s+\[$escapedVersion\][^\r\n]*\r?\n(.*?)(?=^##\s+\[|^\[Unreleased\]:|\z)") {
+              $notesBody = $Matches[1].Trim()
+          }
+          $runUrl = "$($env:GITHUB_SERVER_URL)/$($env:GITHUB_REPOSITORY)/actions/runs/$($env:GITHUB_RUN_ID)"
+          $notes = Join-Path $dir 'release-notes.md'
+          $notesLines = @(
+              $notesBody, '', '### Release verification', '',
+              "Source commit: $commit. [Build and Windows test run]($runUrl).", '',
+              '### SHA-256 Checksums', '', '```text'
+          ) + $hashLines + @('```')
+          [System.IO.File]::WriteAllLines($notes, [string[]]$notesLines, $utf8NoBom)
+          @(
+              "release_tag=$tag"
+              "module_version=$version"
+              "commit_sha=$commit"
+              "sums_sha256=$((Get-FileHash -LiteralPath $sums -Algorithm SHA256).Hash)"
+              "notes_sha256=$((Get-FileHash -LiteralPath $notes -Algorithm SHA256).Hash)"
+          ) | Add-Content -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8
+
+      - name: Upload release inputs for verification and publication
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: psawake-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/psawake-release/
+          if-no-files-found: error
+          retention-days: 30
+
   verify:
     name: Verify (${{ matrix.name }})
+    needs: build
     runs-on: windows-latest
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         include:
           - name: PowerShell 7 (Core) + Lint
             shell: pwsh
-            tag: pwsh7
-            run_lint: 'true'
+            edition: Core
+            module_dir: PowerShell
           - name: Windows PowerShell 5.1 (Desktop)
             shell: powershell
-            tag: winps51
-            run_lint: 'false'
+            edition: Desktop
+            module_dir: WindowsPowerShell
 
     steps:
-      - name: Checkout tagged commit
+      - name: Checkout the packaged source commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.build.outputs.commit_sha }}
           persist-credentials: false
 
-      - name: Validate Tag Version, Lint & Pester (${{ matrix.shell }})
+      - name: Run PSScriptAnalyzer
+        if: matrix.edition == 'Core'
         shell: pwsh
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-          MATRIX_SHELL: ${{ matrix.shell }}
-          MATRIX_TAG: ${{ matrix.tag }}
-          RUN_LINT: ${{ matrix.run_lint }}
         run: |
           $ErrorActionPreference = 'Stop'
-
-          # 1. Enforce Git tag (e.g. v2.0.0 or v2.0.0-rc.1) matches PSAwake.psd1 ModuleVersion
-          if ($env:RELEASE_TAG -notmatch '^v(?<ver>\d+\.\d+\.\d+)(?<pre>-.+)?$') {
-              throw "Tag '$($env:RELEASE_TAG)' must follow SemVer format 'vX.Y.Z' or 'vX.Y.Z-prerelease'."
+          Install-Module -Name PSScriptAnalyzer -RequiredVersion '1.25.0' -Repository PSGallery -Scope CurrentUser -Force
+          $targets = @(
+              '.\PSAwake.psm1',
+              '.\PSAwake.psd1',
+              '.\PSAwake.Tests.ps1',
+              '.\Build-PSAwakeInstaller.ps1',
+              '.\Install-PSAwakeVerified.ps1',
+              '.\Invoke-Build.ps1'
+          )
+          $findings = foreach ($file in $targets) {
+              Invoke-ScriptAnalyzer -Path $file -Settings .\PSScriptAnalyzerSettings.psd1
           }
-          $tagCoreVersion  = $Matches['ver']
-          $manifest        = Test-ModuleManifest -Path .\PSAwake.psd1 -ErrorAction Stop
-          $manifestVersion = $manifest.Version.ToString()
-
-          if ($tagCoreVersion -ne $manifestVersion) {
-              throw "Version mismatch: Git tag '$($env:RELEASE_TAG)' expects $tagCoreVersion, but PSAwake.psd1 declares $manifestVersion."
-          }
-
-          # 2. Run PSScriptAnalyzer once on the primary Core leg
-          if ($env:RUN_LINT -eq 'true') {
-              Install-Module -Name PSScriptAnalyzer -RequiredVersion '1.25.0' -Repository PSGallery -Scope CurrentUser -Force
-
-              $targets = @(
-                  '.\PSAwake.psm1',
-                  '.\PSAwake.psd1',
-                  '.\PSAwake.Tests.ps1',
-                  '.\Build-PSAwakeInstaller.ps1',
-                  '.\Install-PSAwakeVerified.ps1',
-                  '.\Invoke-Build.ps1'
-              ) | Where-Object { Test-Path -LiteralPath $_ }
-
-              $findings = foreach ($file in $targets) {
-                  Invoke-ScriptAnalyzer -Path $file -Settings .\PSScriptAnalyzerSettings.psd1
-              }
-              if ($findings) {
-                  $findings | Format-Table -Property Severity, RuleName, ScriptName, Line, Message -AutoSize
-                  throw "Release blocked: PSScriptAnalyzer detected $($findings.Count) violation(s)."
-              }
+          if ($findings) {
+              $findings | Format-Table -Property Severity, RuleName, ScriptName, Line, Message -AutoSize
+              throw "Release blocked: PSScriptAnalyzer detected $($findings.Count) violation(s)."
           }
 
-          # 3. Execute Pester suite inside target PowerShell engine (pwsh or powershell 5.1)
-          $runnerScript = Join-Path $env:RUNNER_TEMP "verify-release-$($env:MATRIX_TAG).ps1"
-          @'
+      - name: Run the Pester suite
+        shell: ${{ matrix.shell }}
+        env:
+          EXPECTED_EDITION: ${{ matrix.edition }}
+        run: |
           $ErrorActionPreference = 'Stop'
+          if ($PSVersionTable.PSEdition -cne $env:EXPECTED_EDITION -or
+              ($env:EXPECTED_EDITION -eq 'Desktop' -and $PSVersionTable.PSVersion.ToString() -notmatch '^5\.1(\.|$)') -or
+              ($env:EXPECTED_EDITION -eq 'Core' -and $PSVersionTable.PSVersion.Major -ne 7)) {
+              throw "Unexpected PowerShell engine: $($PSVersionTable.PSVersion) ($($PSVersionTable.PSEdition))."
+          }
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser -ErrorAction SilentlyContinue | Out-Null
+          $pesterVersion = [version]'6.3.0'
+          if (-not (Get-Module -Name Pester -ListAvailable | Where-Object { $_.Version -eq $pesterVersion })) {
+              Install-Module -Name Pester -RequiredVersion $pesterVersion.ToString() -Repository PSGallery -Scope CurrentUser -Force
+          }
+          Remove-Module -Name Pester -Force -ErrorAction SilentlyContinue
+          Import-Module -Name Pester -RequiredVersion $pesterVersion.ToString() -Force
+          $config = New-PesterConfiguration
+          $config.Run.Path = '.\PSAwake.Tests.ps1'
+          $config.Run.PassThru = $true
+          $config.Output.Verbosity = 'Normal'
+          $result = Invoke-Pester -Configuration $config
+          if ($result.Result -ne 'Passed' -or $result.FailedCount -gt 0 -or $result.PassedCount -lt 1) {
+              throw "Release Pester run did not pass: $($result.Result)."
+          }
+
+      - name: Download the exact build artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          path: ${{ runner.temp }}/psawake-release
+          merge-multiple: true
+          digest-mismatch: error
+
+      - name: Verify checksums and smoke-test the exact installer and ZIP
+        shell: ${{ matrix.shell }}
+        env:
+          EXPECTED_SUMS_SHA256: ${{ needs.build.outputs.sums_sha256 }}
+          RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
+          MODULE_VERSION: ${{ needs.build.outputs.module_version }}
+          INSTALL_EDITION: ${{ matrix.edition }}
+          MODULE_DIR: ${{ matrix.module_dir }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'psawake-release'
+          $sums = Join-Path $dir 'SHA256SUMS.txt'
+          if ((Get-FileHash -LiteralPath $sums -Algorithm SHA256).Hash -cne $env:EXPECTED_SUMS_SHA256) {
+              throw 'Checksum manifest differs from the build job output.'
+          }
+          $expectedLines = @(Get-Content -LiteralPath $sums)
+          $actualLines = foreach ($name in @('Install-PSAwake.ps1', "PSAwake-$($env:RELEASE_TAG).zip")) {
+              $hash = (Get-FileHash -LiteralPath (Join-Path $dir $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+              "$hash  $name"
+          }
+          if (($actualLines -join "`n") -cne ($expectedLines -join "`n")) {
+              throw 'Release asset SHA-256 mismatch.'
+          }
+
+          $installer = Join-Path $dir 'Install-PSAwake.ps1'
+          $root = Join-Path $env:RUNNER_TEMP ('psawake-smoke-' + [guid]::NewGuid().ToString('N'))
+          $documents = Join-Path $root 'documents'
+          $expanded = Join-Path $root 'archive'
+          $null = New-Item -Path $root -ItemType Directory
           try {
-              [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-              Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser -ErrorAction SilentlyContinue | Out-Null
-              $pesterVersion = [version]'6.3.0'
-              if (-not (Get-Module -Name Pester -ListAvailable | Where-Object { $_.Version -eq $pesterVersion })) {
-                  Install-Module -Name Pester -RequiredVersion $pesterVersion.ToString() -Repository PSGallery -Scope CurrentUser -Force
+              & $installer -Edition $env:INSTALL_EDITION -DocumentsRoot $documents -Scope CurrentUser -NoImport -WhatIf
+              if (Test-Path -LiteralPath $documents) {
+                  throw 'Installer -WhatIf unexpectedly wrote to disk.'
               }
+              & $installer -Edition $env:INSTALL_EDITION -DocumentsRoot $documents -Scope CurrentUser -NoImport
+              if (Get-Module -Name PSAwake) { throw 'Installer imported the module despite -NoImport.' }
+              $installedManifest = Join-Path $documents "$($env:MODULE_DIR)\Modules\PSAwake\$($env:MODULE_VERSION)\PSAwake.psd1"
 
-              Remove-Module -Name Pester -Force -ErrorAction SilentlyContinue
-              Import-Module -Name Pester -RequiredVersion $pesterVersion.ToString() -Force
-
-              $config                  = New-PesterConfiguration
-              $config.Run.Path         = '.\PSAwake.Tests.ps1'
-              $config.Run.PassThru     = $true
-              $config.Output.Verbosity = 'Normal'
-
-              $result = Invoke-Pester -Configuration $config
-              if ($result.FailedCount -gt 0) {
-                  exit 1
+              $zip = Join-Path $dir "PSAwake-$($env:RELEASE_TAG).zip"
+              Expand-Archive -LiteralPath $zip -DestinationPath $expanded
+              $zipManifest = Join-Path $expanded "PSAwake\$($env:MODULE_VERSION)\PSAwake.psd1"
+              foreach ($manifestPath in @($installedManifest, $zipManifest)) {
+                  $module = Import-Module -Name $manifestPath -PassThru -ErrorAction Stop
+                  try {
+                      if ($module.Version.ToString() -cne $env:MODULE_VERSION) {
+                          throw "Unexpected module version at $manifestPath."
+                      }
+                      $help = Join-Path (Split-Path -Path $manifestPath -Parent) 'en-US\about_PSAwake.help.txt'
+                      if (-not (Test-Path -LiteralPath $help -PathType Leaf)) { throw "Missing module help: $help" }
+                      if ((PSAwake\Get-AwakeStatus -Quiet) -isnot [bool]) {
+                          throw "Get-AwakeStatus smoke test failed for $manifestPath."
+                      }
+                  }
+                  finally {
+                      Remove-Module -ModuleInfo $module -Force
+                      if (Get-TypeData -TypeName 'PSAwake.Status') {
+                          Remove-TypeData -TypeName 'PSAwake.Status'
+                      }
+                  }
               }
           }
-          catch {
-              Write-Error -ErrorRecord $_
-              exit 1
+          finally {
+              Remove-Item -LiteralPath $root -Recurse -Force
           }
-          '@ | Set-Content -LiteralPath $runnerScript -Encoding UTF8
 
-          & $env:MATRIX_SHELL -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $runnerScript
-          if ($LASTEXITCODE -ne 0) {
-              throw "Release verification failed under $($env:MATRIX_SHELL)."
-          }
+          @(
+              "### Release assets verified on $($PSVersionTable.PSEdition) $($PSVersionTable.PSVersion)"
+              ''
+              'Installer and ZIP passed the SHA-256 and smoke tests.'
+              ''
+              '```text'
+              $actualLines
+              '```'
+          ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
 
   publish:
-    name: Build Assets & Publish GitHub Release
-    needs: verify
+    name: Sign and publish verified assets
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [build, verify]
     runs-on: windows-latest
     environment: release
     permissions:
@@ -121,148 +289,102 @@ jobs:
       id-token: write
 
     steps:
-      - name: Checkout tagged commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download the exact build artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          persist-credentials: false
-
-      - name: Compile Release Assets & Checksums
-        shell: pwsh
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $manifest = Test-ModuleManifest -Path .\PSAwake.psd1 -ErrorAction Stop
-          $ver      = $manifest.Version.ToString()
-
-          # 1. Compile and smoke-test single-file offline installer
-          $installer = .\Build-PSAwakeInstaller.ps1 -OutputPath .\dist\Install-PSAwake.ps1
-          .\dist\Install-PSAwake.ps1 -AddPromptBadge -WhatIf
-          .\dist\Install-PSAwake.ps1 -Edition Core
-
-          # 2. Package standard versioned module archive: PSAwake/<Version>/*
-          $stageDir = Join-Path $env:RUNNER_TEMP "stage\PSAwake\$ver"
-          New-Item -Path $stageDir -ItemType Directory -Force | Out-Null
-
-          $moduleFiles = @(
-              'PSAwake.psd1',
-              'PSAwake.psm1',
-              'PSAwake.Types.ps1xml',
-              'PSAwake.Format.ps1xml',
-              'README.md',
-              'LICENSE',
-              'CHANGELOG.md'
-          ) | Where-Object { Test-Path -LiteralPath $_ }
-
-          foreach ($f in $moduleFiles) {
-              Copy-Item -LiteralPath $f -Destination $stageDir -Force
-          }
-          if (Test-Path -LiteralPath 'en-US' -PathType Container) {
-              Copy-Item -LiteralPath 'en-US' -Destination $stageDir -Recurse -Force
-          }
-
-          $zipName = "PSAwake-$($env:RELEASE_TAG).zip"
-          $zipPath = Join-Path (Convert-Path .\dist) $zipName
-          Compress-Archive -Path (Join-Path $env:RUNNER_TEMP 'stage\PSAwake') -DestinationPath $zipPath -Force
-
-          # 3. Generate SHA256SUMS.txt in standard sha256sum format
-          $assets = @($installer.FullName, $zipPath)
-          $hashLines = foreach ($asset in $assets) {
-              $h    = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
-              $name = Split-Path -Path $asset -Leaf
-              "$h  $name"
-          }
-          $sumsPath  = Join-Path (Convert-Path .\dist) 'SHA256SUMS.txt'
-          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
-          [System.IO.File]::WriteAllLines($sumsPath, $hashLines, $utf8NoBom)
-
-          # 4. Extract matching section from CHANGELOG.md for GitHub Release body
-          $notesBody = ''
-          if (Test-Path -LiteralPath .\CHANGELOG.md) {
-              $rawChangelog = Get-Content -LiteralPath .\CHANGELOG.md -Raw
-              $escapedVer   = [regex]::Escape($ver)
-              if ($rawChangelog -match "(?ms)^##\s+\[$escapedVer\][^\r\n]*\r?\n(.*?)(?=^##\s+\[|^\[Unreleased\]:|\z)") {
-                  $notesBody = $Matches[1].Trim()
-              }
-          }
-
-          $checksumBlock = @(
-              ''
-              '### SHA-256 Checksums'
-              '```text'
-              ($hashLines -join "`n")
-              '```'
-          ) -join "`n"
-
-          $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.md'
-          [System.IO.File]::WriteAllText($notesFile, ($notesBody + "`n" + $checksumBlock + "`n"), $utf8NoBom)
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          path: ${{ runner.temp }}/psawake-release
+          merge-multiple: true
+          digest-mismatch: error
 
       - name: Install Cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
-      - name: Sign and verify release checksums with Cosign
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $sumsPath = '.\dist\SHA256SUMS.txt'
-          $bundlePath = '.\dist\SHA256SUMS.txt.sigstore.json'
-          $identity = "https://github.com/$($env:GITHUB_REPOSITORY)/.github/workflows/release.yml@$($env:GITHUB_REF)"
-
-          & cosign sign-blob --yes --bundle $bundlePath $sumsPath
-          if ($LASTEXITCODE -ne 0) {
-              throw "Cosign signing failed with exit code $LASTEXITCODE."
-          }
-
-          & cosign verify-blob --bundle $bundlePath --certificate-identity $identity `
-              --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' $sumsPath
-          if ($LASTEXITCODE -ne 0) {
-              throw "Cosign verification failed with exit code $LASTEXITCODE."
-          }
-
-      - name: Create or Update GitHub Release
+      - name: Check the release inputs again before signing
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          EXPECTED_SUMS_SHA256: ${{ needs.build.outputs.sums_sha256 }}
+          EXPECTED_NOTES_SHA256: ${{ needs.build.outputs.notes_sha256 }}
+          RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $notesFile    = Join-Path $env:RUNNER_TEMP 'release-notes.md'
-          $isPrerelease = $env:RELEASE_TAG -match '-'
-          $assetPaths = @(
-              '.\dist\Install-PSAwake.ps1'
-              ".\dist\PSAwake-$($env:RELEASE_TAG).zip"
-              '.\dist\SHA256SUMS.txt'
-              '.\dist\SHA256SUMS.txt.sigstore.json'
+          $dir = Join-Path $env:RUNNER_TEMP 'psawake-release'
+          $sums = Join-Path $dir 'SHA256SUMS.txt'
+          if ((Get-FileHash -LiteralPath $sums -Algorithm SHA256).Hash -cne $env:EXPECTED_SUMS_SHA256) {
+              throw 'Checksum manifest differs from the build job output.'
+          }
+          $expectedLines = @(Get-Content -LiteralPath $sums)
+          $actualLines = foreach ($name in @('Install-PSAwake.ps1', "PSAwake-$($env:RELEASE_TAG).zip")) {
+              $hash = (Get-FileHash -LiteralPath (Join-Path $dir $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+              "$hash  $name"
+          }
+          if (($actualLines -join "`n") -cne ($expectedLines -join "`n")) {
+              throw 'Release asset SHA-256 mismatch.'
+          }
+
+          $notes = Join-Path $dir 'release-notes.md'
+          if ((Get-FileHash -LiteralPath $notes -Algorithm SHA256).Hash -cne $env:EXPECTED_NOTES_SHA256) {
+              throw 'Release notes differ from the build job output.'
+          }
+
+      - name: Sign and verify the tested checksum manifest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'psawake-release'
+          $sums = Join-Path $dir 'SHA256SUMS.txt'
+          $bundle = Join-Path $dir 'SHA256SUMS.txt.sigstore.json'
+          $identity = "https://github.com/$($env:GITHUB_REPOSITORY)/.github/workflows/release.yml@$($env:GITHUB_REF)"
+          & cosign sign-blob --yes --bundle $bundle $sums
+          if ($LASTEXITCODE -ne 0) { throw 'Cosign signing failed.' }
+          & cosign verify-blob --bundle $bundle --certificate-identity $identity `
+              --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' $sums
+          if ($LASTEXITCODE -ne 0) { throw 'Cosign verification failed.' }
+
+      - name: Create GitHub Release without replacing existing assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
+          BUILD_COMMIT: ${{ needs.build.outputs.commit_sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:RELEASE_TAG
+          $repo = $env:GITHUB_REPOSITORY
+          $dir = Join-Path $env:RUNNER_TEMP 'psawake-release'
+
+          # An API error is not evidence that a release does not exist.
+          $existingTags = @(& gh api --paginate "repos/$repo/releases?per_page=100" --jq '.[] | .tag_name')
+          if ($LASTEXITCODE -ne 0) { throw 'Could not check existing GitHub releases.' }
+          if ($existingTags -ccontains $tag) {
+              throw "A release or draft already exists for $tag. It was not modified."
+          }
+
+          # Reject a tag moved after the workflow was queued. Peel annotated tags.
+          $refJson = & gh api "repos/$repo/git/ref/tags/$tag"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not verify the remote release tag.' }
+          $refObject = ($refJson | ConvertFrom-Json).object
+          for ($depth = 0; $refObject.type -ceq 'tag' -and $depth -lt 8; $depth++) {
+              $tagJson = & gh api "repos/$repo/git/tags/$($refObject.sha)"
+              if ($LASTEXITCODE -ne 0) { throw 'Could not resolve the annotated release tag.' }
+              $refObject = ($tagJson | ConvertFrom-Json).object
+          }
+          if ($refObject.type -cne 'commit' -or $refObject.sha -cne $env:BUILD_COMMIT) {
+              throw 'The remote release tag no longer points to the tested commit.'
+          }
+
+          $assets = foreach ($name in @('Install-PSAwake.ps1', "PSAwake-$tag.zip", 'SHA256SUMS.txt', 'SHA256SUMS.txt.sigstore.json')) {
+              $path = Join-Path $dir $name
+              if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing release asset: $name" }
+              $path
+          }
+          $ghArgs = @(
+              'release', 'create', $tag, '--repo', $repo, '--verify-tag',
+              '--title', "PSAwake $tag", '--notes-file', (Join-Path $dir 'release-notes.md')
           )
-          $assets = foreach ($path in $assetPaths) {
-              if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-                  throw "Missing required release asset: $path"
-              }
-              (Get-Item -LiteralPath $path).FullName
-          }
-
-          # Idempotent: upload/clobber if release already exists, otherwise create it
-          & gh release view $env:RELEASE_TAG *> $null
-          if ($LASTEXITCODE -eq 0) {
-              & gh release upload $env:RELEASE_TAG @assets --clobber
-              if ($LASTEXITCODE -ne 0) {
-                  throw "gh release upload failed with exit code $LASTEXITCODE."
-              }
-              & gh release edit $env:RELEASE_TAG --notes-file $notesFile
-          }
-          else {
-              $ghArgs = @(
-                  'release', 'create', $env:RELEASE_TAG
-                  '--title', "PSAwake $($env:RELEASE_TAG)"
-                  '--notes-file', $notesFile
-                  '--generate-notes'
-              )
-              if ($isPrerelease) {
-                  $ghArgs += '--prerelease'
-              }
-              & gh @ghArgs @assets
-          }
-
+          if ($tag.Contains('-')) { $ghArgs += '--prerelease' }
+          & gh @ghArgs @assets
           if ($LASTEXITCODE -ne 0) {
-              throw "gh release failed with exit code $LASTEXITCODE."
+              throw 'GitHub release creation failed. Inspect any draft before retrying; nothing will be overwritten automatically.'
           }

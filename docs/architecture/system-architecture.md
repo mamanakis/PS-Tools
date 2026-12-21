@@ -238,7 +238,7 @@ flowchart LR
 
 ## 6. Local Build & CI/CD Pipeline Architecture
 
-[`Invoke-Build.ps1`](../../Invoke-Build.ps1), [`ci.yml`](../../.github/workflows/ci.yml), and [`release.yml`](../../.github/workflows/release.yml) share verification tools but serve different purposes. The local build validates the manifest and XML and can enforce coverage with `-Coverage`; CI enforces the coverage threshold on both PowerShell editions. The release workflow separately verifies the tag and runs Pester before publishing. The pre-commit hook formats staged files using the shared analyzer settings; it does not invoke the local build.
+[`Invoke-Build.ps1`](../../Invoke-Build.ps1), [`ci.yml`](../../.github/workflows/ci.yml), and [`release.yml`](../../.github/workflows/release.yml) share verification tools but serve different purposes. The local build validates the manifest and XML and can enforce coverage with `-Coverage`; CI enforces the coverage threshold on both PowerShell editions. The release workflow builds the tagged installer and ZIP once, verifies that exact artifact on both PowerShell editions, and rechecks the hashes before signing and publishing without a rebuild. The pre-commit hook formats staged files using the shared analyzer settings; it does not invoke the local build.
 
 ```mermaid
 flowchart TB
@@ -257,10 +257,11 @@ flowchart TB
         Lint --> Test --> Package
     end
 
-    subgraph Release["release.yml: v* tags"]
-        Verify["verify<br/>Tag matches manifest version<br/>PSScriptAnalyzer on Core, Pester on both editions"]
-        Publish["publish: release environment<br/>Installer, module ZIP, SHA256SUMS.txt, and release notes"]
-        Verify --> Publish
+    subgraph Release["release.yml: v* tags or manual verification rehearsal"]
+        ReleaseBuild["build<br/>Check version; package installer and ZIP once; record artifact ID and SHA-256"]
+        Verify["verify<br/>PowerShell 5.1 and 7: Pester, package hashes, installer and ZIP smoke tests"]
+        Publish["publish: tag push and release environment only<br/>Recheck the same files; sign the checksum manifest; create release"]
+        ReleaseBuild --> Verify --> Publish
     end
 ```
 

@@ -53,20 +53,26 @@ git tag -a vX.Y.Z -m "Release vX.Y.Z"
 git push origin vX.Y.Z
 ```
 
-Pushing a `v*` tag triggers `.github/workflows/release.yml`, which executes two sequential stages:
+Pushing a `v*` tag triggers `.github/workflows/release.yml`. The workflow builds once, tests the exact package files on GitHub-hosted Windows runners, then signs and publishes those files without rebuilding them.
 
-### Stage 1: `verify` (`contents: read`)
-- Validates that the Git tag matches `^v(?<ver>\d+\.\d+\.\d+)(?<pre>-.+)?$` and that `<ver>` equals `PSAwake.psd1` `ModuleVersion`.
-- Runs `PSScriptAnalyzer` (`1.25.0`) across the release lint targets, including the verified bootstrap, with zero warnings allowed.
-- Runs the full `Pester` (`6.3.0`) suite on both **PowerShell 7 (`pwsh`)** and **Windows PowerShell 5.1 (`powershell`)**.
+### Stage 1: `build` (`contents: read`)
+- Checks out the event commit and validates that the `vX.Y.Z` portion of the tag matches `PSAwake.psd1`.
+- Compiles `Install-PSAwake.ps1` and packs `PSAwake-<tag>.zip` with the versioned module, conceptual help, README, license, and changelog.
+- Creates `SHA256SUMS.txt` and release notes from the matching changelog section, source commit, workflow run link, and package hashes. Uploads them with the two packages as one artifact retained for 30 days and exposes the artifact ID and checksum-manifest hash as build outputs.
 
-### Stage 2: `publish` (`environment: release`, `contents: write`, `id-token: write`)
-- Protected by the GitHub `release` environment approval gate.
-- Compiles `dist\Install-PSAwake.ps1` via `Build-PSAwakeInstaller.ps1` and smoke-tests `-AddPromptBadge -WhatIf` and `-Edition Core`.
-- Packages the versioned archive `PSAwake-vX.Y.Z.zip` containing `PSAwake/<Version>/{PSAwake.psd1, PSAwake.psm1, PSAwake.Types.ps1xml, PSAwake.Format.ps1xml, en-US/about_PSAwake.help.txt, README.md, LICENSE, CHANGELOG.md}`.
-- Generates `SHA256SUMS.txt` covering both `Install-PSAwake.ps1` and `PSAwake-vX.Y.Z.zip`.
-- Uses the pinned `sigstore/cosign-installer` action and its default Cosign CLI. Signs `SHA256SUMS.txt` with GitHub Actions OpenID Connect and verifies the signature against the exact `release.yml` tag identity before publishing. Signing or verification failure blocks publication. The release includes `SHA256SUMS.txt.sigstore.json`.
-- Extracts the `## [X.Y.Z]` release notes section from `CHANGELOG.md`, appends the SHA-256 checksum block, and idempotently creates or updates the GitHub Release via `gh release`.
+### Stage 2: `verify` (`contents: read`)
+- Runs pinned PSScriptAnalyzer (`1.25.0`, on Core) and the pinned Pester suite (`6.3.0`) on **PowerShell 7** and **Windows PowerShell 5.1**.
+- Both legs download by the same build artifact ID and fail if the manifest hash or either package hash differs. They preview and stage the installer in a temporary Documents folder, then import the installed module and the module extracted from the ZIP. They verify version, help-file presence, and that `Get-AwakeStatus -Quiet` returns a Boolean. The job summary reports the engine and the tested hashes.
+
+### Stage 3: `publish` (`environment: release`, `contents: write`, `id-token: write`)
+- Runs only on a tag push after both matrix legs pass. Configure the `release` environment's required reviewers and deployment rules in GitHub; naming the environment in YAML does not configure reviewer approval.
+- Downloads the same artifact by ID and rechecks the checksum manifest, package hashes, and release notes. It does not check out source or rebuild the installer or ZIP.
+- Uses the pinned Cosign installer action. Signs the unchanged `SHA256SUMS.txt` with GitHub Actions OpenID Connect and verifies the resulting `SHA256SUMS.txt.sigstore.json` against the exact `.github/workflows/release.yml` tag identity before publishing.
+- Checks that the remote tag still resolves to the tested commit and creates the GitHub Release with `--verify-tag`. Existing releases and drafts are not edited or overwritten. If a previous run left a draft, inspect it before retrying; for a correction to a published release, use a new version tag. Protect release tags in GitHub to prevent retagging outside this workflow.
+
+### Rehearse without publishing
+
+Once the workflow is on the default branch, use **Actions → PSAwake Release → Run workflow** and select the source ref and a release tag matching that ref's module version (for example, `v2.3.0-rc.1` for `2.3.0`). The input tag need not exist for a rehearsal. This runs `build` and both `verify` legs without invoking the signer or publishing. To exercise signing and publishing as well, push an unused prerelease tag after the rehearsal passes. If build artifacts have expired, a new workflow run must build and retest them.
 
 ### Verify downloaded assets before running or extracting them
 

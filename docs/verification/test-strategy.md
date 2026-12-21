@@ -20,8 +20,10 @@ This document defines the verification architecture, mock isolation model, stati
 | **Static & Schema Verification** | `PSAwake.psd1`, `PSAwake.Types.ps1xml`, `PSAwake.Format.ps1xml`, all `.ps1`/`.psm1` | `Invoke-Formatter`, `Test-ModuleManifest`, `[xml]` parsing, and `PSScriptAnalyzer` (46 rules in `PSScriptAnalyzerSettings.psd1`) | `Invoke-Build.ps1` Gates 1–2, `ci.yml` (`lint`), `release.yml` (`verify`) |
 | **Unit & Mocked Behavioral Tests** | `PSAwake.psm1` (runtime and agent export), ETS `.Types.ps1xml`, `.Format.ps1xml` | Pester 5+/6+ (`PSAwake.Tests.ps1` `Describe` 1–10, 12–14) using module mock seams and `InModuleScope` | `Invoke-Build.ps1` Gate 3, `ci.yml` (`test`), `release.yml` (`verify`) |
 | **Sandboxed Packaging & Build Integration** | `Build-PSAwakeInstaller.ps1`, generated `Install-PSAwake.ps1`, `Invoke-Build.ps1` | Pester `$TestDrive` sandboxes (`Describe` 11 & 15) testing compilation, SHA-256/BOM checks, `-WhatIf`, `-AddPromptBadge`, `-NoImport`, `-Uninstall`, `irm \| iex` scope isolation, and build-gate orchestration | `Invoke-Build.ps1` Gates 3–4, `ci.yml` (`test`, `package`) |
-| **Release & Artifact Smoke Tests** | `dist\Install-PSAwake.ps1`, `PSAwake-<tag>.zip`, `SHA256SUMS.txt` | Live runner execution of `Install-PSAwake.ps1 -AddPromptBadge -WhatIf` and `-Edition Core` plus SemVer tag/manifest parity | `ci.yml` (`package`), `release.yml` (`verify`, `publish`) |
+| **Release & Artifact Smoke Tests** | `Install-PSAwake.ps1`, `PSAwake-<tag>.zip`, `SHA256SUMS.txt` | Download by build artifact ID and hard-fail on hash mismatch. On each Windows engine, preview, stage and import the installer payload, and separately import the module from the ZIP. Publish rechecks the same bytes before signing. | `release.yml` (`build` → `verify` → `publish`) |
 
+
+A [manual release rehearsal](../governance/release-process.md#rehearse-without-publishing) exercises packaging and both Windows verification legs without signing or publishing. For a release, confirm both verification summaries report the same two asset hashes as the published signed manifest. To exercise the failure gate on a test branch, modify a downloaded copy of either asset before its hash-check step; the run should fail without reaching publish.
 ---
 
 ## 3. Mock Seam & Isolation Architecture

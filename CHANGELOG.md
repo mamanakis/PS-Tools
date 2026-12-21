@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security
+- **Release artifact integrity:** Build the installer and ZIP once, test those exact files on both Windows PowerShell engines, and sign their unchanged checksum manifest without replacing existing release assets.
 - **Verified release install:** Added a small, reviewable Cosign bootstrap. The quickstart no longer executes an installer piped from a moving release URL.
 - **Non-destructive agent cleanup:** `Export-AwakeAgentSkills -Clean` removes only unchanged files marked as generated at their original paths, not directories, user files, or older unmarked exports.
 
