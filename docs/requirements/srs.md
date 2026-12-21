@@ -125,6 +125,8 @@ This specification defines the functional, non-functional, interface, packaging,
   1. `verify`: Enforce SemVer tag (`vX.Y.Z` or `vX.Y.Z-prerelease`) matches `PSAwake.psd1` `ModuleVersion`, run pinned `PSScriptAnalyzer` (on Core leg), and run pinned `Pester` across both PowerShell 7 and Windows PowerShell 5.1.
   2. `publish` (`environment: release`, `contents: write`): Compile & smoke-test `Install-PSAwake.ps1`, package versioned `PSAwake-<tag>.zip` (`PSAwake/<Version>/*` including `en-US/`), generate `SHA256SUMS.txt`, extract matching `CHANGELOG.md` section, and idempotently create or update the GitHub Release via `gh release`.
 
+> **Repository tooling (informative):** Trivy, zizmor, Pinact, and Dependabot supplement `FR-11` with advisory findings and update PRs. They do not add runtime dependencies or modify the CI and release gates described above. See [Advisory Security Checks and Action Updates](../architecture/system-architecture.md#advisory-security-checks-and-action-updates).
+
 ---
 
 ## 3. Non-Functional Requirements
@@ -137,7 +139,7 @@ This specification defines the functional, non-functional, interface, packaging,
 | **NFR-04** | Security & Privacy | No raw `ScriptBlock` content in `-WhatIf`/transcripts; no `Invoke-Expression` in module/build code; SHA-256 verification on offline install. |
 | **NFR-05** | Test Coverage | Combined Pester code coverage across `PSAwake.psm1`, `Build-PSAwakeInstaller.ps1`, and `Invoke-Build.ps1` MUST be `>= 85%` on both Desktop 5.1 and Core 7+. |
 | **NFR-06** | Static Analysis | Zero `Error` or `Warning` findings across all 46 rules in `PSScriptAnalyzerSettings.psd1`. |
-| **NFR-07** | Manifest Hygiene | Explicit `FunctionsToExport` (3) and `AliasesToExport` (4); empty `CmdletsToExport`/`VariablesToExport`; zero `*` wildcards. |
+| **NFR-07** | Manifest Hygiene | Explicit `FunctionsToExport` (4) and `AliasesToExport` (4); empty `CmdletsToExport`/`VariablesToExport`; zero `*` wildcards. |
 | **NFR-08** | Stream Discipline | Informational messages MUST use Stream 6 (`Write-Information`) and respect `-Quiet`; never `Write-Host` inside module/build scripts (only permitted inside the generated `$PROFILE` prompt wrapper snippet). |
 
 ---
@@ -162,12 +164,17 @@ This specification defines the functional, non-functional, interface, packaging,
 
 ```text
 PS-Tools/
+├── .agents/
+│   └── skills/
+│       └── keep-alive/
+│           └── SKILL.md
 ├── .editorconfig
 ├── .gitattributes
 ├── .gitignore
 ├── .githooks/
 │   └── pre-commit
 ├── .github/
+│   ├── dependabot.yml
 │   ├── pull_request_template.md
 │   ├── ISSUE_TEMPLATE/
 │   │   ├── bug_report.md
@@ -175,7 +182,10 @@ PS-Tools/
 │   │   └── feature_request.md
 │   └── workflows/
 │       ├── ci.yml
-│       └── release.yml
+│       ├── pinact.yml
+│       ├── release.yml
+│       ├── trivy.yaml
+│       └── zizmor.yml
 ├── docs/
 │   ├── README.md
 │   ├── requirements/
@@ -202,6 +212,9 @@ PS-Tools/
 │       └── release-process.md
 ├── en-US/
 │   └── about_PSAwake.help.txt
+├── AGENTS.md
+├── PSAwake.ps1
+├── Export-AwakeAgentSkills.ps1
 ├── PSAwake.psd1
 ├── PSAwake.psm1
 ├── PSAwake.Types.ps1xml

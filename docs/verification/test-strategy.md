@@ -18,8 +18,8 @@ This document defines the verification architecture, mock isolation model, stati
 | Level | Target Artifacts | Mechanism | Gate Owner |
 |---|---|---|---|
 | **Static & Schema Verification** | `PSAwake.psd1`, `PSAwake.Types.ps1xml`, `PSAwake.Format.ps1xml`, all `.ps1`/`.psm1` | `Invoke-Formatter`, `Test-ModuleManifest`, `[xml]` parsing, and `PSScriptAnalyzer` (46 rules in `PSScriptAnalyzerSettings.psd1`) | `Invoke-Build.ps1` Gates 1–2, `ci.yml` (`lint`), `release.yml` (`verify`) |
-| **Unit & Mocked Behavioral Tests** | `PSAwake.psm1` (all 14 functions), ETS `.Types.ps1xml`, `.Format.ps1xml` | Pester 5+/6+ (`PSAwake.Tests.ps1` `Describe` 1–10, 12–13) using module mock seams and `InModuleScope` | `Invoke-Build.ps1` Gate 3, `ci.yml` (`test`), `release.yml` (`verify`) |
-| **Sandboxed Packaging & Build Integration** | `Build-PSAwakeInstaller.ps1`, generated `Install-PSAwake.ps1`, `Invoke-Build.ps1` | Pester `$TestDrive` sandboxes (`Describe` 11 & 14) testing compilation, SHA-256/BOM checks, `-WhatIf`, `-AddPromptBadge`, `-NoImport`, `-Uninstall`, `irm \| iex` scope isolation, and build-gate orchestration | `Invoke-Build.ps1` Gates 3–4, `ci.yml` (`test`, `package`) |
+| **Unit & Mocked Behavioral Tests** | `PSAwake.psm1` (runtime and agent export), ETS `.Types.ps1xml`, `.Format.ps1xml` | Pester 5+/6+ (`PSAwake.Tests.ps1` `Describe` 1–10, 12–14) using module mock seams and `InModuleScope` | `Invoke-Build.ps1` Gate 3, `ci.yml` (`test`), `release.yml` (`verify`) |
+| **Sandboxed Packaging & Build Integration** | `Build-PSAwakeInstaller.ps1`, generated `Install-PSAwake.ps1`, `Invoke-Build.ps1` | Pester `$TestDrive` sandboxes (`Describe` 11 & 15) testing compilation, SHA-256/BOM checks, `-WhatIf`, `-AddPromptBadge`, `-NoImport`, `-Uninstall`, `irm \| iex` scope isolation, and build-gate orchestration | `Invoke-Build.ps1` Gates 3–4, `ci.yml` (`test`, `package`) |
 | **Release & Artifact Smoke Tests** | `dist\Install-PSAwake.ps1`, `PSAwake-<tag>.zip`, `SHA256SUMS.txt` | Live runner execution of `Install-PSAwake.ps1 -AddPromptBadge -WhatIf` and `-Edition Core` plus SemVer tag/manifest parity | `ci.yml` (`package`), `release.yml` (`verify`, `publish`) |
 
 ---
@@ -35,7 +35,7 @@ Because Pester cannot mock static .NET methods (`[AwakeInterop.PowerManagement]:
 | `Invoke-Win32GetSystemExecutionState` | Simulates OS-wide wake bitmasks and `$null` fallback paths without depending on other processes running on the test host. |
 | `Get-AwakeNow` + `Start-Sleep` | Advances simulated time instantaneously across multi-second timers and DST fall-back clock jumps (`01:30 MDT -> 01:00 MST -> 01:30 MST`). |
 | `Resolve-AwakeUntil -Now -TimeZone` | Tests UTC-7, UTC+0, UTC+5:30, UTC+14, cross-date UTC/MST boundaries, leap years, and `Mountain Standard Time` spring-forward gaps deterministically. |
-| `$TestDrive\SandboxRepo` (Dummy `PSAwake.Tests.ps1`) | Prevents infinite Pester recursion when `Describe 14` invokes `Invoke-Build.ps1` from inside `PSAwake.Tests.ps1`. |
+| `$TestDrive\SandboxRepo` (Dummy `PSAwake.Tests.ps1`) | Prevents infinite Pester recursion when `Describe 15` invokes `Invoke-Build.ps1` from inside `PSAwake.Tests.ps1`. |
 | Multi-Runspace Thread Synchronization | Uses `[runspacefactory]::CreateRunspace()` and `ManualResetEventSlim` barriers in `Describe 12` to verify per-thread stack isolation when concurrent runspaces exit out of global LIFO order. |
 
 ---
@@ -63,6 +63,14 @@ Because Pester cannot mock static .NET methods (`[AwakeInterop.PowerManagement]:
 # Enforce >= 85% code coverage and inspect any uncovered commands
 .\Invoke-Build.ps1 -Coverage -ShowMissed -Verbosity Normal
 ```
+
+---
+
+## 6. Advisory Workflow Verification
+
+Trivy, zizmor, and Pinact provide repository and workflow security feedback separately from the Windows test matrix. They do not satisfy Pester, coverage, linter, or release-verification requirements. Trivy scans the checkout for likely secrets and supported dependency vulnerabilities; it is not a substitute for PowerShell analysis or installer testing.
+
+When validating a change to these workflows, review a pull-request run and, once the workflow is present on the default branch, a manual run. Confirm that Trivy produces a run summary without matched secret text, zizmor surfaces any findings as annotations, and Pinact logs any pin or age findings without changing files. Keep the checks optional during rollout. See [Release Process](../governance/release-process.md#4-advisory-checks-and-action-update-review) for result locations and dependency update review.
 
 ---
 

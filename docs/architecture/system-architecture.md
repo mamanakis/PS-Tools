@@ -8,7 +8,8 @@
 flowchart LR
     User["User / Script / CI Workload"]
     subgraph PS["PowerShell Session (5.1 Desktop or 7+ Core)"]
-        Pub["Public Cmdlets\nStart-Awake | Invoke-WithAwake | Get-AwakeStatus"]
+        Pub["Power management commands<br/>Start-Awake, Invoke-WithAwake, Get-AwakeStatus"]
+        Export["Export-AwakeAgentSkills<br/>Optional workspace files"]
         ETS["ETS, Formatting & Help\nPSAwake.Types.ps1xml\nPSAwake.Format.ps1xml\nen-US/about_PSAwake.help.txt"]
         Core["State & Time Engine\nAwakeStacks | Resolve-AwakeUntil | Format-AwakeDuration"]
         Seams["Interop Mock Seams\nInitialize-AwakeInterop\nInvoke-Win32SetExecutionState\nInvoke-Win32GetSystemExecutionState"]
@@ -20,6 +21,7 @@ flowchart LR
     end
 
     User --> Pub
+    User --> Export
     Pub --> Core
     Pub --> ETS
     Core --> Seams
@@ -32,14 +34,14 @@ flowchart LR
 
 ## 2. Module Runtime Architecture
 
-The module is composed of five coordinated runtime/help files loaded via `PSAwake.psd1`:
+The module ships with five runtime/help files. Importing `PSAwake.psd1` loads the script module and registers the XML type and format definitions; `Get-Help about_PSAwake` reads the conceptual help topic. See the [PowerShell file map](detailed-design.md#powershell-file-relationships) for the wrappers, tests, and packaging inputs.
 
 | File | Architectural Role |
 |---|---|
-| `PSAwake.psd1` | Manifest declaring metadata (`v2.3.0`), `PowerShellVersion = '5.1'`, `CompatiblePSEditions = @('Desktop', 'Core')`, explicit exports (3 functions, 4 aliases), `TypesToProcess`, and `FormatsToProcess`. |
-| `PSAwake.psm1` | Single-file script module partitioned into three `#region` blocks: `Private Helpers` (11 functions), `Public Functions` (3 functions), and `Aliases, Completers & Best-Effort Unload`. |
-| `PSAwake.Types.ps1xml` | ETS definitions for `PSAwake.Status` (`AliasProperty`, `ScriptProperty`, `PropertySet`). |
-| `PSAwake.Format.ps1xml` | Presentation layer defining `PSAwake.Status.TableView` (default) and `PSAwake.Status.ListView`. |
+| `PSAwake.psd1` | Manifest declaring metadata (`v2.3.0`), `PowerShellVersion = '5.1'`, `CompatiblePSEditions = @('Desktop', 'Core')`, explicit exports (4 functions, 4 aliases), `TypesToProcess`, and `FormatsToProcess`. |
+| `PSAwake.psm1` | Single-file script module partitioned into three `#region` blocks: `Private Helpers` (12 functions), `Public Functions` (4 functions), and `Aliases, Completers & Best-Effort Unload`. |
+| `PSAwake.Types.ps1xml` | ETS definitions for `PSAwake.Status` and `PSAwake.AgentSkillsExport`, including aliases and computed properties. |
+| `PSAwake.Format.ps1xml` | Table and list views for `PSAwake.Status` and `PSAwake.AgentSkillsExport`. |
 | `en-US/about_PSAwake.help.txt` | Native PowerShell conceptual help topic (`Get-Help about_PSAwake`). |
 
 ### Internal Layering Inside `PSAwake.psm1`
@@ -50,6 +52,7 @@ flowchart TB
         SA["Start-Awake (awake)"]
         IWA["Invoke-WithAwake (iawake)"]
         GAS["Get-AwakeStatus (awakestatus, gawake)"]
+        EASkills["Export-AwakeAgentSkills"]
     end
 
     subgraph UX["Interactive UX & Lifecycle"]
@@ -68,6 +71,11 @@ flowchart TB
         STK[("$script:AwakeStacks\nConcurrentDictionary&lt;int, Stack&gt;")]
     end
 
+    subgraph Workspace["Agent Workspace Export"]
+        Templates["Get-AwakeAgentSkillTemplate"]
+        AgentFiles["AGENTS.md, CLAUDE.md,<br/>.agents/skills/keep-alive/SKILL.md"]
+    end
+
     subgraph Seams["Testability & OS Seam Layer"]
         IAI["Initialize-AwakeInterop"]
         IWS["Invoke-Win32SetExecutionState"]
@@ -75,6 +83,7 @@ flowchart TB
         GAN["Get-AwakeNow"]
     end
 
+    SA --> IAI
     SA --> RAU
     SA --> FAD
     SA --> EAS
@@ -82,6 +91,7 @@ flowchart TB
     SA --> WAI
     SA --> GAN
 
+    IWA --> IAI
     IWA --> RAF
     IWA --> EAS
     IWA --> XAS
@@ -91,7 +101,10 @@ flowchart TB
     GAS --> IWG
     GAS --> GTS
 
-    EAS --> IAI
+    EASkills --> Templates
+    EASkills -->|writes or cleans| AgentFiles
+    EASkills --> WAI
+
     EAS --> IWS
     EAS --> GTS
     XAS --> IWS
@@ -225,33 +238,59 @@ flowchart LR
 
 ## 6. Local Build & CI/CD Pipeline Architecture
 
-Local verification (`Invoke-Build.ps1`) and GitHub Actions (`.github\workflows\ci.yml` and `release.yml`) enforce identical quality gates. See [Test Strategy](../verification/test-strategy.md) and [Release Process](../governance/release-process.md) for operational details.
+[`Invoke-Build.ps1`](../../Invoke-Build.ps1), [`ci.yml`](../../.github/workflows/ci.yml), and [`release.yml`](../../.github/workflows/release.yml) share verification tools but serve different purposes. The local build validates the manifest and XML and can enforce coverage with `-Coverage`; CI enforces the coverage threshold on both PowerShell editions. The release workflow separately verifies the tag and runs Pester before publishing. The pre-commit hook formats staged files using the shared analyzer settings; it does not invoke the local build.
 
 ```mermaid
 flowchart TB
-    subgraph Local["Local Developer Workflow"]
-        Hook[".githooks/pre-commit\nAuto-format staged PS files"]
-        IB["Invoke-Build.ps1\nPre-Gates (-FixEncoding, -Format)\nGate 1: Manifest & XML\nGate 2: PSScriptAnalyzer (Isolated Runspace)\nGate 3: Pester 5+/6+ & >=85% Coverage\nGate 4: Build-PSAwakeInstaller.ps1"]
+    subgraph Local["Local developer workflow"]
+        Hook[".githooks/pre-commit<br/>Format and re-stage PowerShell files"]
+        Rules["PSScriptAnalyzerSettings.psd1"]
+        Build["Invoke-Build.ps1<br/>Manifest and XML → lint → Pester → installer build"]
+        Hook -->|formatter settings| Rules
+        Build -->|lint and format settings| Rules
     end
 
-    subgraph CI["GitHub Actions: ci.yml (push / PR / dispatch)"]
-        L["Job: lint (pwsh, contents: read)\nNon-mutating format check\nManifest + PSScriptAnalyzer 1.25.0"]
-        T7["Job: test (PowerShell 7)\nPester 6.3.0 | >=85% Cov\nUpload NUnit & JaCoCo"]
-        T5["Job: test (Windows PS 5.1)\nPester 6.3.0 | >=85% Cov\nUpload NUnit & JaCoCo"]
-        P["Job: package (pwsh)\nBuild Install-PSAwake.ps1\nSHA-256 + Smoke Test\nUpload Artifact (30d)"]
-        L --> T7
-        L --> T5
-        T7 --> P
-        T5 --> P
+    subgraph CI["ci.yml: push to main or master, PRs to either, or manual"]
+        Lint["lint<br/>Read-only format check, manifest, PSScriptAnalyzer"]
+        Test["test: PowerShell 7 and Windows PowerShell 5.1<br/>Pester and 85% coverage threshold<br/>Upload test and coverage artifacts"]
+        Package["package<br/>Build and smoke-test the offline installer<br/>Upload installer and its SHA-256 hash"]
+        Lint --> Test --> Package
     end
 
-    subgraph Rel["GitHub Actions: release.yml (tag v*)"]
-        V7["Job: verify (PS 7 + Lint)\nTag == Manifest Version\nPSScriptAnalyzer 1.25.0 + Pester 6.3.0"]
-        V5["Job: verify (Windows PS 5.1)\nTag == Manifest Version\nPester 6.3.0"]
-        Pub["Job: publish (environment: release)\nBuild Installer + Zip (with en-US/)\nGenerate SHA256SUMS.txt\nExtract CHANGELOG.md\ngh release create/upload"]
-        V7 --> Pub
-        V5 --> Pub
+    subgraph Release["release.yml: v* tags"]
+        Verify["verify<br/>Tag matches manifest version<br/>PSScriptAnalyzer on Core, Pester on both editions"]
+        Publish["publish: release environment<br/>Installer, module ZIP, SHA256SUMS.txt, and release notes"]
+        Verify --> Publish
     end
-
-    Hook --> IB
 ```
+
+### Advisory Security Checks and Action Updates
+
+The three security workflows use GitHub-hosted Ubuntu runners with `contents: read`. They run on pushes to `main` or `master`, pull requests targeting either branch, and manual dispatch. They are independent of `ci.yml` and `release.yml`: keep them out of required status checks during the advisory rollout. Dependabot is separately scheduled by GitHub, not a workflow run.
+
+```mermaid
+flowchart TB
+    Events["Push to main or master<br/>PR to either branch, or manual dispatch"]
+    subgraph Advisory["Independent advisory checks"]
+        Trivy[".github/workflows/trivy.yaml<br/>Filesystem scan → Actions run summary"]
+        Zizmor[".github/workflows/zizmor.yml<br/>CI security audit → check annotations"]
+        Pinact[".github/workflows/pinact.yml<br/>Pin and age audit → Actions log"]
+    end
+    Events --> Trivy
+    Events --> Zizmor
+    Events --> Pinact
+
+    Bot[".github/dependabot.yml<br/>Daily GitHub Actions version-update checks<br/>14-day cooldown for routine updates"]
+    Bot -->|opens, does not merge| UpdatePr["Action version-update PR"]
+    UpdatePr --> Review["Maintainer reviews the version and SHA"]
+    UpdatePr -. uses the normal PR checks .-> Events
+```
+
+| File | Behavior |
+|---|---|
+| [`trivy.yaml`](../../.github/workflows/trivy.yaml) | Checks the checkout for likely secrets and known vulnerabilities in supported dependencies. Publishes finding metadata, not matched secret text or the raw report. Findings do not fail the job; scanner and reporting errors do. |
+| [`zizmor.yml`](../../.github/workflows/zizmor.yml) | Audits Actions and Dependabot configuration, including online audits. Reports through GitHub Actions annotations without uploading to GitHub Advanced Security. Findings or execution errors can make the check fail. |
+| [`pinact.yml`](../../.github/workflows/pinact.yml) | Checks full commit SHA pins, version comments against upstream tags, and a 14-day minimum age. Reports in the Actions log without rewriting files, committing, or pushing. Findings or execution errors can make the check fail. |
+| [`dependabot.yml`](../../.github/dependabot.yml) | Proposes routine GitHub Actions version updates with a 14-day cooldown. It does not delay security updates or update the separately downloaded Trivy binary. |
+
+None of these tools is installed with PSAwake. For triage, manual runs, and reviewing update PRs, see [Release Process](../governance/release-process.md#4-advisory-checks-and-action-update-review) and [Test Strategy](../verification/test-strategy.md#6-advisory-workflow-verification).

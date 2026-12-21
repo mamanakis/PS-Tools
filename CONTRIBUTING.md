@@ -40,6 +40,10 @@ All four gates must pass:
 3. **Pester Test Suite** (`PSAwake.Tests.ps1`)
 4. **Offline Installer Build** (`Build-PSAwakeInstaller.ps1`)
 
+## Advisory GitHub Checks
+
+Review Trivy, zizmor, and Pinact results in Actions when relevant to your pull request. They are advisory checks, not substitutes for the local validation above. For results locations and the 14-day Dependabot version-update cooldown, see [Advisory Checks and Action Update Review](docs/governance/release-process.md#4-advisory-checks-and-action-update-review).
+
 ## Coding & Formatting Standards
 
 - Maintain compatibility with both **Windows PowerShell 5.1 (`Desktop`)** and **PowerShell 7+ (`Core`)** — see [Coding Standards](docs/governance/coding-standards.md) for the full 46-rule static analysis policy and conventions.
