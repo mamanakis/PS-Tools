@@ -51,8 +51,17 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Run Pester Suite & Enforce Coverage (${{ matrix.name }})
-        shell: ${{ matrix.shell }}
+      - name: Run Pester Suite & Enforce Coverage (PowerShell 7)
+        if: matrix.shell == 'pwsh'
+        shell: pwsh
+        env:
+          MATRIX_TAG: ${{ matrix.tag }}
+        run: |
+          .\Invoke-Build.ps1 -InstallTools -SkipStatic -SkipPackage -Coverage -ReportTag $env:MATRIX_TAG -Verbosity Normal
+
+      - name: Run Pester Suite & Enforce Coverage (Windows PowerShell 5.1)
+        if: matrix.shell == 'powershell'
+        shell: powershell
         env:
           MATRIX_TAG: ${{ matrix.tag }}
         run: |
