@@ -238,12 +238,12 @@ flowchart LR
 
 ## 6. Local Build & CI/CD Pipeline Architecture
 
-[`Invoke-Build.ps1`](../../Invoke-Build.ps1), [`ci.yml`](../../.github/workflows/ci.yml), and [`release.yml`](../../.github/workflows/release.yml) share verification tools but serve different purposes. The local build validates the manifest and XML and can enforce coverage with `-Coverage`; CI enforces the coverage threshold on both PowerShell editions. The release workflow builds the tagged installer and ZIP once, verifies that exact artifact on both PowerShell editions, and rechecks the hashes before signing and publishing without a rebuild. The pre-commit hook formats staged files using the shared analyzer settings; it does not invoke the local build.
+[`Invoke-Build.ps1`](../../Invoke-Build.ps1), [`ci.yml`](../../.github/workflows/ci.yml), and [`release.yml`](../../.github/workflows/release.yml) share verification tools but serve different purposes. The local build validates the manifest and XML and can enforce coverage with `-Coverage`; CI enforces the coverage threshold on both PowerShell editions. The release workflow builds the tagged installer and ZIP once, verifies that exact artifact on both PowerShell editions, and rechecks the hashes before signing and publishing without a rebuild. PR and release jobs call the same read-only format and test gates used locally. The pre-commit hook reads staged source and settings from the index without writing or re-staging files.
 
 ```mermaid
 flowchart TB
     subgraph Local["Local developer workflow"]
-        Hook[".githooks/pre-commit<br/>Format and re-stage PowerShell files"]
+        Hook[".githooks/pre-commit<br/>Check staged PowerShell without writing"]
         Rules["PSScriptAnalyzerSettings.psd1"]
         Build["Invoke-Build.ps1<br/>Manifest and XML → lint → Pester → installer build"]
         Hook -->|formatter settings| Rules
@@ -259,7 +259,7 @@ flowchart TB
 
     subgraph Release["release.yml: v* tags or manual verification rehearsal"]
         ReleaseBuild["build<br/>Check version; package installer and ZIP once; record artifact ID and SHA-256"]
-        Verify["verify<br/>PowerShell 5.1 and 7: Pester, package hashes, installer and ZIP smoke tests"]
+        Verify["verify<br/>PowerShell 5.1 and 7: Pester and coverage, package hashes, installer lifecycle and native wake-lock tests"]
         Publish["publish: tag push and release environment only<br/>Recheck the same files; sign the checksum manifest; create release"]
         ReleaseBuild --> Verify --> Publish
     end
@@ -289,7 +289,7 @@ flowchart TB
 
 | File | Behavior |
 |---|---|
-| [`trivy.yaml`](../../.github/workflows/trivy.yaml) | Checks the checkout for likely secrets and known vulnerabilities in supported dependencies. Publishes finding metadata, not matched secret text or the raw report. Findings do not fail the job; scanner and reporting errors do. |
+| [`trivy.yaml`](../../.github/workflows/trivy.yaml) | Scans the tracked checkout archive for likely secrets only. Publishes an aggregate count, never filenames, matched text, or the raw report. Findings do not fail the job; scanner and reporting errors do. |
 | [`zizmor.yml`](../../.github/workflows/zizmor.yml) | Audits Actions and Dependabot configuration, including online audits. Reports through GitHub Actions annotations without uploading to GitHub Advanced Security. Findings or execution errors can make the check fail. |
 | [`pinact.yml`](../../.github/workflows/pinact.yml) | Checks full commit SHA pins, version comments against upstream tags, and a 14-day minimum age. Reports in the Actions log without rewriting files, committing, or pushing. Findings or execution errors can make the check fail. |
 | [`dependabot.yml`](../../.github/dependabot.yml) | Proposes routine GitHub Actions version updates with a 14-day cooldown. It does not delay security updates or update the separately downloaded Trivy binary. |

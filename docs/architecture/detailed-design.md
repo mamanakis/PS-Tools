@@ -47,7 +47,7 @@ flowchart TB
         Local["Invoke-Build.ps1<br/>Validate, lint, test, and package"]
         Tests["PSAwake.Tests.ps1<br/>Pester unit and integration tests"]
         Rules["PSScriptAnalyzerSettings.psd1<br/>Lint and formatting rules"]
-        Hook[".githooks/pre-commit<br/>Formats and re-stages PowerShell files"]
+        Hook[".githooks/pre-commit<br/>Checks staged PowerShell without writing"]
         Ci[".github/workflows/ci.yml"]
         Release[".github/workflows/release.yml"]
         Local -->|runs| Tests

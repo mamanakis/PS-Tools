@@ -8,13 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security
+- **Advisory Trivy scan:** Verify the pinned scanner download and report only an aggregate count of suspected secrets in the checkout archive; no merge or release gate.
 - **Release artifact integrity:** Build the installer and ZIP once, test those exact files on both Windows PowerShell engines, and sign their unchanged checksum manifest without replacing existing release assets.
 - **Verified release install:** Added a small, reviewable Cosign bootstrap. The quickstart no longer executes an installer piped from a moving release URL.
 - **Non-destructive agent cleanup:** `Export-AwakeAgentSkills -Clean` removes only unchanged files marked as generated at their original paths, not directories, user files, or older unmarked exports.
 
 ### Added
+- **Shared verification and release acceptance:** Reuse one local/CI/release tool and coverage policy, check staged formatting without changing the Git index, verify local Markdown links, and run real Windows wake-lock and installer lifecycle tests on both release engines.
 - **Repository maps:** Added Mermaid diagrams for PowerShell file relationships and repository support files, and documented the separate CI, release, and advisory security paths.
-- **Advisory repository security:** Added standalone Trivy, zizmor, and Pinact checks and Dependabot GitHub Actions updates with a 14-day cooldown for routine version updates. No change to runtime dependencies or merge gates.
+- **Advisory repository security:** Added standalone zizmor and Pinact checks and Dependabot GitHub Actions updates with a 14-day cooldown for routine version updates. No change to runtime dependencies or merge gates.
 
 ## [2.3.0] - 2026-12-21
 

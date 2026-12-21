@@ -1,0 +1,24 @@
+@{
+    AnalyzerVersion = '1.25.0'
+    PesterVersion   = '6.3.0'
+    MinCoverage     = 85
+    Targets         = @(
+        'PSAwake.psm1'
+        'PSAwake.psd1'
+        'PSAwake.ps1'
+        'Export-AwakeAgentSkills.ps1'
+        'PSAwake.Tests.ps1'
+        'PSScriptAnalyzerSettings.psd1'
+        'PSAwake.BuildSettings.psd1'
+        'Build-PSAwakeInstaller.ps1'
+        'Install-PSAwakeVerified.ps1'
+        'Invoke-Build.ps1'
+        'tools/Test-StagedFormatting.ps1'
+        'tools/PSAwake.Release.Tests.ps1'
+    )
+    CoverageTargets = @(
+        'PSAwake.psm1'
+        'Build-PSAwakeInstaller.ps1'
+        'Invoke-Build.ps1'
+    )
+}

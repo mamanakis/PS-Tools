@@ -145,55 +145,22 @@ jobs:
           ref: ${{ needs.build.outputs.commit_sha }}
           persist-credentials: false
 
-      - name: Run PSScriptAnalyzer
+      - name: Check format, manifest and lint with shared build gates
         if: matrix.edition == 'Core'
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          Install-Module -Name PSScriptAnalyzer -RequiredVersion '1.25.0' -Repository PSGallery -Scope CurrentUser -Force
-          $targets = @(
-              '.\PSAwake.psm1',
-              '.\PSAwake.psd1',
-              '.\PSAwake.Tests.ps1',
-              '.\Build-PSAwakeInstaller.ps1',
-              '.\Install-PSAwakeVerified.ps1',
-              '.\Invoke-Build.ps1'
-          )
-          $findings = foreach ($file in $targets) {
-              Invoke-ScriptAnalyzer -Path $file -Settings .\PSScriptAnalyzerSettings.psd1
-          }
-          if ($findings) {
-              $findings | Format-Table -Property Severity, RuleName, ScriptName, Line, Message -AutoSize
-              throw "Release blocked: PSScriptAnalyzer detected $($findings.Count) violation(s)."
-          }
+        run: .\Invoke-Build.ps1 -InstallTools -CheckFormat -SkipTests -SkipPackage
 
-      - name: Run the Pester suite
+      - name: Run the shared Pester and coverage gate
         shell: ${{ matrix.shell }}
         env:
           EXPECTED_EDITION: ${{ matrix.edition }}
         run: |
-          $ErrorActionPreference = 'Stop'
           if ($PSVersionTable.PSEdition -cne $env:EXPECTED_EDITION -or
               ($env:EXPECTED_EDITION -eq 'Desktop' -and $PSVersionTable.PSVersion.ToString() -notmatch '^5\.1(\.|$)') -or
               ($env:EXPECTED_EDITION -eq 'Core' -and $PSVersionTable.PSVersion.Major -ne 7)) {
               throw "Unexpected PowerShell engine: $($PSVersionTable.PSVersion) ($($PSVersionTable.PSEdition))."
           }
-          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-          Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser -ErrorAction SilentlyContinue | Out-Null
-          $pesterVersion = [version]'6.3.0'
-          if (-not (Get-Module -Name Pester -ListAvailable | Where-Object { $_.Version -eq $pesterVersion })) {
-              Install-Module -Name Pester -RequiredVersion $pesterVersion.ToString() -Repository PSGallery -Scope CurrentUser -Force
-          }
-          Remove-Module -Name Pester -Force -ErrorAction SilentlyContinue
-          Import-Module -Name Pester -RequiredVersion $pesterVersion.ToString() -Force
-          $config = New-PesterConfiguration
-          $config.Run.Path = '.\PSAwake.Tests.ps1'
-          $config.Run.PassThru = $true
-          $config.Output.Verbosity = 'Normal'
-          $result = Invoke-Pester -Configuration $config
-          if ($result.Result -ne 'Passed' -or $result.FailedCount -gt 0 -or $result.PassedCount -lt 1) {
-              throw "Release Pester run did not pass: $($result.Result)."
-          }
+          .\Invoke-Build.ps1 -InstallTools -SkipStatic -SkipPackage -Coverage -Verbosity Normal
 
       - name: Download the exact build artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -276,6 +243,42 @@ jobs:
               '```text'
               $actualLines
               '```'
+          ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
+
+      - name: Test installer lifecycle and native wake-lock restoration
+        shell: ${{ matrix.shell }}
+        env:
+          MODULE_VERSION: ${{ needs.build.outputs.module_version }}
+          INSTALL_EDITION: ${{ matrix.edition }}
+          MODULE_DIR: ${{ matrix.module_dir }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pins = Import-PowerShellDataFile -LiteralPath .\PSAwake.BuildSettings.psd1
+          Import-Module -Name Pester -RequiredVersion $pins.PesterVersion -Force
+          $dir = Join-Path $env:RUNNER_TEMP 'psawake-release'
+          $container = New-PesterContainer -Path .\tools\PSAwake.Release.Tests.ps1 -Data @{
+              InstallerPath = Join-Path $dir 'Install-PSAwake.ps1'
+              Version = $env:MODULE_VERSION
+              Edition = $env:INSTALL_EDITION
+              ModuleDirectory = $env:MODULE_DIR
+          }
+          $config = New-PesterConfiguration
+          $config.Run.Container = @($container)
+          $config.Run.PassThru = $true
+          $config.Output.Verbosity = 'Normal'
+          $result = Invoke-Pester -Configuration $config
+          if ($result.Result -ne 'Passed' -or $result.PassedCount -lt 4 -or $result.SkippedCount -ne 0) {
+              throw 'Exact release artifact acceptance tests did not all pass.'
+          }
+          $os = Get-CimInstance -ClassName Win32_OperatingSystem
+          @(
+              '### Exact installer lifecycle and native acceptance'
+              ''
+              "Windows build: $($os.BuildNumber); PowerShell: $($PSVersionTable.PSEdition) $($PSVersionTable.PSVersion)."
+              "Passed: $($result.PassedCount) / $($result.TotalCount)."
+              'Native Win32 flags: real acquire and restore in the runner PowerShell process.'
+              'Rollback: activation failure injected; backup move and restoration use the actual filesystem.'
+              'Profile: user content and idempotence checked in sandboxed Documents folders.'
           ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
 
   publish:

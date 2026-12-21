@@ -62,9 +62,9 @@ EXAMPLES
     Keep awake until 5:00 PM local time (rolls forward to tomorrow if past):
         awake -Until '17:00' -DisplayOn
 
-    Wrap a long-running build or backup with a safe transcript label:
-        Invoke-WithAwake -Name 'Nightly Backup' -DisplayOn {
-            robocopy D:\Data E:\Backup /MIR /Z
+    From a source checkout, wrap local validation with a safe transcript label:
+        Invoke-WithAwake -Name 'Local validation' -DisplayOn {
+            .\Invoke-Build.ps1 -SkipPackage
         }
 
     Stream pipeline output cleanly to CSV while suppressing Stream 6 banners:

@@ -112,18 +112,18 @@ This specification defines the functional, non-functional, interface, packaging,
   - Pre-Gate B (`-Format`): Auto-formats indentation and whitespace via `Invoke-Formatter` using `PSScriptAnalyzerSettings.psd1`.
   - Gate 1: Manifest (`Test-ModuleManifest`) and XML schema well-formedness check.
   - Gate 2: `PSScriptAnalyzer` strict static analysis (zero warnings/errors).
-  - Gate 3: Pester 5+/6+ unit/integration suite (`-SkipTests`, `-Coverage`, `-MinCoverage` default `85`, `-ShowMissed`, `-Verbosity`). Outputs JaCoCo XML to `coverage-local.xml`.
+  - Gate 3: Pinned Pester unit/integration suite (`-SkipTests`, `-Coverage`, `-MinCoverage` default `85`, `-ShowMissed`, `-Verbosity`). Outputs JaCoCo XML to `coverage-local.xml`.
   - Gate 4: Offline installer compilation via `Build-PSAwakeInstaller.ps1` (`-SkipPackage`).
   - `-WorkspacePath` (sandbox execution) and `-PassThru` (`PSAwake.BuildResult` object).
 
 ### FR-11: CI/CD & Automated GitHub Releases
-- **FR-11.1:** `.github\workflows\ci.yml` MUST trigger on push/PR to `main`/`master` and `workflow_dispatch` with `contents: read` permissions, `@v7` GitHub Actions, exact-pinned `PSScriptAnalyzer` (`1.25.0`) and `Pester` (`6.3.0`), and three sequential jobs on `windows-latest`:
+- **FR-11.1:** `.github\workflows\ci.yml` MUST trigger on push/PR to `main`/`master` and `workflow_dispatch` with `contents: read`, pinned actions, and shared build gates sourced from `PSAwake.BuildSettings.psd1`. It runs three jobs on `windows-latest`:
   1. `lint`: Non-mutating formatting check via `Invoke-Formatter`, manifest validation, and `PSScriptAnalyzer`.
   2. `test`: Matrix across PowerShell 7 (`pwsh`) and Windows PowerShell 5.1 (`powershell`), enforcing `>= 85%` code coverage across `PSAwake.psm1`, `Build-PSAwakeInstaller.ps1`, and `Invoke-Build.ps1`, writing Markdown step summaries, and uploading NUnit + JaCoCo artifacts (14-day retention).
   3. `package`: Compile `dist\Install-PSAwake.ps1`, compute `.sha256`, smoke-test `-AddPromptBadge -WhatIf` and `-Edition Core`, and upload artifacts (30-day retention).
 - **FR-11.2:** `.github\workflows\release.yml` MUST run on `v*` tag pushes and support a verification-only manual rehearsal. It MUST use three stages:
   1. `build` (`contents: read`): Match the version in the release tag to `PSAwake.psd1`, package the installer and versioned ZIP once, and produce a checksum manifest and release notes. Preserve the build artifact ID and checksum-manifest SHA-256 as job outputs.
-  2. `verify` (`contents: read`): Run pinned PSScriptAnalyzer on Core and pinned Pester on both PowerShell 7 and Windows PowerShell 5.1. Both legs MUST verify the hashes and smoke-test the installer and ZIP downloaded by the build artifact ID.
+  2. `verify` (`contents: read`): Run pinned PSScriptAnalyzer on Core and pinned Pester on both PowerShell 7 and Windows PowerShell 5.1. Both legs MUST apply the shared coverage floor, verify the hashes and smoke-test the installer and ZIP downloaded by the build artifact ID, and run package lifecycle and real Win32 restoration checks.
   3. `publish` (`environment: release`, `contents: write`, `id-token: write`): On a tag push only, require both verification legs to pass, redownload that artifact, and fail closed on any mismatch. Sign and verify the exact checksum manifest using Cosign and publish without rebuilding or overwriting an existing release or draft.
 
 > **Repository tooling (informative):** Trivy, zizmor, Pinact, and Dependabot supplement `FR-11` with advisory findings and update PRs. They do not add runtime dependencies or modify the CI and release gates described above. See [Advisory Security Checks and Action Updates](../architecture/system-architecture.md#advisory-security-checks-and-action-updates).

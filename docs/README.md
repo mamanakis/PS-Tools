@@ -25,7 +25,7 @@ Welcome to the **PSAwake** engineering, operations, and governance documentation
   - [Detailed Design & Testability Rationale](architecture/detailed-design.md) — PowerShell file relationships, function allocation, Pester mock seams, and test suite structure.
   - [Architecture Decision Records (`adr/`)](architecture/adr/README.md) — Index of numbered ADRs (`ADR-001` through `ADR-004`).
 - **Verification (`docs/verification/`)**
-  - [Test Strategy](verification/test-strategy.md) — Pester 5+/6+ test isolation, dual-edition CI matrix, static analysis, and `>= 85%` coverage gate.
+  - [Test Strategy](verification/test-strategy.md) — pinned Pester test isolation, dual-edition CI matrix, static analysis, and `>= 85%` coverage gate.
   - [Requirements Traceability Matrix (RTM)](verification/traceability-matrix.md) — Bidirectional mapping across SRS, Behavioral Spec, Detailed Design, and `PSAwake.Tests.ps1`.
 - **Operations (`docs/operations/`)**
   - [User Guide](operations/user-guide.md) — Complete cmdlet reference (`Start-Awake`, `Invoke-WithAwake`, `Get-AwakeStatus`), ETS properties, and CLI patterns.

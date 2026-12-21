@@ -1434,6 +1434,19 @@ Describe '15. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
             Copy-Item -LiteralPath $srcEnUs -Destination $script:sandboxBuildDir -Recurse -Force
         }
 
+        $sandboxPolicy = @'
+@{
+    AnalyzerVersion = '__ANALYZER__'
+    PesterVersion = '__PESTER__'
+    MinCoverage = 85
+    Targets = @('PSAwake.psd1', 'PSAwake.psm1', 'PSAwake.Tests.ps1')
+    CoverageTargets = @('PSAwake.psm1')
+}
+'@
+        $pins = Import-PowerShellDataFile -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath 'PSAwake.BuildSettings.psd1')
+        $sandboxPolicy = $sandboxPolicy.Replace('__ANALYZER__', $pins.AnalyzerVersion).Replace('__PESTER__', $pins.PesterVersion)
+        Set-Content -LiteralPath (Join-Path -Path $script:sandboxBuildDir -ChildPath 'PSAwake.BuildSettings.psd1') -Value $sandboxPolicy -Encoding UTF8
+
         $dummyTests = @(
             '#Requires -Version 5.1'
             'BeforeAll {'
@@ -1502,6 +1515,29 @@ Describe '15. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
         Test-Path -LiteralPath (Join-Path $script:sandboxBuildDir 'dist\Install-PSAwake.ps1') | Should -BeTrue
     }
 
+    It 'Fails a read-only format check without changing fixture bytes' {
+        $testPath = Join-Path -Path $script:sandboxBuildDir -ChildPath 'PSAwake.Tests.ps1'
+        $before = [System.IO.File]::ReadAllBytes($testPath)
+        try {
+            [System.IO.File]::WriteAllText($testPath, "if (`$true) {`nWrite-Output 'fixture'`n}`n")
+            $hash = (Get-FileHash -LiteralPath $testPath -Algorithm SHA256).Hash
+            {
+                & $script:invokeBuildPath -WorkspacePath $script:sandboxBuildDir -CheckFormat -SkipTests -SkipPackage
+            } | Should -Throw '*Formatting drift*'
+            (Get-FileHash -LiteralPath $testPath -Algorithm SHA256).Hash | Should -BeExactly $hash
+        }
+        finally {
+            [System.IO.File]::WriteAllBytes($testPath, $before)
+        }
+    }
+
+    It 'Writes tagged test and coverage reports using the same test gate' {
+        $result = & $script:invokeBuildPath -WorkspacePath $script:sandboxBuildDir -SkipStatic -SkipPackage -Coverage -MinCoverage 10 -ReportTag 'fixture' -Verbosity None -PassThru
+        $result.Succeeded | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path -Path $script:sandboxBuildDir -ChildPath 'test-results-fixture.xml') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path -Path $script:sandboxBuildDir -ChildPath 'coverage-fixture.xml') | Should -BeTrue
+    }
+
     It 'Runs -Coverage -MinCoverage 10 -ShowMissed -PassThru against sandbox workspace' {
         Remove-Item -LiteralPath (Join-Path -Path $script:sandboxBuildDir -ChildPath 'Build-PSAwakeInstaller.ps1') -Force -ErrorAction SilentlyContinue
 
@@ -1537,6 +1573,7 @@ Describe '15. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
 Describe '16. Verified Release Bootstrap' -Skip:($env:OS -ne 'Windows_NT') {
     BeforeAll {
         $script:bootstrap = Join-Path $PSScriptRoot 'Install-PSAwakeVerified.ps1'
+        $script:bootstrapGetCommand = Get-Command -Name Get-Command -CommandType Cmdlet
     }
 
     BeforeEach {
@@ -1547,6 +1584,7 @@ Describe '16. Verified Release Bootstrap' -Skip:($env:OS -ne 'Windows_NT') {
         [System.IO.File]::WriteAllText($payloadPath, $script:payloadFixture)
         $fixtureHash = (Get-FileHash -LiteralPath $payloadPath -Algorithm SHA256).Hash.ToLowerInvariant()
         $script:sumsFixture = "$fixtureHash  Install-PSAwake.ps1`n"
+        Mock -CommandName Get-Command -MockWith { & $script:bootstrapGetCommand @PesterBoundParameters }
         Mock -CommandName Get-Command -ParameterFilter { $Name -eq 'cosign.exe' } -MockWith {
             [PSCustomObject]@{ Path = $script:cosignFixture }
         }
@@ -1591,5 +1629,39 @@ Describe '16. Verified Release Bootstrap' -Skip:($env:OS -ne 'Windows_NT') {
         $script:payloadFixture += ' # bytes changed after the manifest was generated'
         { & $script:bootstrap -Tag 'v2.3.0' } | Should -Throw '*SHA-256*'
         Should -Invoke -CommandName Read-Host -Times 0 -Exactly -Scope It
+    }
+}
+
+Describe '17. Staged formatting is non-mutating' {
+    It 'Reads only the staged text and preserves staged and unstaged bytes on pass and failure' {
+        $repo = Join-Path -Path $TestDrive -ChildPath 'PartialCommit'
+        $null = [System.IO.Directory]::CreateDirectory($repo)
+        $null = & git -C $repo init --quiet
+        if ($LASTEXITCODE -ne 0) { throw 'Could not initialize hook fixture.' }
+        $rootPolicy = Import-PowerShellDataFile -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath 'PSAwake.BuildSettings.psd1')
+        $policy = Join-Path -Path $repo -ChildPath 'PSAwake.BuildSettings.psd1'
+        $settings = Join-Path -Path $PSScriptRoot -ChildPath 'PSScriptAnalyzerSettings.psd1'
+        Copy-Item -LiteralPath $settings -Destination $repo
+        [System.IO.File]::WriteAllText($policy, "@{ AnalyzerVersion = '$($rootPolicy.AnalyzerVersion)'; Targets = @('fixture.ps1') }")
+        $fixture = Join-Path -Path $repo -ChildPath 'fixture.ps1'
+        $checker = Join-Path -Path $PSScriptRoot -ChildPath 'tools/Test-StagedFormatting.ps1'
+        $indexPath = Join-Path -Path $repo -ChildPath '.git/index'
+        foreach ($expectedPass in @($true, $false)) {
+            $staged = if ($expectedPass) { "Write-Output 'staged'" } else { "if(`$true){Write-Output 'staged'}" }
+            [System.IO.File]::WriteAllText($fixture, "$staged`n")
+            & git -C $repo -c core.autocrlf=false add -- PSAwake.BuildSettings.psd1 PSScriptAnalyzerSettings.psd1 fixture.ps1
+            if ($LASTEXITCODE -ne 0) { throw 'Could not stage hook fixture.' }
+            [System.IO.File]::WriteAllText($fixture, "if(`$true){Write-Output 'unstaged'}`n")
+            $indexHash = (Get-FileHash -LiteralPath $indexPath -Algorithm SHA256).Hash
+            $fileHash = (Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash
+            if ($expectedPass) {
+                { & $checker -RepositoryPath $repo } | Should -Not -Throw
+            }
+            else {
+                { & $checker -RepositoryPath $repo } | Should -Throw '*Staged formatting differs*'
+            }
+            (Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash | Should -BeExactly $fileHash
+            (Get-FileHash -LiteralPath $indexPath -Algorithm SHA256).Hash | Should -BeExactly $indexHash
+        }
     }
 }

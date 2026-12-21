@@ -55,16 +55,16 @@ Holds a wake lock only for the lifetime of a `ScriptBlock` or validated script/e
 | `-WhatIf` / `-Confirm` | `switch` | `false` | All | Validates inputs and displays the safe label without running the workload. |
 
 ```powershell
-# Keep system awake only while a build, scan, or deployment runs
-iawake { terraform apply -auto-approve }
+# In a PSAwake source checkout, keep the system awake during local validation
+iawake { .\Invoke-Build.ps1 -SkipPackage }
 
-# Provide a safe label for transcripts/-WhatIf and keep the monitor on
-Invoke-WithAwake -Name 'Nightly Backup' -DisplayOn {
-    robocopy D:\Data E:\Backup /MIR /Z
+# Preview a read-only workload without running it or changing power state
+Invoke-WithAwake -Name 'File inventory' -DisplayOn -WhatIf {
+    Get-ChildItem -LiteralPath . -File
 }
 
-# Execute a validated script or binary file with arguments
-iawake -FilePath .\deploy.cmd -ArgumentList 'production', '--verify'
+# Preview a validated script file without running it
+iawake -FilePath .\Invoke-Build.ps1 -WhatIf
 ```
 
 ---
