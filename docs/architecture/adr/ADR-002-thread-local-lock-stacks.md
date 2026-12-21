@@ -20,11 +20,19 @@
    - Store active lock frames in `[System.Collections.Concurrent.ConcurrentDictionary[int, System.Collections.Generic.Stack[object]]]` keyed by `[System.Environment]::CurrentManagedThreadId` via `Get-AwakeThreadStack`.
 2. **Bitwise-OR Flag Merging & Rollback:**
    - Nested calls on the same thread merge `parent.EffectiveRawState -bor $requestedFlags` so stronger outer flags (`ES_DISPLAY_REQUIRED`) are preserved.
-   - When a thread's stack is empty, if `SetThreadExecutionState` reveals pre-existing external thread flags, re-apply `previous -bor requested` while recording the original `PreviousRawState` for restoration; if the second Win32 call returns `0`, perform best-effort rollback to `PreviousRawState` before throwing `MergeExecutionStateFailed`.
+   - If `SetThreadExecutionState` reveals additional supported flags already present on the calling thread, reapply the merged mask while recording `PreviousRawState` for restoration. If the merge call fails, attempt rollback before throwing `MergeExecutionStateFailed`.
 3. **Strict Ownership Validation (`Exit-AwakeState`):**
-   - Each frame carries a `Guid` `Id` and `ThreadId`. `Exit-AwakeState` throws `CrossThreadAwakeExit` if invoked from another thread and `InvalidAwakeFrameOwnership` if the frame is not at the top of the thread's stack.
+   - Each frame carries a `Guid` `Id` and `ThreadId`. `Exit-AwakeState` throws `CrossThreadAwakeExit` for a different thread and `InvalidAwakeFrameOwnership` for an unknown frame or an attempt to bypass a live frame.
 4. **Thread-Scoped `Module.OnRemove`:**
-   - Unload cleanup restores and removes only the executing thread's stack entry.
+   - Unload cleanup attempts to restore the baseline on the executing thread and removes that thread's stack entry only if restoration succeeds.
+
+---
+
+## Amendment — 2026-12-21
+
+- Release restores the saved prior flags on the owning thread before popping the frame. Retry once if the first restore fails. If both attempts fail, retain the frame as `RestorePending` and report `RestoreExecutionStateFailed` without replacing the workload's error. A failed acquisition rollback also leaves a recovery frame.
+- A later acquisition first tries to recover pending cleanup on the same thread. An outer release may remove completed pending children with its own frame after restoring the outer baseline; it never skips a live child.
+- Lock-aware display may change the foreground frame's display contribution only on its owning thread. Inherited display flags and the system request remain intact. See the [behavioral specification](../../requirements/behavioral-spec.md#23-release-algorithm-exit_awake_stateframe) for release rules.
 
 ---
 

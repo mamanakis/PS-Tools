@@ -40,7 +40,7 @@ For [manual verification, offline installation, and `AllSigned` deployment](docs
 
 | Command | Aliases | Purpose |
 |---|---|---|
-| `Start-Awake` | `awake` | Keeps Windows awake indefinitely, for a duration, or until a local target time. |
+| `Start-Awake` | `awake` | Keeps Windows awake indefinitely, for a duration, or until a local target time. The source checkout also supports binding to an existing process (unreleased). |
 | `Invoke-WithAwake` | `iawake` | Wraps a `{ ScriptBlock }` or `.ps1`/`.exe`/`.cmd`/`.bat`/`.com` file and restores prior state on exit. |
 | `Get-AwakeStatus` | `awakestatus`, `gawake` | Reports session nesting depth, computed ETS properties, and OS-wide `powrprof.dll` flags. |
 | `Export-AwakeAgentSkills` | — | Exports `AGENTS.md`, `CLAUDE.md`, and `.agents/skills/keep-alive/SKILL.md` for AI coding tools. |
@@ -64,6 +64,20 @@ awake -Until '17:00' -d
 # Keep awake until a specific future local date/time (throws if timestamp is in the past)
 Start-Awake -Until '2027-01-15 08:00' -DisplayOn
 ```
+
+**Unreleased (source checkout):** Import the module from this checkout to try lock-aware display and process binding. These switches are not part of v2.4.0.
+
+```powershell
+Import-Module .\PSAwake.psd1 -Force
+
+# Keep the system awake for two hours; let Windows turn off the display when locked
+Start-Awake -Hours 2 -DisplayOn -AllowDisplayOffWhileLocked
+
+# Keep the system awake while an existing local process runs (replace 1234 with its PID)
+Start-Awake -ProcessId 1234
+```
+
+Lock awareness requires `-DisplayOn`. Locking releases only this invocation's display request; it does not stop the timer or release the system request. Process binding cannot be combined with a duration or `-Until`. Pressing `Ctrl+C` releases the request without stopping the target process. See the [User Guide](docs/operations/user-guide.md#11-start-awake-alias-awake) for details.
 
 ### 2. Wrapping Long-Running Tools (`Invoke-WithAwake` / `iawake`)
 

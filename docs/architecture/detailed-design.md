@@ -8,7 +8,7 @@ This document explains *how* `PSAwake` is structured internally, *why* each func
 
 1. **Native Win32 API over Synthetic Input ([ADR-001](adr/ADR-001-win32-interop-over-synthetic-input.md)):** Using `kernel32.dll!SetThreadExecutionState` and `powrprof.dll!CallNtPowerInformation` communicates intent directly to the Windows Power Manager without interfering with foreground windows, RDP sessions, or endpoint detection and response (EDR) agents.
 2. **Inline C# (`Add-Type`) over Precompiled Binaries ([ADR-001](adr/ADR-001-win32-interop-over-synthetic-input.md)):** Keeping the P/Invoke definitions inline inside `Initialize-AwakeInterop` preserves a 100% text-based, auditable, zero-binary repository that runs identically on Windows PowerShell 5.1 (`.NET Framework 4.x`) and PowerShell 7+ (`.NET 6/8+`) without shipping architecture-specific DLLs.
-3. **Single-Call Acquisition & Per-Thread Ownership ([ADR-002](adr/ADR-002-thread-local-lock-stacks.md)):** `ES_CONTINUOUS` (`0x80000000`) holds the execution state until explicitly cleared or until the OS thread exits. Acquiring once, tracking frames on per-thread LIFO stacks (`$script:AwakeStacks`), and restoring once in `finally` avoids kernel transition spam and prevents cross-runspace interference.
+3. **Continuous Requests & Per-Thread Ownership ([ADR-002](adr/ADR-002-thread-local-lock-stacks.md)):** `ES_CONTINUOUS` (`0x80000000`) holds the execution state until explicitly changed or until the OS thread exits. Per-thread stacks preserve nesting. The owning thread updates flags only when needed and confirms restoration before removing frames.
 4. **Defensive Separation of Concerns:** Time parsing, duration formatting, path validation, OS interop, per-thread stack management, and user-facing cmdlets are decomposed into small, single-purpose functions so every branch can be deterministically verified in Pester without waiting on real clocks or mutating the host OS.
 
 ### PowerShell File Relationships
@@ -78,21 +78,27 @@ flowchart TB
 
 ## 2. Module Function Allocation (`PSAwake.psm1`)
 
-`PSAwake.psm1` contains **19 functions** (**15 private helpers** and **4 public functions**). Each function has a strict, non-overlapping responsibility:
+`PSAwake.psm1` contains **25 functions** (**21 private helpers** and **4 public functions**). Each function has a strict, non-overlapping responsibility:
 
 | Function | Visibility | Responsibility | Primary Reason for Extraction |
 |---|---|---|---|
-| `Initialize-AwakeInterop` | Private | Validates `$env:OS -eq 'Windows_NT'` and lazily compiles `AwakeInterop.PowerManagement` via `Add-Type`. | Defers `Add-Type` compilation until needed; allows `-WhatIf` tests to assert zero native interop loading. |
-| `Invoke-Win32SetExecutionState` | Private | Thin wrapper calling `[AwakeInterop.PowerManagement]::SetThreadExecutionState($RawFlags)`. | **Pester mock seam** for recording exact `uint32` bitmasks, simulating external flags, and injecting `0` failures. |
+| `Initialize-AwakeInterop` | Private | Validates `$env:OS -eq 'Windows_NT'` and lazily compiles `AwakeInteropV2.PowerManagement` via `Add-Type`. | Defers `Add-Type` compilation until needed; allows `-WhatIf` tests to assert zero native interop loading. |
+| `Invoke-Win32SetExecutionState` | Private | Thin wrapper calling `[AwakeInteropV2.PowerManagement]::SetThreadExecutionState($RawFlags)`. | **Pester mock seam** for recording exact `uint32` bitmasks, simulating external flags, and injecting `0` failures. |
 | `Invoke-Win32GetSystemExecutionState` | Private | Thin wrapper calling `powrprof.dll!CallNtPowerInformation(SystemExecutionState)`. | **Pester mock seam** for testing OS-wide wake flags and `$null` fallback paths deterministically. |
-| `Get-AwakeNow` | Private | Returns `[datetimeoffset]::Now`. | **Pester mock seam** for deterministic countdowns and DST fall-back clock-jump simulation. |
+| `Get-AwakeNow` | Private | Returns `[datetimeoffset]::Now`. | Wall-clock seam for absolute deadlines and DST tests. |
+| `Get-AwakeMonotonicTime` | Private | Reads elapsed-clock seconds from `Stopwatch`. | Clock seam for fixed-duration expiry and remaining status. |
+| `Get-AwakeSessionLockState` | Private | Queries the current Windows session's lock state. | Lock/unlock seam independent of the test workstation. |
+| `Open-AwakeProcessHandle` | Private | Opens a wait-only handle for an existing local process. | Keeps process ownership and handle opening testable. |
+| `Test-AwakeProcessExited` | Private | Checks whether the retained process handle is signaled. | Tests target exit without polling a PID or spawning a fixture process. |
 | `Format-AwakeDuration` | Private | Formats `[timespan]` as `hh:mm:ss` or `{d}d hh:mm:ss` (with optional `.ff`) using `InvariantCulture`. | Pure function eliminating 24-hour modulo wrap bugs; directly unit-testable via `InModuleScope`. |
 | `Resolve-AwakeUntil` | Private | Parses `-Until` strings (time-only, local full date/time, ISO-8601 `Z`/`±HH:mm`) into `[datetimeoffset]`. | Pure dependency-injected parser (`-Now`, `-TimeZone`) isolating timezone, cross-date, DST gap, leap-year, and culture edge cases. |
 | `Resolve-AwakeFilePath` | Private | Validates `-FilePath` exists, is not a directory, and matches allowed extensions (`.ps1`, `.cmd`, `.bat`, `.exe`, `.com`). | Centralizes strict pre-flight validation before acquiring any Win32 wake lock. |
 | `Write-AwakeInfo` | Private | Emits Stream 6 (`Write-Information`) records respecting `-Quiet` and caller `InformationAction`. | Ensures consistent, non-polluting status output and eliminates `Write-Host` across the module. |
 | `Get-AwakeThreadStack` | Private | Retrieves (or lazily creates with `-Create`) the current thread's `Stack[object]` inside `$script:AwakeStacks` keyed by `CurrentManagedThreadId`. | Centralizes thread-local stack lookup/creation for concurrent runspace safety ([ADR-002](adr/ADR-002-thread-local-lock-stacks.md)) and `InModuleScope` inspection. |
-| `Enter-AwakeState` | Private | Computes effective merged flags, calls Win32 set (with external-flag merge and rollback on merge failure if thread stack empty), and pushes a token frame onto the thread stack. | Single source of truth for composable nesting and external thread-state preservation. |
-| `Exit-AwakeState` | Private | Verifies thread (`CrossThreadAwakeExit`) and top-frame (`InvalidAwakeFrameOwnership`) ownership, pops the frame from the thread stack, removes empty thread entries, and restores `PreviousRawState`. | Isolates cleanup and ownership enforcement so `finally` blocks in `Start-Awake` and `Invoke-WithAwake` behave identically. |
+| `Enter-AwakeState` | Private | Recovers pending restores before acquiring, merges inherited flags, and records the prior state. If a failed merge cannot be rolled back, retains a pending frame. | Preserves composable nesting and external thread state. |
+| `Restore-AwakeNativeState` | Private | Restores a prior mask on the owning thread, with one retry. | Shares restore handling between frame release and module unload. |
+| `Exit-AwakeState` | Private | Verifies ownership, restores the saved flags, and removes frames only on success. An outer unwind may pass completed pending children but not live frames. | Applies the same cleanup rules to `Start-Awake` and `Invoke-WithAwake`. |
+| `Invoke-AwakeDisplayUpdate` | Private | Updates the active foreground frame's display request on its owning thread, preserving inherited flags. | Separates lock-state polling from native state mutation. |
 | `Get-AwakeAgentSkillTemplate` | Private | Returns the built-in templates keyed by destination path. | Keeps template content separate from file writing and cleanup in `Export-AwakeAgentSkills`. |
 | `Get-AwakeStatus` | **Public** | Combines top of the current thread's stack (`Get-AwakeThreadStack`) with `Invoke-Win32GetSystemExecutionState` to emit `PSAwake.Status` (or `[bool]` with `-Quiet`). | User-facing inspection API (`awakestatus`, `gawake`) and data source for `$PROFILE` prompt badge. |
 | `Start-Awake` | **Public** | Orchestrates foreground keep-alive by elapsed duration, absolute deadline, process lifetime, or cancellation. Optional lock awareness updates only display on the owner thread. | User-facing interactive timer cmdlet (`awake`). |
@@ -106,7 +112,7 @@ flowchart TB
 
 ## 3. Why Functions Were Allocated for Pester (Mock Seams & Isolation Strategy)
 
-PowerShell/Pester cannot mock static .NET methods (`[AwakeInterop.PowerManagement]::SetThreadExecutionState(...)`) or `[datetimeoffset]::Now` directly. Without deliberate seams, unit tests would either mutate the real OS power state, sleep for real seconds/hours, or depend on the CI runner's local timezone.
+PowerShell/Pester cannot mock static .NET methods (`[AwakeInteropV2.PowerManagement]::SetThreadExecutionState(...)`) or `[datetimeoffset]::Now` directly. Without deliberate seams, unit tests would either mutate the real OS power state, sleep for real seconds/hours, or depend on the CI runner's local timezone.
 
 Each private seam was designed specifically to unlock deterministic Pester testing:
 
