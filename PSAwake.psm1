@@ -512,6 +512,18 @@ function Get-AwakeStatus {
 .EXAMPLE
     if (awakestatus -Quiet) { 'Wake lock active' }
     Returns a simple boolean for scripts or prompt functions.
+
+.LINK
+    about_PSAwake
+
+.LINK
+    Start-Awake
+
+.LINK
+    Invoke-WithAwake
+
+.LINK
+    https://github.com/mamanakis/PS-Tools/blob/main/docs/operations/user-guide.md
 #>
     [CmdletBinding()]
     [Alias('awakestatus', 'gawake')]
@@ -608,6 +620,18 @@ function Start-Awake {
 .EXAMPLE
     awake 60 -DisplayOn
     Prevents idle system and display sleep for 60 minutes.
+
+.LINK
+    about_PSAwake
+
+.LINK
+    Invoke-WithAwake
+
+.LINK
+    Get-AwakeStatus
+
+.LINK
+    https://github.com/mamanakis/PS-Tools/blob/main/docs/operations/user-guide.md
 #>
     [CmdletBinding(DefaultParameterSetName = 'Duration', SupportsShouldProcess = $true)]
     [Alias('awake')]
@@ -757,6 +781,18 @@ function Invoke-WithAwake {
 .EXAMPLE
     iawake -Name 'Nightly Backup' { .\Backup.ps1 } -DisplayOn
     Runs Backup.ps1 with system and display kept awake, using a safe label for transcripts.
+
+.LINK
+    about_PSAwake
+
+.LINK
+    Start-Awake
+
+.LINK
+    Get-AwakeStatus
+
+.LINK
+    https://github.com/mamanakis/PS-Tools/blob/main/docs/operations/user-guide.md
 #>
     [CmdletBinding(DefaultParameterSetName = 'ScriptBlock', SupportsShouldProcess = $true)]
     [Alias('iawake')]
