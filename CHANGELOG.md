@@ -7,11 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.0] - TBD
+
 ### Security
 - **Advisory Trivy scan:** Verify the pinned scanner download and report only an aggregate count of suspected secrets in the checkout archive; no merge or release gate.
 - **Release artifact integrity:** Build the installer and ZIP once, test those exact files on both Windows PowerShell engines, and sign their unchanged checksum manifest without replacing existing release assets.
 - **Verified release install:** Added a small, reviewable Cosign bootstrap. The quickstart no longer executes an installer piped from a moving release URL.
 - **Non-destructive agent cleanup:** `Export-AwakeAgentSkills -Clean` removes only unchanged files marked as generated at their original paths, not directories, user files, or older unmarked exports.
+
+### Fixed
+- **Installer consent:** Only successfully installed editions can receive a prompt badge or be selected for import. A declined install does not import a preexisting copy.
+- **Profile updates:** Keep original encoding and content outside the managed badge. Back up the profile before atomic replacement and leave ambiguous, signed, or unsupported profiles unchanged.
+- **Release ZIP documentation:** Include a package-specific README with links to the exact source revision. Check local links in both the staged and extracted ZIP contents.
 
 ### Added
 - **Shared verification and release acceptance:** Reuse one local/CI/release tool and coverage policy, check staged formatting without changing the Git index, verify local Markdown links, and run real Windows wake-lock and installer lifecycle tests on both release engines.
@@ -81,8 +88,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial `PSAwake` module release featuring `Start-Awake` (`awake`), `Invoke-WithAwake` (`iawake`), strongly typed C# `[Flags] uint` `ExecutionState` interop, and argument tab-completers.
 
-[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.3.0...HEAD
+[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.4.0...HEAD
+[2.4.0]: https://github.com/mamanakis/PS-Tools/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/mamanakis/PS-Tools/compare/v2.2.0...v2.3.0
+[2.2.0]: https://github.com/mamanakis/PS-Tools/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/mamanakis/PS-Tools/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/mamanakis/PS-Tools/releases/tag/v2.0.0
 [1.1.0]: https://github.com/mamanakis/PS-Tools/releases/tag/v1.1.0

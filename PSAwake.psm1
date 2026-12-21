@@ -496,7 +496,7 @@ function Get-AwakeAgentSkillTemplate {
     $agentsContent = @'
 # PSAwake Agent Rules & Context Directory
 
-Welcome! This is **PSAwake** (v2.3.0), a lightweight, zero-dependency, pure-PowerShell utility that uses official Windows Power Management APIs (`kernel32.dll` and `powrprof.dll`) to prevent idle system sleep and display power-offs.
+Welcome! This is **PSAwake** (v2.4.0), a lightweight, zero-dependency, pure-PowerShell utility that uses official Windows Power Management APIs (`kernel32.dll` and `powrprof.dll`) to prevent idle system sleep and display power-offs.
 
 ## __ICON_TOOLS__ Tech Stack & Platform Constraints
 - **Platform:** Windows ONLY (`$env:OS -eq 'Windows_NT'`). On non-Windows OS, fail-fast with `PlatformNotSupported`.
@@ -586,8 +586,8 @@ This skill enables an AI agent to protect long-running background tasks, integra
 This skill leverages the repository's native `PSAwake` keep-alive engine to temporarily acquire a Win32 thread-local wake lock for the duration of an executed scriptblock or process command.
 
 ## __ICON_TARGET__ When to Use
-- When you are commanded to run heavy tasks (e.g., `.\Invoke-Build.ps1 -Coverage` or complex Terraform deployments) that will take more than 2-3 minutes to execute.
-- When running unattended automation on a Windows workstation where domain Group Policies (GPOs) might forcefully log off or sleep inactive sessions.
+- When you are commanded to run heavy tasks (e.g., `.\Invoke-Build.ps1 -Coverage`) that will take more than 2-3 minutes to execute.
+- When an approved background task must not be interrupted by Windows idle sleep. PSAwake does not prevent lock or logoff policies.
 
 ## __ICON_GEAR__ How to Activate and Execute
 
@@ -607,10 +607,10 @@ iawake -Name "Full Verification Suite" -DisplayOn {
 }
 ```
 
-#### Example B: Running a CLI Tool With Arguments
+#### Example B: Reading a Workspace Directory
 ```powershell
-iawake -Name "Database Migration" -DisplayOn {
-    npm run migrate -- --force
+iawake -Name "Workspace Inventory" {
+    Get-ChildItem -LiteralPath . -File
 }
 ```
 

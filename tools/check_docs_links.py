@@ -1,5 +1,6 @@
 """Check local file paths and common GitHub Markdown heading links in tracked docs."""
 
+from argparse import ArgumentParser
 from collections import Counter
 from pathlib import Path, PurePosixPath
 import posixpath
@@ -48,9 +49,13 @@ def heading_ids(text):
     return ids
 
 
-def check(root):
-    raw = subprocess.check_output(["git", "-C", str(root), "ls-files", "-z"])
-    tracked = {n.decode("utf-8") for n in raw.split(b"\0") if n}
+def check(root, package=False):
+    if package:
+        files = {path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()}
+    else:
+        raw = subprocess.check_output(["git", "-C", str(root), "ls-files", "-z"])
+        files = {n.decode("utf-8") for n in raw.split(b"\0") if n}
+    tracked = files
     directories = {parent.as_posix() for name in tracked for parent in PurePosixPath(name).parents}
     docs = {name: (root / name).read_text(encoding="utf-8-sig") for name in tracked if name.lower().endswith(".md")}
     anchors = {name: heading_ids(text) for name, text in docs.items()}
@@ -82,8 +87,17 @@ def check(root):
 
 
 if __name__ == "__main__":
-    errors = check(Path(__file__).resolve().parents[1])
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("--package-root", type=Path, help="check a staged or extracted module directory rather than Git-tracked files")
+    args = parser.parse_args()
+    if args.package_root is not None:
+        root = args.package_root.resolve()
+        if not root.is_dir() or not (root / "README.md").is_file():
+            parser.error("the package root must contain README.md")
+        errors = check(root, package=True)
+    else:
+        errors = check(Path(__file__).resolve().parents[1])
     if errors:
         print("\n".join(errors), file=sys.stderr)
         sys.exit(1)
-    print("Tracked Markdown links passed.")
+    print("Package Markdown links passed." if args.package_root is not None else "Tracked Markdown links passed.")

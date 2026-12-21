@@ -9,6 +9,7 @@
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'versionRoot', Justification = 'Pester shares BeforeEach setup with the It blocks.')]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'profilePath', Justification = 'Pester shares BeforeEach setup with the It blocks.')]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'install', Justification = 'Pester shares BeforeEach setup with the It blocks.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'installerWorker', Justification = 'Pester passes the parsed worker from BeforeAll to test blocks.')]
 param (
     [string]$InstallerPath,
     [string]$Version,
@@ -20,6 +21,13 @@ param (
 Describe 'Exact release installer acceptance' {
     BeforeAll {
         $script:releaseMoveItem = Get-Command -Name 'Microsoft.PowerShell.Management\Move-Item' -CommandType Cmdlet
+        # Parse the exact generated installer; inject approval decisions into its private worker.
+        $tokens = $null
+        $parseErrors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($InstallerPath, [ref]$tokens, [ref]$parseErrors)
+        if ($parseErrors.Count -ne 0) { throw 'The release installer could not be parsed.' }
+        $workerAst = $ast.EndBlock.Statements[-1].PipelineElements[0].CommandElements[0]
+        $installerWorker = $workerAst.ScriptBlock.GetScriptBlock()
     }
 
     BeforeEach {
@@ -70,23 +78,94 @@ Describe 'Exact release installer acceptance' {
         @(Get-ChildItem -LiteralPath $moduleRoot -Force | Where-Object { $_.Name -match '^\.(staging|backup)-' }).Count | Should -Be 0
     }
 
-    It 'Preserves user profile content and removes only the managed badge on uninstall' {
+    It 'Preserves bytes and encoding through preview, badge updates, and uninstall' {
         $null = [System.IO.Directory]::CreateDirectory($editionPath)
-        $original = "# User Profile`r`n`$env:PSAWAKE_USER_SAMPLE = 'keep'`r`n"
-        [System.IO.File]::WriteAllText($profilePath, $original)
+        $original = "  # Caf$([char]0x00E9) $([char]0x4E2D)`r`n`$env:PSAWAKE_USER_SAMPLE = 'keep'  "
+        $encodings = @(
+            [System.Text.UTF8Encoding]::new($false)
+            [System.Text.UTF8Encoding]::new($true)
+            [System.Text.UnicodeEncoding]::new($false, $true)
+        )
+        foreach ($encoding in $encodings) {
+            [byte[]]$bytes = $encoding.GetPreamble() + $encoding.GetBytes($original)
+            $snapshot = [System.Convert]::ToBase64String($bytes)
+            [System.IO.File]::WriteAllBytes($profilePath, $bytes)
+            & $InstallerPath @install -WhatIf -AddPromptBadge
+            [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes($profilePath)) | Should -BeExactly $snapshot
+            & $InstallerPath @install
+            [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes($profilePath)) | Should -BeExactly $snapshot
+            & $InstallerPath @install -AddPromptBadge
+            $installedBytes = [System.IO.File]::ReadAllBytes($profilePath)
+            $unchangedPrefix = [System.Convert]::ToBase64String($installedBytes, 0, $bytes.Length)
+            $unchangedPrefix | Should -BeExactly $snapshot
+            $backups = @(Get-ChildItem -LiteralPath $editionPath -File -Filter '*.psawake-*.bak' | ForEach-Object {
+                    [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes($_.FullName))
+                })
+            $backups | Should -Contain $snapshot
+            $after = [System.Convert]::ToBase64String($installedBytes)
+            & $InstallerPath @install -AddPromptBadge
+            [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes($profilePath)) | Should -BeExactly $after
+            $profileText = $encoding.GetString($installedBytes)
+            [regex]::Matches($profileText, '(?m)^# >>> PSAwake Prompt Indicator >>>').Count | Should -Be 1
+            & $InstallerPath @install -Uninstall
+            [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes($profilePath)) | Should -BeExactly $snapshot
+            Test-Path -LiteralPath $moduleRoot | Should -BeFalse
+        }
+    }
+
+    It 'Leaves unsupported bytes and marker-like here-string content untouched' {
+        $null = [System.IO.Directory]::CreateDirectory($editionPath)
+        [System.IO.File]::WriteAllBytes($profilePath, [byte[]]@(0x23, 0x20, 0xFF))
         $before = (Get-FileHash -LiteralPath $profilePath -Algorithm SHA256).Hash
-        & $InstallerPath @install -WhatIf -AddPromptBadge
-        (Get-FileHash -LiteralPath $profilePath -Algorithm SHA256).Hash | Should -BeExactly $before
-        & $InstallerPath @install
-        (Get-FileHash -LiteralPath $profilePath -Algorithm SHA256).Hash | Should -BeExactly $before
         & $InstallerPath @install -AddPromptBadge
-        & $InstallerPath @install -AddPromptBadge
-        $profileText = [System.IO.File]::ReadAllText($profilePath)
-        $profileText.StartsWith($original) | Should -BeTrue
-        [regex]::Matches($profileText, '(?m)^# >>> PSAwake Prompt Indicator >>>').Count | Should -Be 1
+        (Get-FileHash -LiteralPath $profilePath -Algorithm SHA256).Hash | Should -BeExactly $before
+        $profileText = @'
+$example = @"
+# >>> PSAwake Prompt Indicator >>>
+Not a PSAwake block.
+# <<< PSAwake Prompt Indicator <<<
+"@
+'@
+        [System.IO.File]::WriteAllText($profilePath, $profileText)
         & $InstallerPath @install -Uninstall
-        [System.IO.File]::ReadAllText($profilePath) | Should -BeExactly $original
-        Test-Path -LiteralPath $moduleRoot | Should -BeFalse
+        [System.IO.File]::ReadAllText($profilePath) | Should -BeExactly $profileText
+    }
+
+    It 'Does not write or import when installation approval is declined for every edition' {
+        $out = @(& $installerWorker -Edition All -Scope CurrentUser -DocumentsRoot $documents -AddPromptBadge:$true -Approve { $false })
+        $out.Count | Should -Be 0
+        Test-Path -LiteralPath $documents | Should -BeFalse
+    }
+
+    It 'Edits and imports only the approved edition when the preferred edition is declined' {
+        $otherDir = if ($ModuleDirectory -eq 'PowerShell') { 'WindowsPowerShell' } else { 'PowerShell' }
+        $approvedRoot = Join-Path -Path $documents -ChildPath $otherDir
+        $prefix = $approvedRoot + [System.IO.Path]::DirectorySeparatorChar
+        $approveOther = ({
+                param ([string]$Target)
+                $Target.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)
+            }).GetNewClosure()
+        try {
+            $out = & $installerWorker -Edition All -Scope CurrentUser -DocumentsRoot $documents -AddPromptBadge:$true -Approve $approveOther
+            $out.PSObject.TypeNames | Should -Contain 'PSAwake.Status'
+            Test-Path -LiteralPath $editionPath | Should -BeFalse
+            Test-Path -LiteralPath (Join-Path -Path $approvedRoot -ChildPath "Modules/PSAwake/$Version/PSAwake.psd1") | Should -BeTrue
+            Test-Path -LiteralPath (Join-Path -Path $approvedRoot -ChildPath 'Microsoft.PowerShell_profile.ps1') | Should -BeTrue
+        }
+        finally {
+            Remove-Module -Name PSAwake -Force -ErrorAction SilentlyContinue
+            if (Get-TypeData -TypeName 'PSAwake.Status') {
+                Remove-TypeData -TypeName 'PSAwake.Status'
+            }
+        }
+    }
+
+    It 'Leaves the module and profile untouched when uninstall approval is declined' {
+        & $InstallerPath @install -AddPromptBadge
+        $before = (Get-FileHash -LiteralPath $profilePath -Algorithm SHA256).Hash
+        & $installerWorker -Edition $Edition -Scope CurrentUser -DocumentsRoot $documents -Uninstall:$true -Approve { $false }
+        Test-Path -LiteralPath $versionRoot -PathType Container | Should -BeTrue
+        (Get-FileHash -LiteralPath $profilePath -Algorithm SHA256).Hash | Should -BeExactly $before
     }
 
     It 'Acquires and restores actual Win32 thread flags without mocks' {

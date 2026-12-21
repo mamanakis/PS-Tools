@@ -38,7 +38,7 @@ The module ships with five runtime/help files. Importing `PSAwake.psd1` loads th
 
 | File | Architectural Role |
 |---|---|
-| `PSAwake.psd1` | Manifest declaring metadata (`v2.3.0`), `PowerShellVersion = '5.1'`, `CompatiblePSEditions = @('Desktop', 'Core')`, explicit exports (4 functions, 4 aliases), `TypesToProcess`, and `FormatsToProcess`. |
+| `PSAwake.psd1` | Manifest declaring metadata (`v2.4.0`), `PowerShellVersion = '5.1'`, `CompatiblePSEditions = @('Desktop', 'Core')`, explicit exports (4 functions, 4 aliases), `TypesToProcess`, and `FormatsToProcess`. |
 | `PSAwake.psm1` | Single-file script module partitioned into three `#region` blocks: `Private Helpers` (12 functions), `Public Functions` (4 functions), and `Aliases, Completers & Best-Effort Unload`. |
 | `PSAwake.Types.ps1xml` | ETS definitions for `PSAwake.Status` and `PSAwake.AgentSkillsExport`, including aliases and computed properties. |
 | `PSAwake.Format.ps1xml` | Table and list views for `PSAwake.Status` and `PSAwake.AgentSkillsExport`. |

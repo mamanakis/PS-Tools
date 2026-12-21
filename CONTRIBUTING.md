@@ -10,7 +10,7 @@ Thank you for your interest in contributing to `PSAwake`! This repository is mai
 
 ## Development Prerequisites
 
-- Windows with **Windows PowerShell 5.1** and/or **PowerShell 7+**
+- Windows with **Windows PowerShell 5.1** or **PowerShell 7.4+** for the pinned Pester 6 build gates. This is a contributor-tool requirement, not a new minimum for the PSAwake module.
 - [PSScriptAnalyzer](https://www.powershellgallery.com/packages/PSScriptAnalyzer)
 - [Pester](https://www.powershellgallery.com/packages/Pester) at the version pinned in [`PSAwake.BuildSettings.psd1`](PSAwake.BuildSettings.psd1)
 

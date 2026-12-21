@@ -73,12 +73,18 @@ jobs:
           $installer = .\Build-PSAwakeInstaller.ps1 -OutputPath (Join-Path $dir 'Install-PSAwake.ps1')
           $moduleFiles = @(
               'PSAwake.psd1', 'PSAwake.psm1', 'PSAwake.Types.ps1xml', 'PSAwake.Format.ps1xml',
-              'README.md', 'LICENSE', 'CHANGELOG.md'
+              'LICENSE', 'CHANGELOG.md'
           )
           Copy-Item -LiteralPath $moduleFiles -Destination $versionDir
           $helpDir = Join-Path $versionDir 'en-US'
           $null = New-Item -Path $helpDir -ItemType Directory
           Copy-Item -LiteralPath '.\en-US\about_PSAwake.help.txt' -Destination $helpDir
+          $packageReadme = [System.IO.File]::ReadAllText((Join-Path $PWD.Path 'PACKAGE-README.md'))
+          $packageReadme = $packageReadme.Replace('__PSAWAKE_SOURCE_REF__', $commit).Replace('__PSAWAKE_PACKAGE_VERSION__', $version)
+          $packageReadmePath = Join-Path $versionDir 'README.md'
+          [System.IO.File]::WriteAllText($packageReadmePath, $packageReadme, [System.Text.UTF8Encoding]::new($false))
+          & python .\tools\check_docs_links.py --package-root $versionDir
+          if ($LASTEXITCODE -ne 0) { throw 'Staged ZIP documentation links did not pass.' }
           $zip = Join-Path $dir "PSAwake-$tag.zip"
           Compress-Archive -LiteralPath $moduleRoot -DestinationPath $zip
 
@@ -91,10 +97,20 @@ jobs:
           [System.IO.File]::WriteAllLines($sums, [string[]]$hashLines, $utf8NoBom)
 
           $notesBody = ''
+          $releaseDate = ''
           $changelog = Get-Content -LiteralPath .\CHANGELOG.md -Raw
           $escapedVersion = [regex]::Escape($version)
-          if ($changelog -match "(?ms)^##\s+\[$escapedVersion\][^\r\n]*\r?\n(.*?)(?=^##\s+\[|^\[Unreleased\]:|\z)") {
-              $notesBody = $Matches[1].Trim()
+          if ($changelog -match "(?ms)^##[ \t]+\[$escapedVersion\](?<heading>[^\r\n]*)\r?\n(?<body>.*?)(?=^##[ \t]+\[|^\[Unreleased\]:|\z)") {
+              $notesBody = $Matches['body'].Trim()
+              $releaseDate = $Matches['heading'].Trim()
+          }
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and -not $tag.Contains('-')) {
+              $parsedDate = [datetime]::MinValue
+              $dateMatch = [regex]::Match($releaseDate, '^-[ \t]+(\d{4}-\d{2}-\d{2})$')
+              if (-not $notesBody -or -not $dateMatch.Success -or
+                  -not [datetime]::TryParseExact($dateMatch.Groups[1].Value, 'yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$parsedDate)) {
+                  throw 'A stable tag requires a nonempty, dated CHANGELOG.md section for its version.'
+              }
           }
           $runUrl = "$($env:GITHUB_SERVER_URL)/$($env:GITHUB_REPOSITORY)/actions/runs/$($env:GITHUB_RUN_ID)"
           $notes = Join-Path $dir 'release-notes.md'
@@ -211,6 +227,8 @@ jobs:
               $zip = Join-Path $dir "PSAwake-$($env:RELEASE_TAG).zip"
               Expand-Archive -LiteralPath $zip -DestinationPath $expanded
               $zipManifest = Join-Path $expanded "PSAwake\$($env:MODULE_VERSION)\PSAwake.psd1"
+              & python .\tools\check_docs_links.py --package-root (Split-Path -Path $zipManifest -Parent)
+              if ($LASTEXITCODE -ne 0) { throw 'Extracted ZIP documentation links did not pass.' }
               foreach ($manifestPath in @($installedManifest, $zipManifest)) {
                   $module = Import-Module -Name $manifestPath -PassThru -ErrorAction Stop
                   try {
@@ -267,7 +285,7 @@ jobs:
           $config.Run.PassThru = $true
           $config.Output.Verbosity = 'Normal'
           $result = Invoke-Pester -Configuration $config
-          if ($result.Result -ne 'Passed' -or $result.PassedCount -lt 4 -or $result.SkippedCount -ne 0) {
+          if ($result.Result -ne 'Passed' -or $result.PassedCount -lt 8 -or $result.SkippedCount -ne 0) {
               throw 'Exact release artifact acceptance tests did not all pass.'
           }
           $os = Get-CimInstance -ClassName Win32_OperatingSystem
@@ -278,7 +296,8 @@ jobs:
               "Passed: $($result.PassedCount) / $($result.TotalCount)."
               'Native Win32 flags: real acquire and restore in the runner PowerShell process.'
               'Rollback: activation failure injected; backup move and restoration use the actual filesystem.'
-              'Profile: user content and idempotence checked in sandboxed Documents folders.'
+              'Profile: UTF-8 and UTF-16 byte preservation, backups, and idempotence checked in sandboxed Documents folders.'
+              'Confirmation: injected decisions exercise decline-all and approve-one-edition behavior; they do not test the interactive prompt UI.'
           ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
 
   publish:

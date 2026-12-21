@@ -23,7 +23,7 @@ Before creating a release tag, complete and commit the following updates on `mai
    - Update `ModuleVersion = 'X.Y.Z'`.
    - Update `PrivateData.PSData.ReleaseNotes` with a concise summary for `vX.Y.Z`.
 2. **Update Documentation & `CHANGELOG.md`:**
-   - Move items under `## [Unreleased]` in [CHANGELOG.md](../../CHANGELOG.md) into a dated section header matching `## [X.Y.Z] - YYYY-MM-DD` (following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)).
+   - Move items under `## [Unreleased]` in [CHANGELOG.md](../../CHANGELOG.md) into the section for `X.Y.Z` (following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)). A rehearsal or prerelease may use `TBD`; before pushing a stable tag replace it with the actual release date (`## [X.Y.Z] - YYYY-MM-DD`). The stable tag build rejects missing, empty, or undated release entries.
    - Update the `[Unreleased]` and `[X.Y.Z]` comparison links at the bottom of `CHANGELOG.md`.
    - Update version references in `docs/` if public contracts changed.
 3. **Run Full Local Quality Gates (`Invoke-Build.ps1`):**
@@ -57,12 +57,12 @@ Pushing a `v*` tag triggers `.github/workflows/release.yml`. The workflow builds
 
 ### Stage 1: `build` (`contents: read`)
 - Checks out the event commit and validates that the `vX.Y.Z` portion of the tag matches `PSAwake.psd1`.
-- Compiles `Install-PSAwake.ps1` and packs `PSAwake-<tag>.zip` with the versioned module, conceptual help, README, license, and changelog.
+- Compiles `Install-PSAwake.ps1` and packs `PSAwake-<tag>.zip` with the versioned module, conceptual help, package-specific README, license, and changelog. The package README links to the source commit. The link checker runs on both the staged package and the extracted ZIP.
 - Creates `SHA256SUMS.txt` and release notes from the matching changelog section, source commit, workflow run link, and package hashes. Uploads them with the two packages as one artifact retained for 30 days and exposes the artifact ID and checksum-manifest hash as build outputs.
 
 ### Stage 2: `verify` (`contents: read`)
 - Runs shared format, manifest and analyzer gates on Core, and the shared pinned Pester and coverage gate on **PowerShell 7** and **Windows PowerShell 5.1**. `PSAwake.BuildSettings.psd1` defines the versions and threshold.
-- Both legs download by the same build artifact ID and fail if the manifest hash or either package hash differs. They preview and stage the installer in a temporary Documents folder, then import the installed module and the module extracted from the ZIP. They verify version, help-file presence, and that `Get-AwakeStatus -Quiet` returns a Boolean. The job summary reports the engine and the tested hashes. A separate runner process checks same-version replacement, side-by-side version preservation, an injected activation failure with real filesystem rollback, and profile preservation through uninstall. A native test verifies real Win32 acquisition and prior-state restoration. The acceptance summary records the Windows build and PowerShell version and labels injected versus native checks.
+- Both legs download by the same build artifact ID and fail if the manifest hash or either package hash differs. They preview and stage the installer in a temporary Documents folder, then import the installed module and the module extracted from the ZIP. They verify version, help-file presence, and that `Get-AwakeStatus -Quiet` returns a Boolean. The job summary reports the engine and the tested hashes. A separate runner process checks same-version replacement, side-by-side version preservation, an injected activation failure with real filesystem rollback, and profile preservation through uninstall. A native test verifies real Win32 acquisition and prior-state restoration. The acceptance summary records the Windows build and PowerShell version and labels injected decisions versus native checks. Test `-Confirm` interactively on each engine in a disposable Documents root before release; the approval fixtures do not exercise the console prompt UI.
 
 ### Stage 3: `publish` (`environment: release`, `contents: write`, `id-token: write`)
 - Runs only on a tag push after both matrix legs pass. Configure the `release` environment's required reviewers and deployment rules in GitHub; naming the environment in YAML does not configure reviewer approval.
@@ -72,7 +72,7 @@ Pushing a `v*` tag triggers `.github/workflows/release.yml`. The workflow builds
 
 ### Rehearse without publishing
 
-Once the workflow is on the default branch, use **Actions → PSAwake Release → Run workflow** and select the source ref and a release tag matching that ref's module version (for example, `v2.3.0-rc.1` for `2.3.0`). The input tag need not exist for a rehearsal. This runs `build` and both `verify` legs without invoking the signer or publishing. To exercise signing and publishing as well, push an unused prerelease tag after the rehearsal passes. If build artifacts have expired, a new workflow run must build and retest them.
+Once the workflow is on the default branch, use **Actions → PSAwake Release → Run workflow** and select the source ref and a release tag matching that ref's module version (for example, `v2.4.0-rc.1` for `2.4.0`). The input tag need not exist for a rehearsal. This runs `build` and both `verify` legs without invoking the signer or publishing. To exercise signing and publishing as well, push an unused prerelease tag after the rehearsal passes. Use the manual Sigstore check below for prereleases; the verified-install bootstrap accepts stable tags only. Use an isolated `-DocumentsRoot` to test a prerelease without replacing a stable module with the same numeric version. If build artifacts have expired, a new workflow run must build and retest them.
 
 ### Verify downloaded assets before running or extracting them
 

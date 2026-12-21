@@ -78,7 +78,7 @@ flowchart TB
 
 ## 2. Module Function Allocation (`PSAwake.psm1`)
 
-`PSAwake.psm1` contains **16 functions** (**12 private helpers** and **4 public functions**). Each function has a strict, non-overlapping responsibility:
+`PSAwake.psm1` contains **19 functions** (**15 private helpers** and **4 public functions**). Each function has a strict, non-overlapping responsibility:
 
 | Function | Visibility | Responsibility | Primary Reason for Extraction |
 |---|---|---|---|
@@ -97,6 +97,9 @@ flowchart TB
 | `Get-AwakeStatus` | **Public** | Combines top of the current thread's stack (`Get-AwakeThreadStack`) with `Invoke-Win32GetSystemExecutionState` to emit `PSAwake.Status` (or `[bool]` with `-Quiet`). | User-facing inspection API (`awakestatus`, `gawake`) and data source for `$PROFILE` prompt badge. |
 | `Start-Awake` | **Public** | Orchestrates timed (`Duration` / `Until`) or indefinite keep-alive loops with optional `Write-Progress`. | User-facing interactive timer cmdlet (`awake`). |
 | `Invoke-WithAwake` | **Public** | Executes a `ScriptBlock` or validated `FilePath` inside a scoped wake lock while preserving output, exceptions, and `$LASTEXITCODE`. | User-facing automation wrapper cmdlet (`iawake`). |
+| `Get-AwakeAgentPathKind` | Private | Checks file kinds and linked ancestors before export or cleanup. | Preserves paths outside the owned export set. |
+| `Get-AwakeAgentExportHash` | Private | Computes a SHA-256 marker bound to the original export path and body. | Separates unchanged generated files from edited or moved copies. |
+| `Test-AwakeManagedAgentFile` | Private | Validates the marker and exact content before cleanup. | Leaves older or unowned files unchanged. |
 | `Export-AwakeAgentSkills` | **Public** | Generates or cleans `AGENTS.md`, `CLAUDE.md`, and `.agents/skills/keep-alive/SKILL.md` using UTF-8 (no BOM) and LF line endings, returning `PSAwake.AgentSkillsExport` with `-PassThru`. | Consolidates AI agent bootstrapping templates into the module as a single source of truth. |
 
 ---

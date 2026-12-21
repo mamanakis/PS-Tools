@@ -143,7 +143,7 @@ Generate `AGENTS.md`, `CLAUDE.md`, and `.agents/skills/keep-alive/SKILL.md` in a
 # Preview removal of unchanged files created by PSAwake
 .\PSAwake.ps1 -ExportAgentSkills -Clean -WhatIf
 
-# Remove those files only; edited or unmarked files and directories stay in place
+# Remove unchanged marked files only; older unmarked exports are not adopted
 .\PSAwake.ps1 -ExportAgentSkills -Clean
 ```
 

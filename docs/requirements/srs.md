@@ -1,6 +1,6 @@
 # PSAwake — Software Requirements Specification
 
-**Version:** 2.3.0  
+**Version:** 2.4.0<br>
 **Module GUID:** `a4f8c9e2-7b31-4d9a-9c15-8e2f6b4019d3`  
 **Target Platform:** Windows (`$env:OS -eq 'Windows_NT'`)  
 **Supported Engines:** Windows PowerShell 5.1 (`Desktop`) and PowerShell 7+ (`Core`)  
@@ -99,12 +99,12 @@ This specification defines the functional, non-functional, interface, packaging,
   - `-Edition` (`All`, `Desktop`, `Core`)
   - `-Scope` (`CurrentUser`, `AllUsers` with elevation check)
   - `-DocumentsRoot` (sandbox override)
-  - `-AddPromptBadge` (idempotent `$PROFILE` wrapper using `# >>> PSAwake Prompt Indicator >>>` / `# <<< PSAwake Prompt Indicator <<<` markers, rendering the badge only when `IsSessionActive` is `$true` and preserving existing user profile lines)
+  - `-AddPromptBadge` (idempotent `$PROFILE` wrapper using `# >>> PSAwake Prompt Indicator >>>` / `# <<< PSAwake Prompt Indicator <<<` markers, rendering the badge only when `IsSessionActive` is `$true` and preserving supported profile encoding and bytes outside the managed block, with a backup on replacement; linked, signed, undecodable, or ambiguous profiles are not overwritten)
   - `-NoImport` (installs files without importing or calling `Get-AwakeStatus`)
   - `-Uninstall` (removes module directories and cleans only the managed `$PROFILE` block)
   - `-WhatIf` / `-Confirm` (`SupportsShouldProcess = $true`)
 - **FR-09.3:** Installed module files MUST be staged transactionally in a unique `.staging-*` directory as UTF-8 with BOM (CRLF), verified against their embedded SHA-256 hashes and `Test-ModuleManifest`, and then swapped into the final version path (with `.backup-*` rollback on failure).
-- **FR-09.4:** `Install-PSAwake.ps1` MUST execute its body inside an isolated `& { ... }` scriptblock so dot-sourcing or `irm ... | iex` never leaks internal variables (`$files`, `$targets`, `$moduleVersion`) or modifies caller `$ErrorActionPreference`.
+- **FR-09.4:** `Install-PSAwake.ps1` MUST execute its body inside an isolated `& { ... }` scriptblock so dot-sourcing does not leak internal variables (`$files`, `$targets`, `$moduleVersion`) or modifies caller `$ErrorActionPreference`.
 
 ### FR-10: Local Build & Quality Gate Orchestrator (`Invoke-Build.ps1`)
 - **FR-10.1:** `Invoke-Build.ps1` MUST support:
@@ -119,7 +119,7 @@ This specification defines the functional, non-functional, interface, packaging,
 ### FR-11: CI/CD & Automated GitHub Releases
 - **FR-11.1:** `.github\workflows\ci.yml` MUST trigger on push/PR to `main`/`master` and `workflow_dispatch` with `contents: read`, pinned actions, and shared build gates sourced from `PSAwake.BuildSettings.psd1`. It runs three jobs on `windows-latest`:
   1. `lint`: Non-mutating formatting check via `Invoke-Formatter`, manifest validation, and `PSScriptAnalyzer`.
-  2. `test`: Matrix across PowerShell 7 (`pwsh`) and Windows PowerShell 5.1 (`powershell`), enforcing `>= 85%` code coverage across `PSAwake.psm1`, `Build-PSAwakeInstaller.ps1`, and `Invoke-Build.ps1`, writing Markdown step summaries, and uploading NUnit + JaCoCo artifacts (14-day retention).
+  2. `test`: Matrix across PowerShell 7 (`pwsh`) and Windows PowerShell 5.1 (`powershell`), enforcing `>= 85%` code coverage across `PSAwake.psm1`, `Build-PSAwakeInstaller.ps1`, and `Invoke-Build.ps1`, and uploading NUnit + JaCoCo artifacts (14-day retention).
   3. `package`: Compile `dist\Install-PSAwake.ps1`, compute `.sha256`, smoke-test `-AddPromptBadge -WhatIf` and `-Edition Core`, and upload artifacts (30-day retention).
 - **FR-11.2:** `.github\workflows\release.yml` MUST run on `v*` tag pushes and support a verification-only manual rehearsal. It MUST use three stages:
   1. `build` (`contents: read`): Match the version in the release tag to `PSAwake.psd1`, package the installer and versioned ZIP once, and produce a checksum manifest and release notes. Preserve the build artifact ID and checksum-manifest SHA-256 as job outputs.
@@ -213,7 +213,14 @@ PS-Tools/
 │       └── release-process.md
 ├── en-US/
 │   └── about_PSAwake.help.txt
+├── tools/
+│   ├── check_docs_links.py
+│   ├── PSAwake.Release.Tests.ps1
+│   └── Test-StagedFormatting.ps1
 ├── AGENTS.md
+├── PACKAGE-README.md
+├── Install-PSAwakeVerified.ps1
+├── PSAwake.BuildSettings.psd1
 ├── PSAwake.ps1
 ├── Export-AwakeAgentSkills.ps1
 ├── PSAwake.psd1

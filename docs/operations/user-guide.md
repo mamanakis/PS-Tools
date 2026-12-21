@@ -1,6 +1,6 @@
 # PSAwake — User Guide & Command Reference
 
-This guide covers every exported cmdlet, parameter, Extended Type System (ETS) property, and common pipeline/automation pattern in **PSAwake v2.3.0**.
+This guide covers every exported cmdlet, parameter, Extended Type System (ETS) property, and common pipeline/automation pattern in **PSAwake v2.4.0**.
 
 - For installation, offline deployment, `AllSigned` signing, and `$PROFILE` setup, see [Installation & Deployment](installation-and-deployment.md).
 - For operational caveats and error resolution, see [Troubleshooting](troubleshooting.md).
@@ -110,7 +110,7 @@ if ((awakestatus).IsAnyAwake) {
 
 ### 1.4 `Export-AwakeAgentSkills`
 
-Cleanup uses a path-bound checksum footer added at export. Edited, moved, copied, and older unmarked files are left in place; remove old exports manually after review. Linked paths are not traversed.
+Cleanup uses a path-bound checksum footer added at export. Edited, moved, copied, and older unmarked files are left in place. When upgrading, use `-Clean -WhatIf` to preview owned files and review older unmarked exports manually. Do not expect `-Clean` to remove directory trees or automatically adopt pre-2.4 exports. Linked paths are not traversed.
 
 Exports AI agent configuration files (`AGENTS.md`, `CLAUDE.md`, and `.agents/skills/keep-alive/SKILL.md`) with UTF-8 (no BOM) and LF line endings.
 

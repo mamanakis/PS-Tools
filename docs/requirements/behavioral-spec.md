@@ -1,6 +1,6 @@
 # PSAwake — Language-Agnostic Behavioral Specification
 
-**Spec Version:** 2.3.0  
+**Spec Version:** 2.4.0<br>
 **Target OS:** Microsoft Windows (x86 / x64 / ARM64)  
 **Privilege Level:** Standard unprivileged user (no Administrator elevation required)
 

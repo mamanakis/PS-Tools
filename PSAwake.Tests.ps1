@@ -256,13 +256,14 @@ Describe '10. Module Manifest & Format.ps1xml Validation' {
             $manifest = Test-ModuleManifest -Path $script:manifestPath -ErrorAction Stop
 
             $manifest.Name                     | Should -Be 'PSAwake'
-            $manifest.Version                  | Should -Be ([version]'2.3.0')
             $manifest.RootModule               | Should -Be 'PSAwake.psm1'
             $manifest.ExportedFunctions.Keys   | Should -HaveCount 4
             $manifest.ExportedAliases.Keys     | Should -HaveCount 4
 
             # Verify rawpsd1 contains no '*' wildcards that degrade PowerShell auto-discovery
             $rawData = Read-ManifestHashtable -Path $script:manifestPath
+            $rawData.ModuleVersion | Should -Match '^\d+\.\d+\.\d+$'
+            $manifest.Version | Should -Be ([version]$rawData.ModuleVersion)
             $rawData.FunctionsToExport | Should -Not -Contain '*'
             $rawData.AliasesToExport   | Should -Not -Contain '*'
             $rawData.CmdletsToExport   | Should -BeNullOrEmpty
