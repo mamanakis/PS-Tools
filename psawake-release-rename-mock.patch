@@ -1,0 +1,36 @@
+diff --git a/tools/PSAwake.Release.Tests.ps1 b/tools/PSAwake.Release.Tests.ps1
+index 913eaf6..de797cd 100644
+--- a/tools/PSAwake.Release.Tests.ps1
++++ b/tools/PSAwake.Release.Tests.ps1
+@@ -20,7 +20,6 @@ param (
+ 
+ Describe 'Exact release installer acceptance' {
+     BeforeAll {
+-        $script:releaseRenameItem = Get-Command -Name 'Microsoft.PowerShell.Management\Rename-Item' -CommandType Cmdlet
+         # Parse the exact generated installer; inject approval decisions into its private worker.
+         $tokens = $null
+         $parseErrors = $null
+@@ -67,7 +66,10 @@ Describe 'Exact release installer acceptance' {
+         $manifest = Join-Path -Path $versionRoot -ChildPath 'PSAwake.psd1'
+         $before = (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash
+         # Pester 6 needs an explicit pass-through for the real backup and restoration moves.
+-        Mock -CommandName Rename-Item -MockWith { & $script:releaseRenameItem @PesterBoundParameters }
++        Mock -CommandName Rename-Item -MockWith {
++            $renameCmdlet = Get-Command -Name 'Microsoft.PowerShell.Management\Rename-Item' -CommandType Cmdlet
++            & $renameCmdlet @PesterBoundParameters
++        }
+         Mock -CommandName Rename-Item -ParameterFilter {
+             $LiteralPath -match '[\\/]\.staging-'
+         } -MockWith { throw 'PSAwake acceptance: simulated activation failure' }
+@@ -81,7 +83,10 @@ Describe 'Exact release installer acceptance' {
+     It 'Reports activation and rollback errors and preserves the recovery backup' {
+         & $InstallerPath @install
+         [System.IO.File]::WriteAllText((Join-Path -Path $versionRoot -ChildPath 'restore.txt'), 'original installation')
+-        Mock -CommandName Rename-Item -MockWith { & $script:releaseRenameItem @PesterBoundParameters }
++        Mock -CommandName Rename-Item -MockWith {
++            $renameCmdlet = Get-Command -Name 'Microsoft.PowerShell.Management\Rename-Item' -CommandType Cmdlet
++            & $renameCmdlet @PesterBoundParameters
++        }
+         Mock -CommandName Rename-Item -ParameterFilter {
+             $LiteralPath -match '[\\/]\.staging-'
+         } -MockWith { throw 'PSAwake acceptance: simulated activation failure' }
