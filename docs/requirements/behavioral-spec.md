@@ -1,10 +1,10 @@
 # PSAwake — Language-Agnostic Behavioral Specification
 
-**Spec Version:** 2.1.0  
+**Spec Version:** 2.2.0  
 **Target OS:** Microsoft Windows (x86 / x64 / ARM64)  
 **Privilege Level:** Standard unprivileged user (no Administrator elevation required)
 
-This specification defines the **exact runtime behavior, Win32 FFI contracts, state machine, time-parsing algorithms, CLI/stream semantics, and conformance test vectors** required to build a functionally identical implementation in **any language** (Rust, Go, C#, C++, Python, PowerShell, etc.).
+This specification defines the **exact runtime behavior, Win32 FFI contracts, state machine, time-parsing algorithms, CLI/stream semantics, and conformance test vectors** required to build a functionally identical implementation in **any language** (Rust, Go, C#, C++, Python, PowerShell, etc.). See [SRS](srs.md) for requirement IDs and [Traceability Matrix](../verification/traceability-matrix.md) for verification mapping.
 
 ---
 
@@ -55,16 +55,17 @@ Queries the OS-wide aggregate execution state across all processes without requi
 | **Bit Decoding** | `os_system_required = (out_flags & 0x01) != 0`<br>`os_display_required = (out_flags & 0x02) != 0`<br>`os_away_mode = (out_flags & 0x40) != 0` |
 | **Fallback** | If the call returns non-zero or is unavailable, all three OS status fields MUST be `null` / `None`. |
 
-### 1.3 Thread Affinity & Runtime Requirements (Critical for Rust / Go)
+### 1.3 Thread Affinity & Runtime Requirements (Critical for Rust / Go / Runspaces)
 
 `SetThreadExecutionState` is **per-OS-thread**. The lock is automatically revoked by Windows when the calling OS thread terminates, and restoring a lock from a *different* OS thread will fail to clear the original thread's lock.
 
 | Target Runtime | Required Implementation Strategy |
 |---|---|
+| **PowerShell Runspaces** | Key lock stacks per thread (`ConcurrentDictionary<int, Stack<Frame>>` keyed by `CurrentManagedThreadId`) so concurrent runspaces never collide or corrupt global LIFO order. |
 | **Go** | Call `runtime.LockOSThread()` before calling `SetThreadExecutionState` and `defer runtime.UnlockOSThread()` only *after* the final restore completes. |
 | **Rust (Async / Tokio)** | Do **not** call `SetThreadExecutionState` on work-stealing async worker threads. Pin the lock lifecycle to a dedicated `std::thread::spawn` (or main thread) controlled via channels, and release in a `Drop` guard. |
 | **C# / .NET** | Keep acquisition and restoration on the same thread (do not cross an `await` boundary without a single-threaded `SynchronizationContext`). |
-| **All Languages** | Register a console control handler (`SetConsoleCtrlHandler` / `signal.Notify` / `ctrlc`) so `Ctrl+C` (`SIGINT`) and `Ctrl+Break` always unwind and execute the restore step before process exit. |
+| **All Languages** | Register a console control handler (`SetConsoleCtrlHandler` / `signal.Notify` / `ctrlc`) or `finally` guard so `Ctrl+C` (`SIGINT`) always unwinds and executes the restore step. |
 
 ### 1.4 Non-Windows Platform Behavior
 
@@ -72,15 +73,15 @@ On any non-Windows OS, native interop initialization MUST fail fast with error c
 
 ---
 
-## 2. State Machine & Composable Lock Stack
+## 2. State Machine & Composable Per-Thread Lock Stacks
 
-To support nested operations on the same thread and coexist with pre-existing thread locks set by external code, the runtime MUST maintain a thread-local (or session-local) LIFO stack of lock frames.
+To support nested operations on the same thread, isolate concurrent threads/runspaces, and coexist with pre-existing thread locks set by external code, the runtime MUST maintain a thread-safe map of per-thread LIFO stacks (`stacks[thread_id]`).
 
 ### 2.1 Frame Data Model
 
 | Field | Type | Description |
 |---|---|---|
-| `id` | `UUID` | Unique frame identifier. |
+| `id` | `UUID` | Unique frame ownership token. |
 | `thread_id` | `int` | Managed/OS thread ID owning the lock. |
 | `previous_raw_state` | `uint32` | Exact Win32 mask returned by `SetThreadExecutionState` before this frame was applied. |
 | `effective_raw_state` | `uint32` | Active Win32 mask after bitwise-OR merging. |
@@ -92,38 +93,48 @@ To support nested operations on the same thread and coexist with pre-existing th
 
 ### 2.2 Acquisition Algorithm (`enter_awake_state`)
 
-1. Compute `requested_flags`:
+1. Let `tid = current_thread_id()`, `stack = get_or_create_thread_stack(tid)`.
+2. Compute `requested_flags`:
    - `0x80000003` if `display_on == true`
    - `0x80000001` if `display_on == false`
-2. If `stack` is **non-empty**:
+3. If `stack` is **non-empty**:
    - Let `parent = stack.peek()`.
    - Compute `effective_flags = parent.effective_raw_state | requested_flags` (prevents inner `SystemOnly` from downgrading an outer `DisplayRequired` lock).
    - Call `prev = SetThreadExecutionState(effective_flags)`.
    - If `prev == 0`, fail immediately with `SetExecutionStateFailed`.
-   - Push frame (`previous_raw_state = prev`, `effective_raw_state = effective_flags`).
-3. If `stack` is **empty**:
+   - Push frame (`id = new_uuid()`, `thread_id = tid`, `previous_raw_state = prev`, `effective_raw_state = effective_flags`) and return the frame token.
+4. If `stack` is **empty**:
    - Call `prev = SetThreadExecutionState(requested_flags)`.
    - If `prev == 0`, fail immediately with `SetExecutionStateFailed`.
    - Compute `merged_flags = prev | requested_flags`.
    - If `merged_flags != requested_flags` (an external caller already held a stronger flag such as `0x80000002` on this thread):
      - Call `second = SetThreadExecutionState(merged_flags)`.
-     - If `second == 0`, fail immediately with `MergeExecutionStateFailed`.
+     - If `second == 0`:
+       - Attempt best-effort rollback: `SetThreadExecutionState(prev)` (ignore return value).
+       - Fail immediately with `MergeExecutionStateFailed`.
      - Set `effective_flags = merged_flags`.
    - Else:
      - Set `effective_flags = requested_flags`.
-   - Push frame (`previous_raw_state = prev`, `effective_raw_state = effective_flags`).
+   - Push frame (`id = new_uuid()`, `thread_id = tid`, `previous_raw_state = prev`, `effective_raw_state = effective_flags`) and return the frame token.
 
-### 2.3 Release Algorithm (`exit_awake_state`)
+### 2.3 Release Algorithm (`exit_awake_state(frame)`)
 
-1. If `stack` is empty, return immediately (no-op).
-2. `frame = stack.pop()`.
-3. Call `res = SetThreadExecutionState(frame.previous_raw_state)`.
-4. If `res == 0`, emit a non-fatal diagnostic error (`RestoreExecutionStateFailed`).
-5. **Exception Isolation Rule:** When called from a `finally` / `defer` / `Drop` block while unwinding a workload error, a restoration failure MUST NEVER overwrite or suppress the primary workload error.
+1. Let `tid = current_thread_id()`.
+2. If `frame != null`:
+   - If `frame.thread_id != tid`, fail immediately with `CrossThreadAwakeExit`.
+   - Let `stack = get_thread_stack(tid)`.
+   - If `stack == null || stack.is_empty() || stack.peek().id != frame.id`, fail immediately with `InvalidAwakeFrameOwnership`.
+3. Else:
+   - Let `stack = get_thread_stack(tid)`.
+   - If `stack == null || stack.is_empty()`, return immediately (no-op).
+4. `popped = stack.pop()`. (If `stack.is_empty()`, optionally remove `tid` from the thread map.)
+5. Call `res = SetThreadExecutionState(popped.previous_raw_state)`.
+6. If `res == 0`, emit a non-fatal diagnostic error (`RestoreExecutionStateFailed`).
+7. **Exception Isolation Rule:** When called from a `finally` / `defer` / `Drop` block while unwinding a workload error, a restoration failure MUST NEVER overwrite or suppress the primary workload error.
 
 ### 2.4 Shutdown / Unload Cleanup
 
-On module unload or graceful process teardown, if `stack` is non-empty, unwind to the bottom-most frame's `previous_raw_state`, invoke `SetThreadExecutionState(baseline)` best-effort, and clear `stack`.
+On module unload or graceful thread teardown, inspect **only the executing thread's** `stack` (`stacks[current_thread_id()]`). If non-empty, unwind to the bottom-most frame's `previous_raw_state`, invoke `SetThreadExecutionState(baseline)` best-effort, and remove that thread's stack entry.
 
 ---
 
@@ -147,7 +158,7 @@ On module unload or graceful process teardown, if `stack` is non-empty, unwind t
 - Acquire the Win32 execution state **exactly once** before entering the sleep loop (never poll `SetThreadExecutionState` inside the loop).
 - For timed runs, compute `target_end_time` as an unambiguous instant (`DateTimeOffset` / UTC-anchored timestamp) so countdown duration remains exact across DST fall-back clock jumps.
 - Sleep in short intervals (e.g., `<= 1s`), updating progress (unless `no_progress`) until `now >= target_end_time`.
-- Always call `exit_awake_state` in a `finally` / `defer` / `Drop` block.
+- Always call `exit_awake_state(frame)` in a `finally` / `defer` / `Drop` block.
 
 ### 3.2 Scoped Workload Execution (`Invoke-WithAwake` / `exec`)
 
@@ -170,7 +181,7 @@ On module unload or graceful process teardown, if `stack` is non-empty, unwind t
 
 ### 3.3 Status Inspection (`Get-AwakeStatus` / `status`)
 
-Returns a structured status record (or boolean `is_session_active` when `quiet == true`).
+Returns a structured status record for the calling thread (or boolean `is_session_active` when `quiet == true`—note that `quiet` reflects only the calling session/thread lock, not external OS processes).
 
 #### Base Fields (12)
 
@@ -214,8 +225,8 @@ All parsing MUST be deterministic across locales/cultures (using invariant/Grego
    - Return `instant`.
 2. **Time-Only String** (e.g., `"17:00"`, `"21:30"`, `"17:00:00"`, `"5:30 PM"`, `"00:00"`):
    - Extract wall-clock `(hour, minute, second)`. Reject out-of-range values (`hour > 23`, `"13:30 PM"`, etc.) with `InvalidUntilFormat`.
-   - Anchor to `now.date` in `tz`.
-   - If the resulting local wall-clock instant is `<= now`, add **1 calendar day** (preserving the wall-clock hour across DST transitions, leap years, and Dec 31 -> Jan 1).
+   - Convert `now` into `tz` (`now_in_tz = convert_time(now, tz)`) and anchor to `now_in_tz.date` (NOT raw `now.date`, which could differ across UTC/local midnight boundaries).
+   - If the resulting wall-clock instant in `tz` is `<= now`, add **1 calendar day** (preserving the wall-clock hour across DST transitions, leap years, and Dec 31 -> Jan 1).
    - If `tz.is_invalid_time(candidate)` (spring-forward DST gap), throw `InvalidDstUntilTime`.
    - Return `DateTimeOffset` with the timezone offset valid for that candidate date.
 3. **Full Local Date/Time** (no explicit offset, e.g., `"2027-02-01 17:00"`):
@@ -245,7 +256,9 @@ All parsing MUST be deterministic across locales/cultures (using invariant/Grego
 | `PastUntilTimestamp` | Fatal | Full date/time or ISO-8601 `until` is `<= now` |
 | `InvalidDstUntilTime` | Fatal | Local `until` falls inside a DST spring-forward non-existent gap |
 | `SetExecutionStateFailed` | Fatal | `SetThreadExecutionState` returns `0` during acquisition |
-| `MergeExecutionStateFailed` | Fatal | `SetThreadExecutionState` returns `0` during external-flag merge |
+| `MergeExecutionStateFailed` | Fatal | `SetThreadExecutionState` returns `0` during external-flag merge (after best-effort rollback to `previous_raw_state`) |
+| `CrossThreadAwakeExit` | Fatal | `exit_awake_state` called from a thread other than `frame.thread_id` |
+| `InvalidAwakeFrameOwnership` | Fatal | `exit_awake_state` called with a frame token that is not at the top of the current thread's stack |
 | `RestoreExecutionStateFailed` | Non-Fatal | `SetThreadExecutionState` returns `0` during release |
 
 ---
@@ -254,13 +267,16 @@ All parsing MUST be deterministic across locales/cultures (using invariant/Grego
 
 Any conforming reimplementation (Rust, Go, C#, etc.) MUST pass all vectors below using mocked Win32 FFI and an injectable clock/timezone.
 
-### 6.1 Win32 State & Nesting Vectors
+### 6.1 Win32 State, Ownership & Nesting Vectors
 
-| Case | Initial Thread State | Action | Expected `SetThreadExecutionState` Call Sequence |
+| Case | Initial Thread State | Action | Expected `SetThreadExecutionState` Call Sequence / Outcome |
 |---|---|---|---|
 | **Single timed `-DisplayOn`** | `0x80000001` | `start --seconds 2 --display-on` | `[0x80000003, 0x80000001]` (exactly 2 calls) |
 | **Nested outer Display + inner System** | `0x80000000` | Outer `exec --display-on` -> Inner `exec` | `[0x80000003, 0x80000003, 0x80000003, 0x80000000]` |
 | **External pre-existing Display lock** | `0x80000002` | `exec` (SystemOnly) | `[0x80000001, 0x80000003, 0x80000002]` (3 calls: attempt, merge, restore) |
+| **External merge fails (`0` on 2nd call)** | `0x80000002` | `exec` (SystemOnly), 2nd call returns `0` | `[0x80000001, 0x80000003, 0x80000002]` + throws `MergeExecutionStateFailed` |
+| **Cross-thread frame exit** | Any | Thread B calls `exit_awake_state(frame_from_A)` | `[]` (0 calls) + throws `CrossThreadAwakeExit` |
+| **Non-top / orphan frame exit** | Any | Thread A calls `exit_awake_state(orphan_frame)` | `[]` (0 calls) + throws `InvalidAwakeFrameOwnership` |
 | **Dry-run (`--dry-run` / `-WhatIf`)** | Any | `start --minutes 30 --dry-run` | `[]` (0 calls; interop not initialized) |
 | **Workload error + restore returns `0`** | `0x80000000` | `exec` throws `"Primary Failure"`, restore fails | Caller receives `"Primary Failure"` (not masked) |
 
@@ -270,6 +286,7 @@ Any conforming reimplementation (Rust, Go, C#, etc.) MUST pass all vectors below
 |---|---|---|---|
 | `2026-12-13T18:00:00-07:00` | UTC-7 | `"17:00"` | `2026-12-14T17:00:00-07:00` |
 | `2026-12-13T18:00:00-07:00` | UTC-7 | `"21:30"` | `2026-12-13T21:30:00-07:00` |
+| `2026-12-14T02:00:00Z` | Mountain Standard Time (`-07:00`) | `"21:00"` | `2026-12-13T21:00:00-07:00` (anchors to MST local date Dec 13) |
 | `2026-12-13T23:59:59.950+00:00` | UTC | `"00:00"` | `2026-12-14T00:00:00+00:00` (+50ms) |
 | `2026-12-14T00:00:00.000+00:00` | UTC | `"00:00"` | `2026-12-15T00:00:00+00:00` (+24h) |
 | `2026-12-31T23:45:00-07:00` | UTC-7 | `"00:15"` | `2027-01-01T00:15:00-07:00` |

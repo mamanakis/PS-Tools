@@ -1,0 +1,73 @@
+# PSAwake — Verification & Test Strategy
+
+This document defines the verification architecture, mock isolation model, static analysis policy, dual-edition CI matrix, and code coverage enforcement used to verify **PSAwake** against the [Software Requirements Specification](../requirements/srs.md) and [Behavioral Specification](../requirements/behavioral-spec.md).
+
+---
+
+## 1. Verification Objectives & Principles
+
+1. **Zero Host Side Effects:** Unit and integration tests MUST NEVER alter the developer workstation or CI runner's real Windows power execution state, modify real `$PROFILE` files, or write outside Pester's `$TestDrive`.
+2. **Deterministic Clock & Timezone Testing:** Tests MUST NOT rely on wall-clock `Start-Sleep` delays or assume a specific runner timezone/locale. All countdowns, rollovers, DST transitions, and culture checks execute in milliseconds via injectable clocks and explicit `[System.TimeZoneInfo]` instances.
+3. **Dual-Edition Engine Parity (`NFR-01`):** Every test and coverage threshold runs identically on **PowerShell 7+ (`Core`)** and **Windows PowerShell 5.1 (`Desktop`)**.
+4. **Defense-in-Depth Quality Gates:** Every change passes formatting verification, manifest/XML validation, 46-rule static analysis, unit/integration testing, `>= 85%` code coverage, and sandboxed installer smoke testing.
+
+---
+
+## 2. Test Levels & Scope
+
+| Level | Target Artifacts | Mechanism | Gate Owner |
+|---|---|---|---|
+| **Static & Schema Verification** | `PSAwake.psd1`, `PSAwake.Types.ps1xml`, `PSAwake.Format.ps1xml`, all `.ps1`/`.psm1` | `Invoke-Formatter`, `Test-ModuleManifest`, `[xml]` parsing, and `PSScriptAnalyzer` (46 rules in `PSScriptAnalyzerSettings.psd1`) | `Invoke-Build.ps1` Gates 1–2, `ci.yml` (`lint`), `release.yml` (`verify`) |
+| **Unit & Mocked Behavioral Tests** | `PSAwake.psm1` (all 14 functions), ETS `.Types.ps1xml`, `.Format.ps1xml` | Pester 5+/6+ (`PSAwake.Tests.ps1` `Describe` 1–10, 12–13) using module mock seams and `InModuleScope` | `Invoke-Build.ps1` Gate 3, `ci.yml` (`test`), `release.yml` (`verify`) |
+| **Sandboxed Packaging & Build Integration** | `Build-PSAwakeInstaller.ps1`, generated `Install-PSAwake.ps1`, `Invoke-Build.ps1` | Pester `$TestDrive` sandboxes (`Describe` 11 & 14) testing compilation, SHA-256/BOM checks, `-WhatIf`, `-AddPromptBadge`, `-NoImport`, `-Uninstall`, `irm \| iex` scope isolation, and build-gate orchestration | `Invoke-Build.ps1` Gates 3–4, `ci.yml` (`test`, `package`) |
+| **Release & Artifact Smoke Tests** | `dist\Install-PSAwake.ps1`, `PSAwake-<tag>.zip`, `SHA256SUMS.txt` | Live runner execution of `Install-PSAwake.ps1 -AddPromptBadge -WhatIf` and `-Edition Core` plus SemVer tag/manifest parity | `ci.yml` (`package`), `release.yml` (`verify`, `publish`) |
+
+---
+
+## 3. Mock Seam & Isolation Architecture
+
+Because Pester cannot mock static .NET methods (`[AwakeInterop.PowerManagement]::SetThreadExecutionState` or `[datetimeoffset]::Now`), `PSAwake.psm1` exposes thin private PowerShell functions specifically for Pester interception (detailed in [Detailed Design](../architecture/detailed-design.md)):
+
+| Mock Seam / Injection Point | Verified Behaviors |
+|---|---|
+| `Initialize-AwakeInterop` | Proves `-WhatIf` performs zero native C# `Add-Type` compilation. |
+| `Invoke-Win32SetExecutionState` | Records exact `uint32` flag call sequences (`0x80000001`, `0x80000003`, `0x80000000`), simulates external pre-existing thread locks (`0x80000002`), and injects `[uint32]0` return codes for acquisition, merge rollback, and cleanup error isolation. |
+| `Invoke-Win32GetSystemExecutionState` | Simulates OS-wide wake bitmasks and `$null` fallback paths without depending on other processes running on the test host. |
+| `Get-AwakeNow` + `Start-Sleep` | Advances simulated time instantaneously across multi-second timers and DST fall-back clock jumps (`01:30 MDT -> 01:00 MST -> 01:30 MST`). |
+| `Resolve-AwakeUntil -Now -TimeZone` | Tests UTC-7, UTC+0, UTC+5:30, UTC+14, cross-date UTC/MST boundaries, leap years, and `Mountain Standard Time` spring-forward gaps deterministically. |
+| `$TestDrive\SandboxRepo` (Dummy `PSAwake.Tests.ps1`) | Prevents infinite Pester recursion when `Describe 14` invokes `Invoke-Build.ps1` from inside `PSAwake.Tests.ps1`. |
+| Multi-Runspace Thread Synchronization | Uses `[runspacefactory]::CreateRunspace()` and `ManualResetEventSlim` barriers in `Describe 12` to verify per-thread stack isolation when concurrent runspaces exit out of global LIFO order. |
+
+---
+
+## 4. Code Coverage Policy (`NFR-05`)
+
+- **Minimum Threshold:** `>= 85%` combined command coverage across:
+  1. `PSAwake.psm1`
+  2. `Build-PSAwakeInstaller.ps1`
+  3. `Invoke-Build.ps1`
+- **Tooling:** Pester 5+/6+ (`Pester 6.3.0` pinned in CI/CD), emitting JaCoCo XML (`coverage-local.xml` locally; `coverage-pwsh7.xml` and `coverage-winps51.xml` in CI).
+- **Expected Uncovered Lines:** Only the thin 1-line P/Invoke pass-through bodies inside `Invoke-Win32SetExecutionState` and `Invoke-Win32GetSystemExecutionState` (when mocked) or defensive OS guard branches (`$env:OS -ne 'Windows_NT'`) remain intentionally unexecuted on Windows runners.
+
+---
+
+## 5. Running Verification Locally
+
+```powershell
+# Run all 4 gates (Manifest/XML, PSScriptAnalyzer, Pester, Offline Installer)
+.\Invoke-Build.ps1
+
+# Auto-normalize encodings and formatting before running gates
+.\Invoke-Build.ps1 -FixEncoding -Format
+
+# Enforce >= 85% code coverage and inspect any uncovered commands
+.\Invoke-Build.ps1 -Coverage -ShowMissed -Verbosity Normal
+```
+
+---
+
+## Related Documents
+
+- [Requirements Traceability Matrix (RTM)](traceability-matrix.md)
+- [Detailed Design & Testability Rationale](../architecture/detailed-design.md)
+- [Coding Standards](../governance/coding-standards.md)

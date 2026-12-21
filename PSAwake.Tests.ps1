@@ -499,10 +499,10 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
 
         It 'Throws when module script contains invalid PowerShell syntax' {
             $badSyntaxSrc = Join-Path $TestDrive 'BadSyntaxSource'
-            New-Item -Path $badSyntaxSrc -ItemType Directory -Force | Out-Null
+            New-Item -Path (Join-Path $badSyntaxSrc 'en-US') -ItemType Directory -Force | Out-Null
 
-            foreach ($reqFile in @('PSAwake.psd1', 'PSAwake.Types.ps1xml', 'PSAwake.Format.ps1xml')) {
-                Copy-Item -LiteralPath (Join-Path $PSScriptRoot $reqFile) -Destination $badSyntaxSrc -Force
+            foreach ($reqFile in @('PSAwake.psd1', 'PSAwake.Types.ps1xml', 'PSAwake.Format.ps1xml', 'en-US\about_PSAwake.help.txt')) {
+                Copy-Item -LiteralPath (Join-Path $PSScriptRoot $reqFile) -Destination (Join-Path $badSyntaxSrc $reqFile) -Force
             }
             Set-Content -LiteralPath (Join-Path $badSyntaxSrc 'PSAwake.psm1') -Value 'function Broken-Syntax { if ($true) {'
 
@@ -541,7 +541,7 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
                 $m = Test-ModuleManifest -Path (Join-Path $dir 'PSAwake.psd1') -ErrorAction Stop
                 $m.Version.ToString() | Should -Be $ver
 
-                foreach ($f in @('PSAwake.psd1', 'PSAwake.psm1', 'PSAwake.Types.ps1xml', 'PSAwake.Format.ps1xml')) {
+                foreach ($f in @('PSAwake.psd1', 'PSAwake.psm1', 'PSAwake.Types.ps1xml', 'PSAwake.Format.ps1xml', 'en-US\about_PSAwake.help.txt')) {
                     $b = [System.IO.File]::ReadAllBytes((Join-Path $dir $f))
                     $b[0..2] | Should -Be @(0xEF, 0xBB, 0xBF)
                 }
@@ -1267,7 +1267,6 @@ Describe '14. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
             'PSAwake.Format.ps1xml',
             'PSScriptAnalyzerSettings.psd1',
             'Build-PSAwakeInstaller.ps1',
-            'Invoke-Build.ps1',
             'README.md',
             'CHANGELOG.md'
         )
@@ -1276,6 +1275,10 @@ Describe '14. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
             if (Test-Path -LiteralPath $src -PathType Leaf) {
                 Copy-Item -LiteralPath $src -Destination $script:sandboxBuildDir -Force
             }
+        }
+        $srcEnUs = Join-Path $PSScriptRoot 'en-US'
+        if (Test-Path -LiteralPath $srcEnUs -PathType Container) {
+            Copy-Item -LiteralPath $srcEnUs -Destination $script:sandboxBuildDir -Recurse -Force
         }
 
         $dummyTests = @(
@@ -1347,6 +1350,8 @@ Describe '14. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
     }
 
     It 'Runs -Coverage -MinCoverage 10 -ShowMissed -PassThru against sandbox workspace' {
+        Remove-Item -LiteralPath (Join-Path -Path $script:sandboxBuildDir -ChildPath 'Build-PSAwakeInstaller.ps1') -Force -ErrorAction SilentlyContinue
+
         $buildResult = & $script:invokeBuildPath `
             -WorkspacePath $script:sandboxBuildDir `
             -SkipPackage `

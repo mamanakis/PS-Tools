@@ -1,0 +1,61 @@
+# PSAwake — Troubleshooting & Operational Caveats
+
+This runbook explains Windows Power Management boundaries, common error identifiers, and diagnostic steps when operating **PSAwake**.
+
+---
+
+## 1. Windows Power Policy & Hardware Boundaries
+
+| Symptom | Root Cause | Resolution / Expected Behavior |
+|---|---|---|
+| **Corporate PC still shows the Windows lock screen after 10–15 minutes** | Domain/STIG Group Policy (`Interactive logon: Machine inactivity limit`) monitors physical HID (keyboard/mouse) input separately from `SetThreadExecutionState`. | **Expected Windows security boundary.** By design, `PSAwake` never injects fake keystrokes (`SendKeys`) to bypass security policies. Even when the lock screen engages, Windows keeps the underlying session awake and your background build, backup, or script continues running uninterrupted. |
+| **Laptop sleeps when closing the lid or pressing the power button** | `SetThreadExecutionState` inhibits *idle* sleep and display timers only; it does not override explicit hardware actions or manual sleep commands. | If clamshell operation is required, configure *"Choose what closing the lid does"* to **Do nothing** (on AC power) in Windows Power Options. |
+| **Laptop hibernates on critical battery** | Windows Critical Battery Action overrides thread execution requests to prevent data loss. | Connect AC power during long unattended workloads. |
+| **Wake lock releases immediately when running an installer `.exe`** | Many GUI setup bootstrappers spawn a detached child process and exit the parent launcher immediately. | Wrap the launcher with `Start-Process -Wait` inside `Invoke-WithAwake`:<br>`iawake -DisplayOn { Start-Process .\setup.exe -Wait }` |
+
+---
+
+## 2. Verifying OS-Level Wake Requests
+
+### Inside PowerShell (Unprivileged)
+Run `Get-AwakeStatus` (`awakestatus`) in the same session or another terminal:
+
+```powershell
+# Inspect current session + OS-wide flags
+Get-AwakeStatus | Format-List
+
+# Check whether any process on the system is holding a wake request
+(Get-AwakeStatus).IsAnyAwake
+```
+
+- `IsSessionActive` reflects the calling PowerShell thread's lock stack.
+- `OSSystemRequired` and `OSDisplayRequired` query `powrprof.dll!CallNtPowerInformation` across **all** running processes and terminals without requiring Administrator rights.
+
+### Using Windows `powercfg` (Elevated Administrator Prompt)
+To inspect the exact process executable and kernel caller holding wake locks across Windows, open an **Administrator** terminal while `Start-Awake` or `Invoke-WithAwake` is active and run:
+
+```cmd
+powercfg /requests
+```
+
+Your `pwsh.exe` or `powershell.exe` process will be listed under `SYSTEM:` (and `DISPLAY:` when `-DisplayOn` is used).
+
+---
+
+## 3. Common Error Reference (`FullyQualifiedErrorId`)
+
+| Error ID | Cause | How to Fix |
+|---|---|---|
+| `PastUntilTimestamp` | A full date/time or ISO-8601 `-Until` value (e.g., `'2026-01-01 17:00'` or `'2026-12-14T00:30:00Z'`) is in the past. Full timestamps never auto-roll to tomorrow. | Supply a future date/time, or pass a time-only string (e.g., `awake -Until '17:00'`) if you want automatic next-day rollover. |
+| `InvalidDstUntilTime` | Requested local `-Until` clock time falls inside a non-existent Daylight Saving Time spring-forward gap (e.g., `02:30` on the March transition morning). | Choose a valid local wall-clock time (such as `'03:00'`) or pass an unambiguous ISO-8601 UTC/offset timestamp (`'2026-03-08T09:30:00Z'`). |
+| `InvalidUntilFormat` | `-Until` string could not be parsed, contained an invalid calendar date (e.g., `2026-02-29`), or used an out-of-range clock (`25:00`, `13:30 PM`). | Use `HH:mm`, `HH:mm:ss`, `h:mm tt`, `yyyy-MM-dd HH:mm[:ss]`, or ISO-8601 (`yyyy-MM-ddTHH:mm:ssZ` / `±HH:mm`). |
+| `PlatformNotSupported` | Command was invoked on Linux or macOS (`$env:OS -ne 'Windows_NT'`). | `PSAwake` targets Windows Win32 APIs; on macOS use built-in `caffeinate`, and on Linux use `systemd-inhibit`. |
+| `Unsupported file extension` (`Invoke-WithAwake -FilePath`) | `-FilePath` pointed to a non-executable document (e.g., `.txt`, `.md`) or directory. | Pass an existing `.ps1`, `.cmd`, `.bat`, `.exe`, or `.com` file, or invoke arbitrary PowerShell commands inside a `{ ScriptBlock }`. |
+
+---
+
+## Related Documents
+
+- [User Guide & Command Reference](user-guide.md)
+- [Installation & Deployment Guide](installation-and-deployment.md)
+- [Support (`SUPPORT.md`)](../../SUPPORT.md)

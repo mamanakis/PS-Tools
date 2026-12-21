@@ -1,0 +1,101 @@
+# PSAwake — Detailed Design & Testability Rationale
+
+This document explains *how* `PSAwake` is structured internally, *why* each function and file exists, *why* specific functions were carved out as Pester mock seams, and how key engineering trade-offs map to Architecture Decision Records (`adr/`).
+
+---
+
+## 1. Core Design Philosophy
+
+1. **Native Win32 API over Synthetic Input ([ADR-001](adr/ADR-001-win32-interop-over-synthetic-input.md)):** Using `kernel32.dll!SetThreadExecutionState` and `powrprof.dll!CallNtPowerInformation` communicates intent directly to the Windows Power Manager without interfering with foreground windows, RDP sessions, or endpoint detection and response (EDR) agents.
+2. **Inline C# (`Add-Type`) over Precompiled Binaries ([ADR-001](adr/ADR-001-win32-interop-over-synthetic-input.md)):** Keeping the P/Invoke definitions inline inside `Initialize-AwakeInterop` preserves a 100% text-based, auditable, zero-binary repository that runs identically on Windows PowerShell 5.1 (`.NET Framework 4.x`) and PowerShell 7+ (`.NET 6/8+`) without shipping architecture-specific DLLs.
+3. **Single-Call Acquisition & Per-Thread Ownership ([ADR-002](adr/ADR-002-thread-local-lock-stacks.md)):** `ES_CONTINUOUS` (`0x80000000`) holds the execution state until explicitly cleared or until the OS thread exits. Acquiring once, tracking frames on per-thread LIFO stacks (`$script:AwakeStacks`), and restoring once in `finally` avoids kernel transition spam and prevents cross-runspace interference.
+4. **Defensive Separation of Concerns:** Time parsing, duration formatting, path validation, OS interop, per-thread stack management, and user-facing cmdlets are decomposed into small, single-purpose functions so every branch can be deterministically verified in Pester without waiting on real clocks or mutating the host OS.
+
+---
+
+## 2. Module Function Allocation (`PSAwake.psm1`)
+
+`PSAwake.psm1` contains **14 functions** (**11 private helpers** and **3 public cmdlets**). Each function has a strict, non-overlapping responsibility:
+
+| Function | Visibility | Responsibility | Primary Reason for Extraction |
+|---|---|---|---|
+| `Initialize-AwakeInterop` | Private | Validates `$env:OS -eq 'Windows_NT'` and lazily compiles `AwakeInterop.PowerManagement` via `Add-Type`. | Defers `Add-Type` compilation until needed; allows `-WhatIf` tests to assert zero native interop loading. |
+| `Invoke-Win32SetExecutionState` | Private | Thin wrapper calling `[AwakeInterop.PowerManagement]::SetThreadExecutionState($RawFlags)`. | **Pester mock seam** for recording exact `uint32` bitmasks, simulating external flags, and injecting `0` failures. |
+| `Invoke-Win32GetSystemExecutionState` | Private | Thin wrapper calling `powrprof.dll!CallNtPowerInformation(SystemExecutionState)`. | **Pester mock seam** for testing OS-wide wake flags and `$null` fallback paths deterministically. |
+| `Get-AwakeNow` | Private | Returns `[datetimeoffset]::Now`. | **Pester mock seam** for deterministic countdowns and DST fall-back clock-jump simulation. |
+| `Format-AwakeDuration` | Private | Formats `[timespan]` as `hh:mm:ss` or `{d}d hh:mm:ss` (with optional `.ff`) using `InvariantCulture`. | Pure function eliminating 24-hour modulo wrap bugs; directly unit-testable via `InModuleScope`. |
+| `Resolve-AwakeUntil` | Private | Parses `-Until` strings (time-only, local full date/time, ISO-8601 `Z`/`±HH:mm`) into `[datetimeoffset]`. | Pure dependency-injected parser (`-Now`, `-TimeZone`) isolating timezone, cross-date, DST gap, leap-year, and culture edge cases. |
+| `Resolve-AwakeFilePath` | Private | Validates `-FilePath` exists, is not a directory, and matches allowed extensions (`.ps1`, `.cmd`, `.bat`, `.exe`, `.com`). | Centralizes strict pre-flight validation before acquiring any Win32 wake lock. |
+| `Write-AwakeInfo` | Private | Emits Stream 6 (`Write-Information`) records respecting `-Quiet` and caller `InformationAction`. | Ensures consistent, non-polluting status output and eliminates `Write-Host` across the module. |
+| `Get-AwakeThreadStack` | Private | Retrieves (or lazily creates with `-Create`) the current thread's `Stack[object]` inside `$script:AwakeStacks` keyed by `CurrentManagedThreadId`. | Centralizes thread-local stack lookup/creation for concurrent runspace safety ([ADR-002](adr/ADR-002-thread-local-lock-stacks.md)) and `InModuleScope` inspection. |
+| `Enter-AwakeState` | Private | Computes effective merged flags, calls Win32 set (with external-flag merge and rollback on merge failure if thread stack empty), and pushes a token frame onto the thread stack. | Single source of truth for composable nesting and external thread-state preservation. |
+| `Exit-AwakeState` | Private | Verifies thread (`CrossThreadAwakeExit`) and top-frame (`InvalidAwakeFrameOwnership`) ownership, pops the frame from the thread stack, removes empty thread entries, and restores `PreviousRawState`. | Isolates cleanup and ownership enforcement so `finally` blocks in `Start-Awake` and `Invoke-WithAwake` behave identically. |
+| `Get-AwakeStatus` | **Public** | Combines top of the current thread's stack (`Get-AwakeThreadStack`) with `Invoke-Win32GetSystemExecutionState` to emit `PSAwake.Status` (or `[bool]` with `-Quiet`). | User-facing inspection API (`awakestatus`, `gawake`) and data source for `$PROFILE` prompt badge. |
+| `Start-Awake` | **Public** | Orchestrates timed (`Duration` / `Until`) or indefinite keep-alive loops with optional `Write-Progress`. | User-facing interactive timer cmdlet (`awake`). |
+| `Invoke-WithAwake` | **Public** | Executes a `ScriptBlock` or validated `FilePath` inside a scoped wake lock while preserving output, exceptions, and `$LASTEXITCODE`. | User-facing automation wrapper cmdlet (`iawake`). |
+
+---
+
+## 3. Why Functions Were Allocated for Pester (Mock Seams & Isolation Strategy)
+
+PowerShell/Pester cannot mock static .NET methods (`[AwakeInterop.PowerManagement]::SetThreadExecutionState(...)`) or `[datetimeoffset]::Now` directly. Without deliberate seams, unit tests would either mutate the real OS power state, sleep for real seconds/hours, or depend on the CI runner's local timezone.
+
+Each private seam was designed specifically to unlock deterministic Pester testing:
+
+### 3.1 Win32 Interop Seams (`Initialize-AwakeInterop`, `Invoke-Win32SetExecutionState`, `Invoke-Win32GetSystemExecutionState`)
+- **Why separated:** Wrapping each P/Invoke call in its own PowerShell function lets Pester's `Mock -ModuleName PSAwake` intercept calls cleanly.
+- **What it enables in Pester:**
+  - Proving `-WhatIf` invokes `Initialize-AwakeInterop` and `Invoke-Win32SetExecutionState` **0 times**.
+  - Capturing the exact sequence of `uint32` bitmasks (`0x80000001`, `0x80000003`, `0x80000000`) to prove single-call acquisition (no loop spam) and exact restoration.
+  - Simulating a pre-existing non-PSAwake thread state (`0x80000002`) to verify the 3-call merge sequence (`0x80000001` -> `0x80000003` -> restore `0x80000002`), as well as best-effort rollback when the merge call returns `0`.
+  - Returning `[uint32]0` on acquisition, merge, or restoration to test `SetExecutionStateFailed`, `MergeExecutionStateFailed`, and `RestoreExecutionStateFailed` (including proving `Exit-AwakeState` failure never masks a workload exception under `$ErrorActionPreference = 'Stop'`).
+  - Returning `$null` from `Invoke-Win32GetSystemExecutionState` to verify graceful degradation of OS-wide status properties.
+
+### 3.2 Clock & Timezone Seams (`Get-AwakeNow`, `Resolve-AwakeUntil -Now -TimeZone`)
+- **Why separated:** `Start-Awake` reads time exclusively through `Get-AwakeNow`, and `Resolve-AwakeUntil` accepts optional `-Now [datetimeoffset]` and `-TimeZone [TimeZoneInfo]` parameters (defaulting to current time/zone in production).
+- **What it enables in Pester:**
+  - Mocking `Get-AwakeNow` and `Start-Sleep` lets timed countdown tests complete in milliseconds while exercising `Write-Progress`, `-Until`, and DST fall-back tick sequences (`01:30 MDT -> 01:00 MST -> 01:30 MST`).
+  - Passing explicit `-Now` and `-TimeZone` inside `InModuleScope PSAwake` tests UTC-7, UTC+0, UTC+5:30, UTC+14, cross-date UTC/local boundaries, midnight boundaries (`23:59:59.950`), leap years (`2028-02-28`/`29` vs `2026-02-28`), DST spring-forward gaps (`Mountain Standard Time`), and non-US cultures (`en-GB`, `fi-FI`, `de-DE`, `ar-SA`) with zero flakiness regardless of runner location.
+
+### 3.3 Pure Helper Functions (`Format-AwakeDuration`, `Resolve-AwakeFilePath`)
+- **Why separated:** Extracting pure transformations allows direct `InModuleScope` boundary testing (23.5h, 24h, 25h, 48h) and fast `-WhatIf` rejection tests for invalid file paths without spinning up sleep loops or child processes.
+
+### 3.4 Per-Thread Stack & Ownership Helpers (`Get-AwakeThreadStack`, `Enter-AwakeState`, `Exit-AwakeState`)
+- **Why separated:** Keeping per-thread stack lookup, mutation, ownership validation, and Win32 restoration in dedicated helpers ensures `Start-Awake`, `Invoke-WithAwake`, and `Module.OnRemove` share one consistent state machine. Pester tests can push synthetic frames onto `Get-AwakeThreadStack -Create` via `InModuleScope` to verify `Get-AwakeStatus` remaining-time clamping, `CrossThreadAwakeExit`, `InvalidAwakeFrameOwnership`, concurrent non-LIFO runspaces, and `Module.OnRemove` cleanup in isolation.
+
+---
+
+## 4. Pester Test Suite Allocation (`PSAwake.Tests.ps1`)
+
+`PSAwake.Tests.ps1` is organized into **14 numbered `Describe` blocks**, each targeting a distinct behavioral contract or risk surface to achieve `>= 85%` coverage across `PSAwake.psm1`, `Build-PSAwakeInstaller.ps1`, and `Invoke-Build.ps1` (see [Test Strategy](../verification/test-strategy.md) and [Traceability Matrix](../verification/traceability-matrix.md)):
+
+| Describe Block | Focus Area | Primary Functions / Files Verified |
+|---|---|---|
+| **1. `-WhatIf` Safety & Secret Redaction** | Ensures zero native interop under `-WhatIf` and verifies via `Start-Transcript` that raw `ScriptBlock` secrets never leak. | `Start-Awake`, `Invoke-WithAwake`, `Initialize-AwakeInterop` |
+| **2. Timed Operation & Single Win32 Acquisition** | Proves exactly 2 Win32 calls (1 acquire + 1 restore to prior `0x80000001`). | `Start-Awake`, `Enter-AwakeState`, `Exit-AwakeState` |
+| **3. Terminating Error Preservation & Cleanup Isolation** | Verifies workload exceptions propagate even when `Exit-AwakeState` fails under `ErrorActionPreference = 'Stop'`. | `Invoke-WithAwake`, `Exit-AwakeState` |
+| **4. Nested `Invoke-WithAwake` Composability** | Simulates OS state across outer `-DisplayOn` + inner System-only call; proves no downgrade and clean baseline restore. | `Invoke-WithAwake`, `Enter-AwakeState`, `Exit-AwakeState`, `Get-AwakeStatus` |
+| **5 & 6. `-Until` Time-Only vs. Full Timestamp** | Verifies same-day vs next-day rollover for time-only strings and rejection of past full timestamps. | `Resolve-AwakeUntil`, `Start-Awake` |
+| **7. Duration Formatting at 24, 25, and 48 Hours** | Verifies multi-day formatting without modulo-24h wrapping (with and without `-IncludeMilliseconds`). | `Format-AwakeDuration` |
+| **8. Strict `-FilePath` Validation** | Rejects missing files, directories, and `.txt`; executes valid `.ps1` with `-ArgumentList`; accepts `.com`. | `Resolve-AwakeFilePath`, `Invoke-WithAwake` |
+| **9. Stream Suppression & `$LASTEXITCODE`** | Verifies Stream 6 (`-InformationVariable`) vs `-Quiet` and native `cmd.exe /c "exit 42"` exit-code preservation. | `Write-AwakeInfo`, `Invoke-WithAwake` |
+| **10. Manifest, Format & Types XML Validation** | Validates `PSAwake.psd1` (no `*` wildcards), `[OutputType()]`, `.Format.ps1xml` Table/List rendering, and `.Types.ps1xml` ETS members & `Summary` PropertySet. | `PSAwake.psd1`, `PSAwake.Format.ps1xml`, `PSAwake.Types.ps1xml` |
+| **11. `Build-PSAwakeInstaller` E2E Integration** | Compiles installer into `$TestDrive`, checks UTF-8 No BOM & AST, tests missing/bad-syntax failure paths, runs sandboxed `-WhatIf`, transactional install (Desktop+Core + `en-US\` + BOM + idempotent `$PROFILE`), `-Uninstall`, dot-sourced `irm \| iex` scope isolation, and `-NoImport`. | `Build-PSAwakeInstaller.ps1`, generated `Install-PSAwake.ps1` |
+| **12. Extended Branch Coverage** | Covers `Write-Progress`, `-Until` happy/error paths, indefinite loop interruption, external flag merge & merge-failure rollback, `Get-AwakeStatus` clamping & null/external-OS `-Quiet` semantics, `TabExpansion2` completers, `Module.OnRemove`, frame ownership errors, and concurrent non-LIFO runspaces. | All remaining branches in `PSAwake.psm1` |
+| **13. Time, Timezone, DST & Culture Edge Cases** | Matrix tests across 4 UTC offsets, cross-date UTC/MST boundary, midnight/millisecond/year-end, leap years, invalid dates/clocks, ISO-8601 `Z`/`+05:30`, MST DST spring-forward gaps & fall-back countdowns, and 4 cultures (`en-GB`, `fi-FI`, `de-DE`, `ar-SA`). | `Resolve-AwakeUntil`, `Format-AwakeDuration`, `Start-Awake`, `PSAwake.Types.ps1xml` |
+| **14. `Invoke-Build.ps1` Quality Gates & Coverage** | Copies repo into `$TestDrive\SandboxRepo` with a lightweight dummy `PSAwake.Tests.ps1` (preventing infinite Pester recursion) to test `-SkipTests`, `-FixEncoding -Format`, `-Coverage -ShowMissed`, and coverage-failure throwing. | `Invoke-Build.ps1` |
+
+> **Why `Describe 14` uses a dummy `PSAwake.Tests.ps1` in `$TestDrive`:** Because `Invoke-Build.ps1` itself invokes Pester on `PSAwake.Tests.ps1`, running `Invoke-Build.ps1` against the real repository root from inside `PSAwake.Tests.ps1` would cause infinite recursion. Sandboxing a copy in `$TestDrive` with a fast smoke test exercises `Invoke-Build.ps1`'s gate logic safely and cleanly.
+
+---
+
+## 5. Key Engineering Decisions & ADR Cross-Reference
+
+Architectural trade-offs are recorded in dedicated Architecture Decision Records under [`docs/architecture/adr/`](adr/README.md):
+
+| ADR | Summary |
+|---|---|
+| [ADR-001: Official Win32 Interop via Lazy Inline C#](adr/ADR-001-win32-interop-over-synthetic-input.md) | Why `SetThreadExecutionState` and `CallNtPowerInformation` via lazy `Add-Type` were chosen over synthetic HID input or precompiled binaries. |
+| [ADR-002: Per-Thread Composable Lock Stacks](adr/ADR-002-thread-local-lock-stacks.md) | Why `$script:AwakeStacks` uses a `ConcurrentDictionary` of per-thread LIFO stacks with frame ownership validation and scoped `Module.OnRemove` cleanup. |
+| [ADR-003: Single-Quoted Offline Installer & Transactional Staging](adr/ADR-003-single-quoted-installer-packaging.md) | Why `Build-PSAwakeInstaller.ps1` embeds payloads as single-quoted strings, isolates `irm \| iex` scope, supports `-NoImport`, and stages files transactionally. |
+| [ADR-004: Extended Type System & Formatting View Split](adr/ADR-004-ets-types-and-format-split.md) | Why computed status properties live in `PSAwake.Types.ps1xml` while `PSAwake.Format.ps1xml` remains a pure presentation layer. |

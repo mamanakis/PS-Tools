@@ -49,6 +49,12 @@
 .EXAMPLE
     .\Invoke-Build.ps1 -Coverage -ShowMissed -Verbosity Normal
     Runs all gates, enforces >= 85% code coverage, and lists any missed commands.
+
+.LINK
+    https://github.com/mamanakis/PS-Tools/blob/main/docs/governance/coding-standards.md
+
+.LINK
+    https://github.com/mamanakis/PS-Tools/blob/main/docs/governance/release-process.md
 #>
 [CmdletBinding()]
 [OutputType([pscustomobject])]
@@ -164,6 +170,21 @@ if ($FixEncoding) {
             [System.IO.File]::WriteAllText($full, $norm, $utf8NoBom)
         }
     }
+
+    $lfTreeSpecs = @(
+        @{ Path = (Join-Path -Path $repoRoot -ChildPath 'docs'); Filter = '*.md' },
+        @{ Path = (Join-Path -Path $repoRoot -ChildPath 'en-US'); Filter = '*.help.txt' }
+    )
+    foreach ($spec in $lfTreeSpecs) {
+        if (Test-Path -LiteralPath $spec.Path -PathType Container) {
+            $treeFiles = Get-ChildItem -LiteralPath $spec.Path -Filter $spec.Filter -File -Recurse
+            foreach ($docFile in $treeFiles) {
+                $raw  = [System.IO.File]::ReadAllText($docFile.FullName)
+                $norm = ($raw -replace "\r?\n", "`n").TrimEnd() + "`n"
+                [System.IO.File]::WriteAllText($docFile.FullName, $norm, $utf8NoBom)
+            }
+        }
+    }
     Write-Information -MessageData 'Normalized CRLF (PS/XML) and LF (YAML/Docs/Config) UTF-8 files.' -Tags 'Build' -InformationAction Continue
 }
 
@@ -252,33 +273,44 @@ $findings     = [System.Collections.Generic.List[object]]::new()
 $checkedCount = 0
 
 # Run Invoke-ScriptAnalyzer in an isolated runspace so host debugger/coverage hooks (e.g. Pester 6 on PS 5.1) cannot mutate enumerated state
-$psaRunner = [powershell]::Create()
-try {
-    $null = $psaRunner.AddCommand('Import-Module').AddParameter('Name', 'PSScriptAnalyzer').AddParameter('ErrorAction', 'Stop')
-    $null = $psaRunner.Invoke()
-    if ($psaRunner.HadErrors) {
-        throw $psaRunner.Streams.Error[0]
-    }
+for ($psaAttempt = 1; $psaAttempt -le 3; $psaAttempt++) {
+    $findings.Clear()
+    $checkedCount = 0
+    $psaRunner = [powershell]::Create()
+    try {
+        $null = $psaRunner.AddCommand('Import-Module').AddParameter('Name', 'PSScriptAnalyzer').AddParameter('ErrorAction', 'Stop')
+        $null = $psaRunner.Invoke()
+        if ($psaRunner.HadErrors) {
+            throw $psaRunner.Streams.Error[0]
+        }
 
-    foreach ($relFile in $lintTargets) {
-        $fullFile = Join-Path $repoRoot $relFile
-        if (Test-Path -LiteralPath $fullFile -PathType Leaf) {
-            $checkedCount++
-            $psaRunner.Commands.Clear()
-            $psaRunner.Streams.Error.Clear()
-            $null = $psaRunner.AddCommand('Invoke-ScriptAnalyzer').AddParameter('Path', $fullFile).AddParameter('Settings', $settingsPath)
-            $res = $psaRunner.Invoke()
-            if ($psaRunner.HadErrors) {
-                throw $psaRunner.Streams.Error[0]
-            }
-            foreach ($item in $res) {
-                $findings.Add($item)
+        foreach ($relFile in $lintTargets) {
+            $fullFile = Join-Path $repoRoot $relFile
+            if (Test-Path -LiteralPath $fullFile -PathType Leaf) {
+                $checkedCount++
+                $psaRunner.Commands.Clear()
+                $psaRunner.Streams.Error.Clear()
+                $null = $psaRunner.AddCommand('Invoke-ScriptAnalyzer').AddParameter('Path', $fullFile).AddParameter('Settings', $settingsPath)
+                $res = $psaRunner.Invoke()
+                if ($psaRunner.HadErrors) {
+                    throw $psaRunner.Streams.Error[0]
+                }
+                foreach ($item in $res) {
+                    $findings.Add($item)
+                }
             }
         }
+        break
     }
-}
-finally {
-    $psaRunner.Dispose()
+    catch {
+        if ($psaAttempt -ge 3) {
+            throw
+        }
+        Start-Sleep -Milliseconds 200
+    }
+    finally {
+        $psaRunner.Dispose()
+    }
 }
 
 $stepTimer.Stop()

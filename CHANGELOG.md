@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Systems Engineering Documentation Tree (`docs/`):** Organized engineering, architecture, verification, operations, and governance docs under `docs/`, adding the master index (`docs/README.md`), Architecture Decision Records (`ADR-001`..`ADR-004`), `docs/verification/test-strategy.md`, `docs/verification/traceability-matrix.md`, `docs/operations/installation-and-deployment.md`, `docs/operations/troubleshooting.md`, and `docs/governance/release-process.md`.
+- **Native PowerShell Conceptual & Linked Help (`Get-Help`):** Added `en-US/about_PSAwake.help.txt` (bundled in the offline installer and release archive) and `.LINK` cross-references in the installer and build scripts.
 - **GitHub Community Health & Templates:** Added `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SUPPORT.md`, issue templates (`.github/ISSUE_TEMPLATE/`), and `.github/pull_request_template.md`.
 
 ## [2.2.0] - 2026-12-18
