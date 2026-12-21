@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Repository maps:** Added Mermaid diagrams for PowerShell file relationships and repository support files, and documented the separate CI, release, and advisory security paths.
+- **Advisory repository security:** Added standalone Trivy, zizmor, and Pinact checks and Dependabot GitHub Actions updates with a 14-day cooldown for routine version updates. No change to runtime dependencies or merge gates.
+
 ## [2.3.0] - 2026-12-21
 
 ### Added

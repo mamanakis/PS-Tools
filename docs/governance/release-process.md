@@ -31,13 +31,15 @@ Before creating a release tag, complete and commit the following updates on `mai
    .\Invoke-Build.ps1 -FixEncoding -Format -Coverage -Verbosity Normal
    ```
    Confirm all four gates pass with zero `PSScriptAnalyzer` warnings and `>= 85%` code coverage.
-4. **Verify Built-In Help Rendering:**
+4. **Review Advisory Results:** Check the latest relevant Actions runs and handle findings as described below. This review does not replace the CI or release verification jobs.
+5. **Verify Built-In Help Rendering:**
    ```powershell
    Import-Module .\PSAwake.psd1 -Force
    Get-Help about_PSAwake
    Get-Help Start-Awake -Full
    Get-Help Invoke-WithAwake -Full
    Get-Help Get-AwakeStatus -Full
+   Get-Help Export-AwakeAgentSkills -Full
    ```
 
 ---
@@ -67,8 +69,18 @@ Pushing a `v*` tag triggers `.github/workflows/release.yml`, which executes two 
 
 ---
 
+## 4. Advisory Checks and Action Update Review
+
+- **Review findings in Actions.** Use the Trivy run **Summary**, zizmor check annotations, and the Pinact job log. An advisory check is not a required merge or release gate. A failed audit step is not a clean scan: determine whether it reported findings or failed to complete.
+- **Run on demand.** Once the workflows are on the default branch, open **Actions**, select **PSAwake Security Scan**, **PSAwake Workflow Security Audit**, or **PSAwake Action Pin Audit**, and select **Run workflow**.
+- **Review Dependabot PRs before merging.** Confirm that the new full-length SHA matches the intended upstream version comment and review the release notes. Dependabot applies a 14-day cooldown to routine version updates, not security updates. Pinact also reports on age, but neither mechanism enforces a merge-time wait for manual updates. If a strict wait is needed, check the upstream publication date before adopting a version; a tag or commit timestamp is not necessarily that date.
+- **Maintain the Trivy CLI separately.** Update `TRIVY_VERSION` and `TRIVY_CHECKSUMS_SHA256` together from the publisher's release; the workflow verifies the checksum manifest and the archive before running the scanner. Smoke-test the updated workflow manually. Dependabot manages `uses:` references, not this binary pin.
+
+---
+
 ## Related Documents
 
+- [GitHub Automation Architecture](../architecture/system-architecture.md#6-local-build--cicd-pipeline-architecture)
 - [Coding Standards](coding-standards.md)
 - [Verification & Test Strategy](../verification/test-strategy.md)
 - [Changelog (`CHANGELOG.md`)](../../CHANGELOG.md)

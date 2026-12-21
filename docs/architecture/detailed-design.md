@@ -11,11 +11,74 @@ This document explains *how* `PSAwake` is structured internally, *why* each func
 3. **Single-Call Acquisition & Per-Thread Ownership ([ADR-002](adr/ADR-002-thread-local-lock-stacks.md)):** `ES_CONTINUOUS` (`0x80000000`) holds the execution state until explicitly cleared or until the OS thread exits. Acquiring once, tracking frames on per-thread LIFO stacks (`$script:AwakeStacks`), and restoring once in `finally` avoids kernel transition spam and prevents cross-runspace interference.
 4. **Defensive Separation of Concerns:** Time parsing, duration formatting, path validation, OS interop, per-thread stack management, and user-facing cmdlets are decomposed into small, single-purpose functions so every branch can be deterministically verified in Pester without waiting on real clocks or mutating the host OS.
 
+### PowerShell File Relationships
+
+Import `PSAwake.psd1`, not a repository wrapper, to load the module and register its Extended Type System (ETS) data and views. [`PSAwake.ps1`](../../PSAwake.ps1) shows status by default and dispatches `-ExportAgentSkills`; [`Export-AwakeAgentSkills.ps1`](../../Export-AwakeAgentSkills.ps1) is a dedicated wrapper around the same exported function. The two scripts, the tests, and the build tooling are not part of the five-file installer payload.
+
+```mermaid
+flowchart TB
+    User["PowerShell user or caller script"]
+    Cli["PSAwake.ps1<br/>Status or agent export"]
+    Wrapper["Export-AwakeAgentSkills.ps1<br/>Agent export wrapper"]
+
+    subgraph Payload["Five module and help files"]
+        Manifest["PSAwake.psd1<br/>Manifest: version, exports, and files to load"]
+        Module["PSAwake.psm1<br/>Command implementations and wake-lock state"]
+        Types["PSAwake.Types.ps1xml<br/>Object aliases and computed properties"]
+        Format["PSAwake.Format.ps1xml<br/>Table and list views"]
+        Help["en-US/about_PSAwake.help.txt<br/>Conceptual help topic"]
+        Manifest -->|RootModule| Module
+        Manifest -->|TypesToProcess| Types
+        Manifest -->|FormatsToProcess| Format
+        Format -. reads computed properties from .-> Types
+    end
+
+    User -->|Import-Module| Manifest
+    User -->|Get-Help about_PSAwake| Help
+    Cli -->|imports| Manifest
+    Wrapper -->|imports| Manifest
+    Module -->|calls via interop| Win["Windows APIs<br/>kernel32.dll and powrprof.dll"]
+    Module -->|returns| Objects["PSAwake.Status<br/>PSAwake.AgentSkillsExport with -PassThru"]
+    Types -->|adds members to| Objects
+    Format -->|renders| Objects
+    Module -->|Export-AwakeAgentSkills writes| Agent["AGENTS.md, CLAUDE.md,<br/>.agents/skills/keep-alive/SKILL.md"]
+
+    subgraph Verification["Local and GitHub verification"]
+        Local["Invoke-Build.ps1<br/>Validate, lint, test, and package"]
+        Tests["PSAwake.Tests.ps1<br/>Pester unit and integration tests"]
+        Rules["PSScriptAnalyzerSettings.psd1<br/>Lint and formatting rules"]
+        Hook[".githooks/pre-commit<br/>Formats and re-stages PowerShell files"]
+        Ci[".github/workflows/ci.yml"]
+        Release[".github/workflows/release.yml"]
+        Local -->|runs| Tests
+        Local -->|uses| Rules
+        Hook -->|uses| Rules
+        Ci -->|runs| Tests
+        Ci -->|uses| Rules
+        Release -->|runs| Tests
+        Release -->|uses| Rules
+    end
+
+    Tests -->|imports and verifies| Manifest
+    Tests -. exercises the builder in a sandbox .-> Builder
+    Local -->|calls| Builder
+    Ci -->|calls| Builder
+    Release -->|calls| Builder
+    Payload -->|inputs| Builder["Build-PSAwakeInstaller.ps1<br/>Validates and embeds files and hashes"]
+    Builder -->|generates| Installer["dist/Install-PSAwake.ps1"]
+    Installer -->|stages, verifies, and writes| Installed["Installed PSAwake version directory"]
+    Release -->|publishes| Assets["GitHub Release<br/>Installer, versioned module ZIP, SHA256SUMS.txt"]
+    Installer -->|included as an asset| Assets
+    Payload -->|included in the ZIP| Assets
+```
+
+`PSScriptAnalyzerSettings.psd1` is tooling configuration, not a module manifest. `PSAwake.Format.ps1xml` can display computed members such as `RemainingFormatted` and export counts without creating those members. The release ZIP adds `README.md`, `LICENSE`, and `CHANGELOG.md` to the module and help files; the release workflow also reads the changelog for release notes. For job ordering and the separate advisory workflows, see [System Architecture](system-architecture.md#6-local-build--cicd-pipeline-architecture).
+
 ---
 
 ## 2. Module Function Allocation (`PSAwake.psm1`)
 
-`PSAwake.psm1` contains **15 functions** (**11 private helpers** and **4 public cmdlets**). Each function has a strict, non-overlapping responsibility:
+`PSAwake.psm1` contains **16 functions** (**12 private helpers** and **4 public functions**). Each function has a strict, non-overlapping responsibility:
 
 | Function | Visibility | Responsibility | Primary Reason for Extraction |
 |---|---|---|---|
@@ -30,6 +93,7 @@ This document explains *how* `PSAwake` is structured internally, *why* each func
 | `Get-AwakeThreadStack` | Private | Retrieves (or lazily creates with `-Create`) the current thread's `Stack[object]` inside `$script:AwakeStacks` keyed by `CurrentManagedThreadId`. | Centralizes thread-local stack lookup/creation for concurrent runspace safety ([ADR-002](adr/ADR-002-thread-local-lock-stacks.md)) and `InModuleScope` inspection. |
 | `Enter-AwakeState` | Private | Computes effective merged flags, calls Win32 set (with external-flag merge and rollback on merge failure if thread stack empty), and pushes a token frame onto the thread stack. | Single source of truth for composable nesting and external thread-state preservation. |
 | `Exit-AwakeState` | Private | Verifies thread (`CrossThreadAwakeExit`) and top-frame (`InvalidAwakeFrameOwnership`) ownership, pops the frame from the thread stack, removes empty thread entries, and restores `PreviousRawState`. | Isolates cleanup and ownership enforcement so `finally` blocks in `Start-Awake` and `Invoke-WithAwake` behave identically. |
+| `Get-AwakeAgentSkillTemplate` | Private | Returns the built-in templates keyed by destination path. | Keeps template content separate from file writing and cleanup in `Export-AwakeAgentSkills`. |
 | `Get-AwakeStatus` | **Public** | Combines top of the current thread's stack (`Get-AwakeThreadStack`) with `Invoke-Win32GetSystemExecutionState` to emit `PSAwake.Status` (or `[bool]` with `-Quiet`). | User-facing inspection API (`awakestatus`, `gawake`) and data source for `$PROFILE` prompt badge. |
 | `Start-Awake` | **Public** | Orchestrates timed (`Duration` / `Until`) or indefinite keep-alive loops with optional `Write-Progress`. | User-facing interactive timer cmdlet (`awake`). |
 | `Invoke-WithAwake` | **Public** | Executes a `ScriptBlock` or validated `FilePath` inside a scoped wake lock while preserving output, exceptions, and `$LASTEXITCODE`. | User-facing automation wrapper cmdlet (`iawake`). |
@@ -68,7 +132,7 @@ Each private seam was designed specifically to unlock deterministic Pester testi
 
 ## 4. Pester Test Suite Allocation (`PSAwake.Tests.ps1`)
 
-`PSAwake.Tests.ps1` is organized into **14 numbered `Describe` blocks**, each targeting a distinct behavioral contract or risk surface to achieve `>= 85%` coverage across `PSAwake.psm1`, `Build-PSAwakeInstaller.ps1`, and `Invoke-Build.ps1` (see [Test Strategy](../verification/test-strategy.md) and [Traceability Matrix](../verification/traceability-matrix.md)):
+`PSAwake.Tests.ps1` uses **14 `Describe` blocks covering numbered topics 1–15** (topics 5 and 6 share a block). The suite targets distinct behavioral contracts and risk surfaces to achieve `>= 85%` coverage across `PSAwake.psm1`, `Build-PSAwakeInstaller.ps1`, and `Invoke-Build.ps1` (see [Test Strategy](../verification/test-strategy.md) and [Traceability Matrix](../verification/traceability-matrix.md)):
 
 | Describe Block | Focus Area | Primary Functions / Files Verified |
 |---|---|---|
@@ -84,9 +148,10 @@ Each private seam was designed specifically to unlock deterministic Pester testi
 | **11. `Build-PSAwakeInstaller` E2E Integration** | Compiles installer into `$TestDrive`, checks UTF-8 No BOM & AST, tests missing/bad-syntax failure paths, runs sandboxed `-WhatIf`, transactional install (Desktop+Core + `en-US\` + BOM + idempotent `$PROFILE`), `-Uninstall`, dot-sourced `irm \| iex` scope isolation, and `-NoImport`. | `Build-PSAwakeInstaller.ps1`, generated `Install-PSAwake.ps1` |
 | **12. Extended Branch Coverage** | Covers `Write-Progress`, `-Until` happy/error paths, indefinite loop interruption, external flag merge & merge-failure rollback, `Get-AwakeStatus` clamping & null/external-OS `-Quiet` semantics, `TabExpansion2` completers, `Module.OnRemove`, frame ownership errors, and concurrent non-LIFO runspaces. | All remaining branches in `PSAwake.psm1` |
 | **13. Time, Timezone, DST & Culture Edge Cases** | Matrix tests across 4 UTC offsets, cross-date UTC/MST boundary, midnight/millisecond/year-end, leap years, invalid dates/clocks, ISO-8601 `Z`/`+05:30`, MST DST spring-forward gaps & fall-back countdowns, and 4 cultures (`en-GB`, `fi-FI`, `de-DE`, `ar-SA`). | `Resolve-AwakeUntil`, `Format-AwakeDuration`, `Start-Awake`, `PSAwake.Types.ps1xml` |
-| **14. `Invoke-Build.ps1` Quality Gates & Coverage** | Copies repo into `$TestDrive\SandboxRepo` with a lightweight dummy `PSAwake.Tests.ps1` (preventing infinite Pester recursion) to test `-SkipTests`, `-FixEncoding -Format`, `-Coverage -ShowMissed`, and coverage-failure throwing. | `Invoke-Build.ps1` |
+| **14. Agent Skills Export** | Verifies generated filenames and encoding, skip/overwrite behavior, `-WhatIf`, `-Clean`, and both repository wrappers. | `Export-AwakeAgentSkills`, `Get-AwakeAgentSkillTemplate`, `PSAwake.ps1`, `Export-AwakeAgentSkills.ps1` |
+| **15. `Invoke-Build.ps1` Quality Gates & Coverage** | Copies repo into `$TestDrive\SandboxRepo` with a lightweight dummy `PSAwake.Tests.ps1` (preventing infinite Pester recursion) to test `-SkipTests`, `-FixEncoding -Format`, `-Coverage -ShowMissed`, and coverage-failure throwing. | `Invoke-Build.ps1` |
 
-> **Why `Describe 14` uses a dummy `PSAwake.Tests.ps1` in `$TestDrive`:** Because `Invoke-Build.ps1` itself invokes Pester on `PSAwake.Tests.ps1`, running `Invoke-Build.ps1` against the real repository root from inside `PSAwake.Tests.ps1` would cause infinite recursion. Sandboxing a copy in `$TestDrive` with a fast smoke test exercises `Invoke-Build.ps1`'s gate logic safely and cleanly.
+> **Why `Describe 15` uses a dummy `PSAwake.Tests.ps1` in `$TestDrive`:** Because `Invoke-Build.ps1` itself invokes Pester on `PSAwake.Tests.ps1`, running `Invoke-Build.ps1` against the real repository root from inside `PSAwake.Tests.ps1` would cause infinite recursion. Sandboxing a copy in `$TestDrive` with a fast smoke test exercises `Invoke-Build.ps1`'s gate logic safely and cleanly.
 
 ---
 
