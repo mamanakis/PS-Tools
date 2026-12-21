@@ -1,0 +1,34 @@
+name: PSAwake Action Pin Audit
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Advisory: do not add this job to required status checks during rollout.
+jobs:
+  pinact:
+    name: pinact (advisory)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check SHA pins, version comments, and minimum age
+        uses: suzuki-shunsuke/pinact-action@b1a1f46bb10f2908950d95f626ca8cc109e2cf7d # v3.1.0
+        with:
+          github_token: ${{ github.token }}
+          fix: 'false'
+          skip_push: 'true'
+          update: 'false'
+          verify: 'true'
+          verify_min_age: 'true'
+          min_age: '14'
