@@ -38,8 +38,8 @@ Enforced by `.editorconfig`, `.gitattributes`, and `Invoke-Build.ps1 -FixEncodin
 - **Formatter:** `Invoke-Formatter -ScriptDefinition ... -Settings .\PSScriptAnalyzerSettings.psd1`
 - **Indentation:** 4 spaces (`Kind = 'space'`, `IndentationSize = 4`, `PipelineIndentation = 'IncreaseIndentationForFirstPipeline'`).
 - **Whitespace:** Trim all trailing whitespace; end every file with a single final newline.
-- **Pre-Commit Hook (`.githooks/pre-commit`):** Automatically runs `Invoke-Formatter` on staged `*.ps1`, `*.psm1`, and `*.psd1` files, preserves existing BOM state, and re-stages formatted files.
-- **CI Format Check (`ci.yml`):** Runs a non-mutating `Invoke-Formatter` verification under `contents: read` permissions and fails the `lint` job if formatting drift is detected.
+- **Pre-Commit Hook (`.githooks/pre-commit`):** Checks staged PowerShell files and both settings files from the Git index. It never writes the worktree or stages changes. Use `Invoke-Build.ps1 -Format` separately, then review and stage the intended hunks.
+- **Shared format and lint gates:** PR CI and releases call `Invoke-Build.ps1 -CheckFormat`. [`PSAwake.BuildSettings.psd1`](../../PSAwake.BuildSettings.psd1) defines the file targets, tool pins, and coverage floor. `PSScriptAnalyzerSettings.psd1` defines the analysis rules.
 
 ---
 

@@ -11,10 +11,12 @@
 
 .PARAMETER SourcePath
     Directory containing PSAwake source files. Defaults to the script's directory.
+    Relative source paths are resolved from the current PowerShell filesystem location.
 
 .PARAMETER OutputPath
     Destination file path for the generated single-file installer.
-    Defaults to .\dist\Install-PSAwake.ps1.
+    Defaults to dist\Install-PSAwake.ps1 under SourcePath. Relative output
+    paths are resolved from the current PowerShell filesystem location.
 
 .EXAMPLE
     .\Build-PSAwakeInstaller.ps1
@@ -45,9 +47,19 @@ if ([string]::IsNullOrWhiteSpace($SourcePath)) {
     }
 }
 
+$sourceLocation = Resolve-Path -LiteralPath $SourcePath
+if ($sourceLocation.Provider.Name -ne 'FileSystem') { throw 'SourcePath must be a filesystem path.' }
+$SourcePath = $sourceLocation.ProviderPath
+
 if ([string]::IsNullOrWhiteSpace($OutputPath)) {
     $OutputPath = Join-Path $SourcePath 'dist\Install-PSAwake.ps1'
 }
+$outputProvider = $null
+$outputDrive = $null
+$OutputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath(
+    $OutputPath, [ref]$outputProvider, [ref]$outputDrive
+)
+if ($outputProvider.Name -ne 'FileSystem') { throw 'OutputPath must be a filesystem path.' }
 
 # 1. Validate source files exist and pass pre-flight checks
 $requiredFiles = @(
@@ -137,17 +149,19 @@ $installerTemplate = @'
 
 .PARAMETER DocumentsRoot
     Overrides the user Documents root directory for CurrentUser module and $PROFILE paths.
+    Relative paths are resolved from the current PowerShell filesystem location.
 
 .PARAMETER AddPromptBadge
     Idempotently adds or updates the PSAwake status badge wrapper in target $PROFILE files.
 
 .PARAMETER NoImport
     Skips importing PSAwake and running Get-AwakeStatus after installing files to disk.
-    Useful for AllSigned code-signing workflows, silent provisioning, in-place upgrades,
-    and cross-edition staging.
+    Useful for silent provisioning and cross-edition staging. This does not skip manifest
+    validation or execution policy. Use the verified ZIP for managed AllSigned deployments.
 
 .PARAMETER Uninstall
-    Removes PSAwake module directories and cleans up the managed $PROFILE prompt block.
+    Removes all installed PSAwake versions for the selected editions and scope,
+    and removes the managed prompt block from the approved CurrentUser profiles.
 
 .EXAMPLE
     .\Install-PSAwake.ps1 -AddPromptBadge
@@ -197,11 +211,17 @@ param (
         [bool]$NoImport,
         [bool]$Uninstall,
         [System.Management.Automation.PSCmdlet]$CallerCmdlet,
-        [bool]$IsWhatIf
+        [bool]$IsWhatIf,
+        [scriptblock]$Approve
     )
 
     Set-StrictMode -Version Latest
     $ErrorActionPreference = 'Stop'
+
+    # Private callback seam: the public entry point always uses PowerShell ShouldProcess.
+    if ($null -eq $Approve) {
+        $Approve = { param ($Target, $Action) $CallerCmdlet.ShouldProcess($Target, $Action) }
+    }
 
     if ($env:OS -ne 'Windows_NT') {
         throw 'PSAwake requires a Windows operating system.'
@@ -216,8 +236,17 @@ param (
 
     $moduleVersion = '__MODULE_VERSION__'
     $utf8Bom       = [System.Text.UTF8Encoding]::new($true)
-    $docsPath      = $DocumentsRoot
-    $progFiles     = $env:ProgramFiles
+    $docsPath = $null
+    if ($Scope -eq 'CurrentUser') {
+        if ([string]::IsNullOrWhiteSpace($DocumentsRoot)) { throw 'Specify a DocumentsRoot filesystem path.' }
+        $documentsProvider = $null
+        $documentsDrive = $null
+        $docsPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath(
+            $DocumentsRoot, [ref]$documentsProvider, [ref]$documentsDrive
+        )
+        if ($documentsProvider.Name -ne 'FileSystem') { throw 'DocumentsRoot must be a filesystem path.' }
+    }
+    $progFiles = $env:ProgramFiles
 
     $targets = [System.Collections.Generic.List[pscustomobject]]::new()
     if ($Edition -in @('All', 'Desktop')) {
@@ -226,7 +255,7 @@ param (
             Edition    = 'Desktop (5.1)'
             ModuleRoot = Join-Path $baseMod 'PSAwake'
             VersionDir = Join-Path $baseMod "PSAwake\$moduleVersion"
-            Profile    = Join-Path $docsPath 'WindowsPowerShell\Microsoft.PowerShell_profile.ps1'
+            Profile    = if ($Scope -eq 'CurrentUser') { Join-Path $docsPath 'WindowsPowerShell\Microsoft.PowerShell_profile.ps1' }
         })
     }
     if ($Edition -in @('All', 'Core')) {
@@ -235,7 +264,7 @@ param (
             Edition    = 'Core (7+)'
             ModuleRoot = Join-Path $baseMod 'PSAwake'
             VersionDir = Join-Path $baseMod "PSAwake\$moduleVersion"
-            Profile    = Join-Path $docsPath 'PowerShell\Microsoft.PowerShell_profile.ps1'
+            Profile    = if ($Scope -eq 'CurrentUser') { Join-Path $docsPath 'PowerShell\Microsoft.PowerShell_profile.ps1' }
         })
     }
 
@@ -263,50 +292,203 @@ function global:prompt {
 $promptEndMarker
 "@
 
-    if ($Uninstall) {
-        Remove-Module -Name PSAwake -Force -ErrorAction SilentlyContinue
-        if (Get-TypeData -TypeName 'PSAwake.Status') {
-            Remove-TypeData -TypeName 'PSAwake.Status' -ErrorAction SilentlyContinue
+    function Update-AwakeInstallerProfile {
+        param (
+            [string]$Path,
+            [switch]$Remove
+        )
+
+        $exists = [System.IO.File]::Exists($Path)
+        if ($Remove -and -not $exists) { return }
+        if ($exists -and ([System.IO.File]::GetAttributes($Path) -band [System.IO.FileAttributes]::ReparsePoint)) {
+            Write-Warning "PSAwake left the linked profile unchanged: $Path"
+            return
         }
-        foreach ($t in $targets) {
-            if (Test-Path -LiteralPath $t.ModuleRoot) {
-                if ($CallerCmdlet.ShouldProcess($t.ModuleRoot, "Remove PSAwake module [$($t.Edition)]")) {
-                    Remove-Item -LiteralPath $t.ModuleRoot -Recurse -Force
-                    Write-Information "Removed $($t.ModuleRoot)" -InformationAction Continue
-                }
+
+        [byte[]]$original = @()
+        if ($exists) { $original = [System.IO.File]::ReadAllBytes($Path) }
+        $header = if ($original.Length -gt 0) {
+            [System.BitConverter]::ToString($original, 0, [math]::Min(4, $original.Length))
+        } else { '' }
+        # Use strict decoding and preserve the original BOM, if present.
+        $encoding = switch -Regex ($header) {
+            '^FF-FE-00-00' { [System.Text.UTF32Encoding]::new($false, $true, $true); break }
+            '^00-00-FE-FF' { [System.Text.UTF32Encoding]::new($true, $true, $true); break }
+            '^FF-FE' { [System.Text.UnicodeEncoding]::new($false, $true, $true); break }
+            '^FE-FF' { [System.Text.UnicodeEncoding]::new($true, $true, $true); break }
+            '^EF-BB-BF' { [System.Text.UTF8Encoding]::new($true, $true); break }
+            default { [System.Text.UTF8Encoding]::new($false, $true) }
+        }
+        $preamble = $encoding.GetPreamble()
+        try {
+            $text = $encoding.GetString($original, $preamble.Length, $original.Length - $preamble.Length)
+        }
+        catch {
+            Write-Warning "PSAwake left the profile unchanged because its encoding could not be decoded safely: $Path"
+            return
+        }
+        $originalKey = [System.Convert]::ToBase64String($original)
+        [byte[]]$roundTrip = $preamble + $encoding.GetBytes($text)
+        if ($text.IndexOf([char]0) -ge 0 -or [System.Convert]::ToBase64String($roundTrip) -cne $originalKey) {
+            Write-Warning "PSAwake left the profile unchanged because its encoding could not be preserved: $Path"
+            return
+        }
+
+        # Match only complete standalone marker lines. Do not guess at damaged or duplicate blocks.
+        $startLine = '(?<![^\r\n])[ \t]*' + [regex]::Escape($promptStartMarker) + '[ \t]*(?=\r|\n|\z)'
+        $endLine = '(?<![^\r\n])[ \t]*' + [regex]::Escape($promptEndMarker) + '[ \t]*(?=\r|\n|\z)'
+        $starts = [regex]::Matches($text, $startLine)
+        $ends = [regex]::Matches($text, $endLine)
+        $hasMarkers = $starts.Count -gt 0 -or $ends.Count -gt 0
+        if ($Remove -and -not $hasMarkers) { return }
+        if ($hasMarkers -and ($starts.Count -ne 1 -or $ends.Count -ne 1 -or $starts[0].Index -ge $ends[0].Index)) {
+            Write-Warning "PSAwake left the profile unchanged because its prompt markers are ambiguous: $Path"
+            return
+        }
+        if ($text -match '(?<![^\r\n])[ \t]*# SIG # Begin signature block(?=\r|\n|\z)') {
+            Write-Warning "PSAwake left the signed profile unchanged: $Path"
+            return
+        }
+
+        $newlinePattern = '\r\n|\n|\r'
+        $newline = [regex]::Match($text, $newlinePattern).Value
+        if (-not $newline) { $newline = "`r`n" }
+        $prefix = $text
+        $suffix = ''
+        $endBreak = $newline
+        $separator = 0
+        if ($hasMarkers) {
+            $start = $starts[0]
+            $end = $ends[0]
+            $tokens = $null
+            $parseErrors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseInput($text, [ref]$tokens, [ref]$parseErrors)
+            # Do not treat marker text inside a here-string as managed profile content.
+            $commentTokens = @($tokens | Where-Object {
+                $_.Kind -eq 'Comment' -and ($_.Extent.Text.TrimEnd() -ceq $promptStartMarker -or $_.Extent.Text.TrimEnd() -ceq $promptEndMarker)
+            })
+            $startOffset = $start.Index + $start.Length - $start.Value.TrimStart().Length
+            $endOffset = $end.Index + $end.Length - $end.Value.TrimStart().Length
+            if ($commentTokens.Count -ne 2 -or $commentTokens[0].Extent.StartOffset -ne $startOffset -or
+                $commentTokens[1].Extent.StartOffset -ne $endOffset) {
+                Write-Warning "PSAwake left the profile unchanged because its markers are not standalone comments: $Path"
+                return
             }
-            if ($Scope -eq 'CurrentUser' -and (Test-Path -LiteralPath $t.Profile)) {
-                $rawProfile = Get-Content -LiteralPath $t.Profile -Raw
-                $pattern    = "(?s)\r?\n?$([regex]::Escape($promptStartMarker)).*?$([regex]::Escape($promptEndMarker))\r?\n?"
-                if ($rawProfile -match $pattern) {
-                    if ($CallerCmdlet.ShouldProcess($t.Profile, 'Remove PSAwake prompt block')) {
-                        $cleaned = [regex]::Replace($rawProfile, $pattern, "`r`n").Trim()
-                        [System.IO.File]::WriteAllText($t.Profile, ($cleaned + "`r`n"), $utf8Bom)
-                        Write-Information "Cleaned PSAwake prompt block from $($t.Profile)" -InformationAction Continue
+            $prefix = $text.Substring(0, $start.Index)
+            $afterEnd = $text.Substring($end.Index + $end.Length)
+            $endBreak = [regex]::Match($afterEnd, '\A(?:\r\n|\n|\r)').Value
+            $suffix = $afterEnd.Substring($endBreak.Length)
+            $bodyStart = $start.Index + $start.Length
+            $body = $text.Substring($bodyStart, $end.Index - $bodyStart)
+            $separatorMarker = [regex]::Match($body, '\A(?:\r\n|\n|\r)# PSAwake profile separator: ([01])(?=\r|\n|\z)')
+            if ($separatorMarker.Success) { $separator = [int]$separatorMarker.Groups[1].Value }
+        }
+        elseif ($prefix.Length -gt 0 -and $prefix -notmatch '[\r\n]\z') {
+            $prefix += $newline
+            $separator = 1
+        }
+
+        if ($Remove) {
+            # Remove our added separator only when the badge is still at EOF. A suffix
+            # may be user content that needs the line break to remain separate.
+            if ($separator -eq 1 -and $suffix.Length -eq 0) {
+                $prefix = [regex]::Replace($prefix, '(?:\r\n|\n|\r)\z', '')
+            }
+            $updated = $prefix + $suffix
+        }
+        else {
+            $snippet = $promptSnippet.Insert($promptStartMarker.Length, "`n# PSAwake profile separator: $separator")
+            $snippet = $snippet.TrimEnd([char[]]"`r`n") -replace $newlinePattern, $newline
+            $updated = $prefix + $snippet + $endBreak + $suffix
+            $tokens = $null
+            $parseErrors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseInput($updated, [ref]$tokens, [ref]$parseErrors)
+            $openingToken = @($tokens | Where-Object {
+                $_.Kind -eq 'Comment' -and $_.Extent.StartOffset -eq $prefix.Length -and $_.Extent.Text.TrimEnd() -ceq $promptStartMarker
+            })
+            if ($openingToken.Count -ne 1) {
+                Write-Warning "PSAwake left the profile unchanged because the new badge would not start at a standalone comment: $Path"
+                return
+            }
+        }
+        if ($updated -ceq $text) { return }
+
+        [byte[]]$replacement = $preamble + $encoding.GetBytes($updated)
+        $parent = [System.IO.Path]::GetDirectoryName($Path)
+        $null = [System.IO.Directory]::CreateDirectory($parent)
+        $stamp = [guid]::NewGuid().ToString('N')
+        $temp = "$Path.psawake-$stamp.tmp"
+        $backup = "$Path.psawake-$stamp.bak"
+        $stream = [System.IO.File]::Open($temp, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+        try {
+            try { $stream.Write($replacement, 0, $replacement.Length) }
+            finally { $stream.Dispose() }
+            if ($exists) {
+                if (([System.IO.File]::GetAttributes($Path) -band [System.IO.FileAttributes]::ReparsePoint) -or
+                    [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes($Path)) -cne $originalKey) {
+                    throw "Profile changed during the PSAwake edit; refusing to replace $Path"
+                }
+                [System.IO.File]::Replace($temp, $Path, $backup)
+                Write-Information "Updated PSAwake prompt block in $Path (backup: $backup)" -InformationAction Continue
+            }
+            else {
+                [System.IO.File]::Move($temp, $Path)
+                Write-Information "Configured PSAwake prompt block in $Path" -InformationAction Continue
+            }
+        }
+        finally {
+            [System.IO.File]::Delete($temp)
+        }
+    }
+
+    if ($Uninstall) {
+        foreach ($t in $targets) {
+            $removeRoot = $false
+            if (Test-Path -LiteralPath $t.ModuleRoot -PathType Container) {
+                $removeRoot = & $Approve $t.ModuleRoot "Remove all PSAwake versions [$($t.Edition)]"
+                if (-not $removeRoot -and -not $IsWhatIf) { continue }
+            }
+            if ($removeRoot -and -not $IsWhatIf) {
+                Remove-Item -LiteralPath $t.ModuleRoot -Recurse -Force -Confirm:$false
+                Write-Information "Removed $($t.ModuleRoot)" -InformationAction Continue
+                # Do not unload a module from an unrelated edition/scope or sandbox.
+                $rootPrefix = $t.ModuleRoot + [System.IO.Path]::DirectorySeparatorChar
+                $removedModules = @(Get-Module -Name PSAwake | Where-Object {
+                        $_.ModuleBase.StartsWith($rootPrefix, [System.StringComparison]::OrdinalIgnoreCase)
+                    })
+                if ($removedModules.Count -gt 0) {
+                    Remove-Module -ModuleInfo $removedModules -Force -Confirm:$false
+                    if (-not (Get-Module -Name PSAwake) -and (Get-TypeData -TypeName 'PSAwake.Status')) {
+                        Remove-TypeData -TypeName 'PSAwake.Status' -Confirm:$false
                     }
                 }
+            }
+            if ($Scope -eq 'CurrentUser' -and (Test-Path -LiteralPath $t.Profile -PathType Leaf) -and
+                (& $Approve $t.Profile 'Remove PSAwake prompt block if present') -and -not $IsWhatIf) {
+                Update-AwakeInstallerProfile -Path $t.Profile -Remove
             }
         }
         return
     }
 
+    $installedTargets = [System.Collections.Generic.List[pscustomobject]]::new()
     foreach ($t in $targets) {
-        if ($CallerCmdlet.ShouldProcess($t.VersionDir, "Install PSAwake v$moduleVersion [$($t.Edition)]")) {
-            [void](New-Item -Path $t.ModuleRoot -ItemType Directory -Force)
+        if ((& $Approve $t.VersionDir "Install PSAwake v$moduleVersion [$($t.Edition)]") -and -not $IsWhatIf) {
+            [void](New-Item -Path $t.ModuleRoot -ItemType Directory -Force -Confirm:$false)
 
             $stageId   = [guid]::NewGuid().ToString('N')
             $stageDir  = Join-Path $t.ModuleRoot ".staging-$moduleVersion-$stageId"
             $backupDir = Join-Path $t.ModuleRoot ".backup-$moduleVersion-$stageId"
 
             try {
-                [void](New-Item -Path $stageDir -ItemType Directory -Force)
+                [void](New-Item -Path $stageDir -ItemType Directory -Force -Confirm:$false)
 
                 foreach ($fileName in $files.Keys) {
                     $entry      = $files[$fileName]
                     $destFile   = Join-Path $stageDir $fileName
                     $destParent = Split-Path -Path $destFile -Parent
                     if ($destParent -and -not (Test-Path -LiteralPath $destParent)) {
-                        [void](New-Item -Path $destParent -ItemType Directory -Force)
+                        [void](New-Item -Path $destParent -ItemType Directory -Force -Confirm:$false)
                     }
                     $normalized = ($entry.Content -replace "\r?\n", "`r`n").TrimEnd() + "`r`n"
 
@@ -329,62 +511,56 @@ $promptEndMarker
 
                 $hadExisting = Test-Path -LiteralPath $t.VersionDir
                 if ($hadExisting) {
-                    Move-Item -LiteralPath $t.VersionDir -Destination $backupDir -Force
+                    if (-not (Test-Path -LiteralPath $t.VersionDir -PathType Container)) {
+                        throw "The PSAwake version path is not a directory: $($t.VersionDir)"
+                    }
+                    Rename-Item -LiteralPath $t.VersionDir -NewName ([IO.Path]::GetFileName($backupDir)) -Force -Confirm:$false -ErrorAction Stop
                 }
 
                 try {
-                    Move-Item -LiteralPath $stageDir -Destination $t.VersionDir -Force
+                    # A same-parent rename refuses an occupied destination rather than moving into it.
+                    Rename-Item -LiteralPath $stageDir -NewName $moduleVersion -Force -Confirm:$false -ErrorAction Stop
                 }
                 catch {
-                    if ($hadExisting -and (Test-Path -LiteralPath $backupDir) -and -not (Test-Path -LiteralPath $t.VersionDir)) {
-                        Move-Item -LiteralPath $backupDir -Destination $t.VersionDir -Force -ErrorAction SilentlyContinue
+                    $activationError = $_
+                    if ($hadExisting) {
+                        try {
+                            Rename-Item -LiteralPath $backupDir -NewName $moduleVersion -Force -Confirm:$false -ErrorAction Stop
+                        }
+                        catch {
+                            $message = "PSAwake activation failed for '$($t.VersionDir)': $($activationError.Exception.Message)"
+                            $message += " Rollback failed: $($_.Exception.Message). Backup path: '$backupDir'."
+                            throw [System.InvalidOperationException]::new($message, $activationError.Exception)
+                        }
                     }
                     throw
                 }
 
                 if ($hadExisting -and (Test-Path -LiteralPath $backupDir)) {
-                    Remove-Item -LiteralPath $backupDir -Recurse -Force -ErrorAction SilentlyContinue
+                    Remove-Item -LiteralPath $backupDir -Recurse -Force -Confirm:$false -ErrorAction SilentlyContinue
                 }
 
+                $installedTargets.Add($t)
                 Write-Information "Installed & verified $($manifestCheck.Name) v$($manifestCheck.Version) [SHA-256 OK] -> $($t.VersionDir)" -InformationAction Continue
             }
             catch {
                 if (Test-Path -LiteralPath $stageDir) {
-                    Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+                    Remove-Item -LiteralPath $stageDir -Recurse -Force -Confirm:$false -ErrorAction SilentlyContinue
                 }
                 throw
             }
         }
 
-        if ($AddPromptBadge -and $Scope -eq 'CurrentUser') {
-            if ($CallerCmdlet.ShouldProcess($t.Profile, "Configure PSAwake prompt indicator [$($t.Edition)]")) {
-                $profDir = Split-Path -Path $t.Profile -Parent
-                if (-not (Test-Path -LiteralPath $profDir)) {
-                    [void](New-Item -Path $profDir -ItemType Directory -Force)
-                }
-
-                $existing = if (Test-Path -LiteralPath $t.Profile) { Get-Content -LiteralPath $t.Profile -Raw } else { '' }
-                $pattern  = "(?s)$([regex]::Escape($promptStartMarker)).*?$([regex]::Escape($promptEndMarker))"
-
-                $updated = if ($existing -match $pattern) {
-                    [regex]::Replace($existing, $pattern, $promptSnippet.Replace('$', '$$'))
-                }
-                elseif ([string]::IsNullOrWhiteSpace($existing)) {
-                    $promptSnippet + "`r`n"
-                }
-                else {
-                    $existing.TrimEnd() + "`r`n`r`n" + $promptSnippet + "`r`n"
-                }
-
-                [System.IO.File]::WriteAllText($t.Profile, $updated, $utf8Bom)
-                Write-Information "Configured live prompt indicator in $($t.Profile)" -InformationAction Continue
+        if ($AddPromptBadge -and $Scope -eq 'CurrentUser' -and ($IsWhatIf -or $installedTargets.Contains($t))) {
+            if ((& $Approve $t.Profile "Configure PSAwake prompt indicator [$($t.Edition)]") -and -not $IsWhatIf) {
+                Update-AwakeInstallerProfile -Path $t.Profile
             }
         }
     }
 
-    if (-not $IsWhatIf -and -not $NoImport -and $targets.Count -gt 0) {
-        $preferredTarget = $targets[0]
-        foreach ($t in $targets) {
+    if (-not $IsWhatIf -and -not $NoImport -and $installedTargets.Count -gt 0) {
+        $preferredTarget = $installedTargets[0]
+        foreach ($t in $installedTargets) {
             if (($PSEdition -eq 'Core' -and $t.Edition -like 'Core*') -or
                 ($PSEdition -ne 'Core' -and $t.Edition -like 'Desktop*')) {
                 $preferredTarget = $t
@@ -393,9 +569,9 @@ $promptEndMarker
         }
 
         $installedManifest = Join-Path -Path $preferredTarget.VersionDir -ChildPath 'PSAwake.psd1'
-        Remove-Module -Name PSAwake -Force -ErrorAction SilentlyContinue
+        Remove-Module -Name PSAwake -Force -Confirm:$false -ErrorAction SilentlyContinue
         if (Get-TypeData -TypeName 'PSAwake.Status') {
-            Remove-TypeData -TypeName 'PSAwake.Status' -ErrorAction SilentlyContinue
+            Remove-TypeData -TypeName 'PSAwake.Status' -Confirm:$false -ErrorAction SilentlyContinue
         }
 
         Import-Module -Name $installedManifest -Force
@@ -423,9 +599,9 @@ if ($outErrors.Count -gt 0) {
     throw "Generated installer failed PowerShell AST validation: $($outErrors[0].Message)"
 }
 
-$outDir = Split-Path -Path $OutputPath -Parent
-if ($outDir -and -not (Test-Path -LiteralPath $outDir)) {
-    [void](New-Item -Path $outDir -ItemType Directory -Force)
+$outDir = [System.IO.Path]::GetDirectoryName($OutputPath)
+if ($outDir) {
+    [void][System.IO.Directory]::CreateDirectory($outDir)
 }
 
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)

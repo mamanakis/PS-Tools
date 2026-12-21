@@ -38,7 +38,7 @@ The module ships with five runtime/help files. Importing `PSAwake.psd1` loads th
 
 | File | Architectural Role |
 |---|---|
-| `PSAwake.psd1` | Manifest declaring metadata (`v2.3.0`), `PowerShellVersion = '5.1'`, `CompatiblePSEditions = @('Desktop', 'Core')`, explicit exports (4 functions, 4 aliases), `TypesToProcess`, and `FormatsToProcess`. |
+| `PSAwake.psd1` | Manifest declaring metadata (`v2.4.0`), `PowerShellVersion = '5.1'`, `CompatiblePSEditions = @('Desktop', 'Core')`, explicit exports (4 functions, 4 aliases), `TypesToProcess`, and `FormatsToProcess`. |
 | `PSAwake.psm1` | Single-file script module partitioned into three `#region` blocks: `Private Helpers` (12 functions), `Public Functions` (4 functions), and `Aliases, Completers & Best-Effort Unload`. |
 | `PSAwake.Types.ps1xml` | ETS definitions for `PSAwake.Status` and `PSAwake.AgentSkillsExport`, including aliases and computed properties. |
 | `PSAwake.Format.ps1xml` | Table and list views for `PSAwake.Status` and `PSAwake.AgentSkillsExport`. |
@@ -220,10 +220,10 @@ flowchart LR
     Art["dist/Install-PSAwake.ps1\n(UTF-8 No BOM, Self-Contained)"]
 
     subgraph Target["Target Windows Machine"]
-        Iso["Isolated & { ... } Scope\n(irm | iex safe)"]
+        Iso["Isolated & { ... } Scope\n(installer variable isolation)"]
         Stg["Transactional .staging-* Dir\n(UTF-8 BOM + SHA-256 + Manifest Check)"]
-        D51["Desktop 5.1 Module Dir\n(Atomic Swap + .backup-* Rollback)"]
-        C7["Core 7+ Module Dir\n(Atomic Swap + .backup-* Rollback)"]
+        D51["Desktop 5.1 Module Dir\n(Staged Activation + .backup-* Rollback)"]
+        C7["Core 7+ Module Dir\n(Staged Activation + .backup-* Rollback)"]
         Prof["$PROFILE Prompt Badge\n(Idempotent Marker Block)"]
     end
 
@@ -238,12 +238,12 @@ flowchart LR
 
 ## 6. Local Build & CI/CD Pipeline Architecture
 
-[`Invoke-Build.ps1`](../../Invoke-Build.ps1), [`ci.yml`](../../.github/workflows/ci.yml), and [`release.yml`](../../.github/workflows/release.yml) share verification tools but serve different purposes. The local build validates the manifest and XML and can enforce coverage with `-Coverage`; CI enforces the coverage threshold on both PowerShell editions. The release workflow separately verifies the tag and runs Pester before publishing. The pre-commit hook formats staged files using the shared analyzer settings; it does not invoke the local build.
+[`Invoke-Build.ps1`](../../Invoke-Build.ps1), [`ci.yml`](../../.github/workflows/ci.yml), and [`release.yml`](../../.github/workflows/release.yml) share verification tools but serve different purposes. The local build validates the manifest and XML and can enforce coverage with `-Coverage`; CI enforces the coverage threshold on both PowerShell editions. The release workflow builds the tagged installer and ZIP once, verifies that exact artifact on both PowerShell editions, and rechecks the hashes before signing and publishing without a rebuild. PR and release jobs call the same read-only format and test gates used locally. The pre-commit hook reads staged source and settings from the index without writing or re-staging files.
 
 ```mermaid
 flowchart TB
     subgraph Local["Local developer workflow"]
-        Hook[".githooks/pre-commit<br/>Format and re-stage PowerShell files"]
+        Hook[".githooks/pre-commit<br/>Check staged PowerShell without writing"]
         Rules["PSScriptAnalyzerSettings.psd1"]
         Build["Invoke-Build.ps1<br/>Manifest and XML → lint → Pester → installer build"]
         Hook -->|formatter settings| Rules
@@ -257,10 +257,11 @@ flowchart TB
         Lint --> Test --> Package
     end
 
-    subgraph Release["release.yml: v* tags"]
-        Verify["verify<br/>Tag matches manifest version<br/>PSScriptAnalyzer on Core, Pester on both editions"]
-        Publish["publish: release environment<br/>Installer, module ZIP, SHA256SUMS.txt, and release notes"]
-        Verify --> Publish
+    subgraph Release["release.yml: v* tags or manual verification rehearsal"]
+        ReleaseBuild["build<br/>Check version; package installer and ZIP once; record artifact ID and SHA-256"]
+        Verify["verify<br/>PowerShell 5.1 and 7: Pester and coverage, package hashes, installer lifecycle and native wake-lock tests"]
+        Publish["publish: tag push and release environment only<br/>Recheck the same files; sign the checksum manifest; create release"]
+        ReleaseBuild --> Verify --> Publish
     end
 ```
 
@@ -288,7 +289,7 @@ flowchart TB
 
 | File | Behavior |
 |---|---|
-| [`trivy.yaml`](../../.github/workflows/trivy.yaml) | Checks the checkout for likely secrets and known vulnerabilities in supported dependencies. Publishes finding metadata, not matched secret text or the raw report. Findings do not fail the job; scanner and reporting errors do. |
+| [`trivy.yaml`](../../.github/workflows/trivy.yaml) | Scans the tracked checkout archive for likely secrets only. Publishes an aggregate count, never filenames, matched text, or the raw report. Findings do not fail the job; scanner and reporting errors do. |
 | [`zizmor.yml`](../../.github/workflows/zizmor.yml) | Audits Actions and Dependabot configuration, including online audits. Reports through GitHub Actions annotations without uploading to GitHub Advanced Security. Findings or execution errors can make the check fail. |
 | [`pinact.yml`](../../.github/workflows/pinact.yml) | Checks full commit SHA pins, version comments against upstream tags, and a 14-day minimum age. Reports in the Actions log without rewriting files, committing, or pushing. Findings or execution errors can make the check fail. |
 | [`dependabot.yml`](../../.github/dependabot.yml) | Proposes routine GitHub Actions version updates with a 14-day cooldown. It does not delay security updates or update the separately downloaded Trivy binary. |

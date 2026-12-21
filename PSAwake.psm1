@@ -496,7 +496,7 @@ function Get-AwakeAgentSkillTemplate {
     $agentsContent = @'
 # PSAwake Agent Rules & Context Directory
 
-Welcome! This is **PSAwake** (v2.3.0), a lightweight, zero-dependency, pure-PowerShell utility that uses official Windows Power Management APIs (`kernel32.dll` and `powrprof.dll`) to prevent idle system sleep and display power-offs.
+Welcome! This is **PSAwake** (v2.4.0), a lightweight, zero-dependency, pure-PowerShell utility that uses official Windows Power Management APIs (`kernel32.dll` and `powrprof.dll`) to prevent idle system sleep and display power-offs.
 
 ## __ICON_TOOLS__ Tech Stack & Platform Constraints
 - **Platform:** Windows ONLY (`$env:OS -eq 'Windows_NT'`). On non-Windows OS, fail-fast with `PlatformNotSupported`.
@@ -586,8 +586,8 @@ This skill enables an AI agent to protect long-running background tasks, integra
 This skill leverages the repository's native `PSAwake` keep-alive engine to temporarily acquire a Win32 thread-local wake lock for the duration of an executed scriptblock or process command.
 
 ## __ICON_TARGET__ When to Use
-- When you are commanded to run heavy tasks (e.g., `.\Invoke-Build.ps1 -Coverage` or complex Terraform deployments) that will take more than 2-3 minutes to execute.
-- When running unattended automation on a Windows workstation where domain Group Policies (GPOs) might forcefully log off or sleep inactive sessions.
+- When you are commanded to run heavy tasks (e.g., `.\Invoke-Build.ps1 -Coverage`) that will take more than 2-3 minutes to execute.
+- When an approved background task must not be interrupted by Windows idle sleep. PSAwake does not prevent lock or logoff policies.
 
 ## __ICON_GEAR__ How to Activate and Execute
 
@@ -607,10 +607,10 @@ iawake -Name "Full Verification Suite" -DisplayOn {
 }
 ```
 
-#### Example B: Running a CLI Tool With Arguments
+#### Example B: Reading a Workspace Directory
 ```powershell
-iawake -Name "Database Migration" -DisplayOn {
-    npm run migrate -- --force
+iawake -Name "Workspace Inventory" {
+    Get-ChildItem -LiteralPath . -File
 }
 ```
 
@@ -1038,6 +1038,92 @@ function Invoke-WithAwake {
     }
 }
 
+# Reject links and non-directory ancestors before touching a known export path.
+function Get-AwakeAgentPathKind {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]$LiteralPath
+    )
+
+    $kind = 'Missing'
+    $current = $LiteralPath
+    $isLeaf = $true
+    while ($current) {
+        $attributes = $null
+        try {
+            $attributes = [System.IO.File]::GetAttributes($current)
+        }
+        catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] {
+            $attributes = $null
+        }
+        if ($null -ne $attributes) {
+            if ($attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+                return 'Unsafe'
+            }
+            $isDirectory = [bool]($attributes -band [System.IO.FileAttributes]::Directory)
+            if ($isLeaf) {
+                $kind = if ($isDirectory) { 'Directory' } else { 'File' }
+            }
+            elseif (-not $isDirectory) {
+                return 'Unsafe'
+            }
+        }
+        $parent = [System.IO.Directory]::GetParent($current)
+        $current = if ($null -ne $parent) { $parent.FullName } else { $null }
+        $isLeaf = $false
+    }
+    return $kind
+}
+
+function Get-AwakeAgentExportHash {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]$LiteralPath,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Content
+    )
+
+    # Bind the receipt to the path so a copied export is not claimed as owned.
+    $boundPath = if ($env:OS -eq 'Windows_NT') { $LiteralPath.ToUpperInvariant() } else { $LiteralPath }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes("PSAwake export v1`n$boundPath`n$Content")
+        return ([System.BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-', '')
+    }
+    finally {
+        $sha.Dispose()
+    }
+}
+
+function Test-AwakeManagedAgentFile {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]$LiteralPath
+    )
+
+    $item = Get-Item -LiteralPath $LiteralPath -Force -ErrorAction Stop
+    if ($item.Length -gt 65536) { return $false }
+    $utf8 = [System.Text.UTF8Encoding]::new($false, $true)
+    try {
+        # Decode raw bytes so adding a BOM also invalidates the receipt.
+        $content = $utf8.GetString([System.IO.File]::ReadAllBytes($LiteralPath))
+    }
+    catch [System.Text.DecoderFallbackException] {
+        return $false
+    }
+    $receipt = [regex]::Match($content, '(?m)^<!-- PSAwake export v1 sha256=([0-9A-F]{64}) -->\n\z')
+    if (-not $receipt.Success -or $receipt.Index -eq 0) { return $false }
+    $body = $content.Substring(0, $receipt.Index)
+    return (Get-AwakeAgentExportHash -LiteralPath $LiteralPath -Content $body) -ceq $receipt.Groups[1].Value
+}
+
 function Export-AwakeAgentSkills {
     <#
 .SYNOPSIS
@@ -1054,10 +1140,12 @@ function Export-AwakeAgentSkills {
     Defaults to the module root ($PSScriptRoot).
 
 .PARAMETER Clean
-    Removes generated .agents/, AGENTS.md, and CLAUDE.md from the target directory.
+    Removes only unchanged, marked files created by PSAwake at this path. Preserves
+    untracked, edited, and older unmarked files. Never deletes directories.
 
 .PARAMETER Force
-    Overwrites existing agent configuration files instead of skipping them.
+    Overwrites existing agent configuration files instead of skipping them. An
+    overwritten user-owned file remains ineligible for cleanup.
 
 .PARAMETER PassThru
     Returns a PSAwake.AgentSkillsExport custom object detailing target directory,
@@ -1073,7 +1161,7 @@ function Export-AwakeAgentSkills {
 
 .EXAMPLE
     Export-AwakeAgentSkills -Path . -Clean
-    Removes generated .agents/, AGENTS.md, and CLAUDE.md from the current directory.
+    Removes only unchanged PSAwake exports from the current directory.
 
 .LINK
     about_PSAwake
@@ -1099,7 +1187,10 @@ function Export-AwakeAgentSkills {
         [switch]$PassThru
     )
 
-    $resolvedTarget = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+    $provider = $null
+    $drive = $null
+    $resolvedTarget = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path, [ref]$provider, [ref]$drive)
+    if ($provider.Name -ne 'FileSystem') { throw 'Agent skills export requires a filesystem path.' }
     $hasInfoPref = $PSBoundParameters.ContainsKey('InformationAction')
 
     $createdPaths     = [System.Collections.Generic.List[string]]::new()
@@ -1108,89 +1199,85 @@ function Export-AwakeAgentSkills {
     $removedPaths     = [System.Collections.Generic.List[string]]::new()
     $results          = [System.Collections.Generic.List[pscustomobject]]::new()
 
-    if ($Clean) {
-        $cleanTargets = @(
-            @{ Relative = '.agents'; Full = (Join-Path -Path $resolvedTarget -ChildPath '.agents'); IsDir = $true },
-            @{ Relative = 'AGENTS.md'; Full = (Join-Path -Path $resolvedTarget -ChildPath 'AGENTS.md'); IsDir = $false },
-            @{ Relative = 'CLAUDE.md'; Full = (Join-Path -Path $resolvedTarget -ChildPath 'CLAUDE.md'); IsDir = $false }
-        )
-
-        foreach ($item in $cleanTargets) {
-            if (Test-Path -LiteralPath $item.Full) {
-                if ($PSCmdlet.ShouldProcess($item.Full, 'Remove agent skills artifact')) {
-                    if ($item.IsDir) {
-                        Remove-Item -LiteralPath $item.Full -Recurse -Force
-                    }
-                    else {
-                        Remove-Item -LiteralPath $item.Full -Force
-                    }
-                    $removedPaths.Add($item.Full)
-                    $results.Add([PSCustomObject]@{
-                            RelativePath = $item.Relative
-                            FullPath     = $item.Full
-                            Status       = 'Removed'
-                        })
-                    Write-AwakeInfo -Message "Removed $($item.Relative) ($($item.Full))" -RespectCallerPreference $hasInfoPref
-                }
-            }
-            else {
-                $skippedPaths.Add($item.Full)
-                $results.Add([PSCustomObject]@{
-                        RelativePath = $item.Relative
-                        FullPath     = $item.Full
-                        Status       = 'NotFound'
-                    })
-            }
+    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+    $templates = Get-AwakeAgentSkillTemplate
+    foreach ($relPath in $templates.Keys) {
+        $destPath = [System.IO.Path]::GetFullPath((Join-Path -Path $resolvedTarget -ChildPath $relPath))
+        $kind = Get-AwakeAgentPathKind -LiteralPath $destPath
+        $status = 'Skipped'
+        if ($kind -notin @('File', 'Missing')) {
+            $status = 'UnsafePath'
         }
-    }
-    else {
-        $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
-        $templates = Get-AwakeAgentSkillTemplate
-
-        foreach ($relPath in $templates.Keys) {
-            $destPath = Join-Path -Path $resolvedTarget -ChildPath $relPath
-            $exists   = Test-Path -LiteralPath $destPath -PathType Leaf
-
-            if ($exists -and -not $Force) {
-                $skippedPaths.Add($destPath)
-                $results.Add([PSCustomObject]@{
-                        RelativePath = $relPath
-                        FullPath     = $destPath
-                        Status       = 'Skipped'
-                    })
-                Write-AwakeInfo -Message "Skipped existing $relPath (use -Force to overwrite)." -RespectCallerPreference $hasInfoPref
-                continue
+        elseif ($Clean) {
+            if ($kind -eq 'Missing') {
+                $status = 'NotFound'
             }
-
-            $actionVerb = if ($exists) { 'Overwrite agent skills file' } else { 'Create agent skills file' }
-            if ($PSCmdlet.ShouldProcess($destPath, $actionVerb)) {
-                $parentDir = Split-Path -Path $destPath -Parent
-                if (-not (Test-Path -LiteralPath $parentDir -PathType Container)) {
-                    [void](New-Item -Path $parentDir -ItemType Directory -Force)
-                }
-
-                $normalizedLf = ($templates[$relPath] -replace "\r?\n", "`n").TrimEnd() + "`n"
-                [System.IO.File]::WriteAllText($destPath, $normalizedLf, $utf8NoBom)
-
-                if ($exists) {
-                    $overwrittenPaths.Add($destPath)
-                    $results.Add([PSCustomObject]@{
-                            RelativePath = $relPath
-                            FullPath     = $destPath
-                            Status       = 'Overwritten'
-                        })
-                    Write-AwakeInfo -Message "Overwrote $relPath ($destPath)" -RespectCallerPreference $hasInfoPref
+            elseif (-not (Test-AwakeManagedAgentFile -LiteralPath $destPath)) {
+                $status = 'Preserved'
+            }
+            elseif ($PSCmdlet.ShouldProcess($destPath, 'Remove unchanged PSAwake export')) {
+                # Recheck after prompting so a user edit does not turn into a deletion.
+                if ((Get-AwakeAgentPathKind -LiteralPath $destPath) -eq 'File' -and
+                    (Test-AwakeManagedAgentFile -LiteralPath $destPath)) {
+                    [System.IO.File]::Delete($destPath)
+                    $status = 'Removed'
                 }
                 else {
-                    $createdPaths.Add($destPath)
-                    $results.Add([PSCustomObject]@{
-                            RelativePath = $relPath
-                            FullPath     = $destPath
-                            Status       = 'Created'
-                        })
-                    Write-AwakeInfo -Message "Created $relPath ($destPath)" -RespectCallerPreference $hasInfoPref
+                    $status = 'Preserved'
                 }
             }
+        }
+        elseif ($kind -eq 'Missing' -or $Force) {
+            $actionVerb = if ($kind -eq 'File') { 'Overwrite agent skills file' } else { 'Create agent skills file' }
+            if ($PSCmdlet.ShouldProcess($destPath, $actionVerb)) {
+                if ((Get-AwakeAgentPathKind -LiteralPath $destPath) -ne $kind) {
+                    throw "Export path changed while awaiting confirmation: $destPath"
+                }
+                $normalizedLf = ($templates[$relPath] -replace "\r?\n", "`n").TrimEnd() + "`n"
+                if ($kind -eq 'Missing' -or (Test-AwakeManagedAgentFile -LiteralPath $destPath)) {
+                    $digest = Get-AwakeAgentExportHash -LiteralPath $destPath -Content $normalizedLf
+                    $normalizedLf += "<!-- PSAwake export v1 sha256=$digest -->`n"
+                }
+                $parentDir = [System.IO.Path]::GetDirectoryName($destPath)
+                $null = [System.IO.Directory]::CreateDirectory($parentDir)
+                $tempFile = Join-Path -Path $parentDir -ChildPath ('.psawake-export-' + [guid]::NewGuid().ToString('N') + '.tmp')
+                $stream = [System.IO.File]::Open($tempFile, [System.IO.FileMode]::CreateNew)
+                try {
+                    try {
+                        $bytes = $utf8NoBom.GetBytes($normalizedLf)
+                        $stream.Write($bytes, 0, $bytes.Length)
+                    }
+                    finally {
+                        $stream.Dispose()
+                    }
+                    if ($kind -eq 'File') {
+                        [System.IO.File]::Replace($tempFile, $destPath, [NullString]::Value)
+                        $status = 'Overwritten'
+                    }
+                    else {
+                        [System.IO.File]::Move($tempFile, $destPath)
+                        $status = 'Created'
+                    }
+                }
+                finally {
+                    [System.IO.File]::Delete($tempFile)
+                }
+            }
+        }
+
+        switch ($status) {
+            'Created' { $createdPaths.Add($destPath) }
+            'Overwritten' { $overwrittenPaths.Add($destPath) }
+            'Removed' { $removedPaths.Add($destPath) }
+            default { $skippedPaths.Add($destPath) }
+        }
+        $results.Add([PSCustomObject]@{
+                RelativePath = $relPath
+                FullPath     = $destPath
+                Status       = $status
+            })
+        if ($status -notin @('Skipped', 'NotFound')) {
+            Write-AwakeInfo -Message "$status $relPath ($destPath)" -RespectCallerPreference $hasInfoPref
         }
     }
 

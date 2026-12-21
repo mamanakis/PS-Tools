@@ -6,11 +6,24 @@
 .DESCRIPTION
     Optionally normalizes encodings (-FixEncoding) and auto-formats PowerShell indentation
     (-Format) via Invoke-Formatter, then runs Gate 1 (Manifest & XML validation), Gate 2
-    (PSScriptAnalyzer strict lint), Gate 3 (Pester 5+/6+ suite), and Gate 4 (offline installer).
+    (PSScriptAnalyzer strict lint), Gate 3 (pinned Pester suite), and Gate 4 (offline installer).
 
 .PARAMETER Format
     Auto-formats indentation and trailing whitespace across repository PowerShell files
     using PSScriptAnalyzerSettings.psd1 before running validation gates.
+
+.PARAMETER CheckFormat
+    Checks the same formatting as -Format without editing files. Used by CI and release.
+
+.PARAMETER SkipStatic
+    Skips manifest, XML, and analyzer gates when they already passed for this commit.
+    Cannot be combined with -Format, -CheckFormat, or -FixEncoding.
+
+.PARAMETER InstallTools
+    Installs missing pinned build tools from PSGallery for the current user.
+
+.PARAMETER ReportTag
+    Writes test-results-<tag>.xml and, with -Coverage, coverage-<tag>.xml to the workspace.
 
 .PARAMETER FixEncoding
     Normalizes repository file encodings to match .editorconfig and .gitattributes
@@ -63,6 +76,19 @@ param (
     [switch]$Format,
 
     [Parameter()]
+    [switch]$CheckFormat,
+
+    [Parameter()]
+    [switch]$SkipStatic,
+
+    [Parameter()]
+    [switch]$InstallTools,
+
+    [Parameter()]
+    [ValidatePattern('\A[A-Za-z0-9][A-Za-z0-9-]*\z')]
+    [string]$ReportTag,
+
+    [Parameter()]
     [switch]$FixEncoding,
 
     [Parameter()]
@@ -76,7 +102,7 @@ param (
 
     [Parameter()]
     [ValidateRange(0, 100)]
-    [int]$MinCoverage = 85,
+    [int]$MinCoverage,
 
     [Parameter()]
     [switch]$ShowMissed,
@@ -121,16 +147,40 @@ $totalTimer   = [System.Diagnostics.Stopwatch]::StartNew()
 $gateResults  = [System.Collections.Generic.List[pscustomobject]]::new()
 $stepTimer    = [System.Diagnostics.Stopwatch]::new()
 
-$scriptTargets = @(
-    'PSAwake.psm1',
-    'PSAwake.psd1',
-    'PSAwake.ps1',
-    'Export-AwakeAgentSkills.ps1',
-    'PSAwake.Tests.ps1',
-    'PSScriptAnalyzerSettings.psd1',
-    'Build-PSAwakeInstaller.ps1',
-    'Invoke-Build.ps1'
-)
+$policy = Import-PowerShellDataFile -LiteralPath (Join-Path -Path $repoRoot -ChildPath 'PSAwake.BuildSettings.psd1')
+$scriptTargets = @($policy.Targets)
+if (-not $PSBoundParameters.ContainsKey('MinCoverage')) { $MinCoverage = $policy.MinCoverage }
+if (($Format -and $CheckFormat) -or ($SkipStatic -and ($Format -or $CheckFormat -or $FixEncoding))) {
+    throw 'Choose either Format or CheckFormat, and do not combine formatting or encoding checks with SkipStatic.'
+}
+if ($SkipStatic -and $SkipTests -and $SkipPackage) { throw 'At least one build gate must run.' }
+
+function Get-PinnedBuildModule {
+    [CmdletBinding()]
+    [OutputType([System.Management.Automation.PSModuleInfo])]
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]$Name,
+
+        [Parameter(Mandatory = $true)]
+        [version]$Version,
+
+        [Parameter()]
+        [switch]$InstallMissing
+    )
+
+    $tool = Get-Module -Name $Name -ListAvailable | Where-Object { $_.Version -eq $Version } | Select-Object -First 1
+    if (-not $tool -and $InstallMissing) {
+        if ($PSVersionTable.PSEdition -eq 'Desktop') {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Scope CurrentUser -Force -ErrorAction SilentlyContinue | Out-Null
+        }
+        Install-Module -Name $Name -RequiredVersion $Version -Repository PSGallery -Scope CurrentUser -Force | Out-Null
+        $tool = Get-Module -Name $Name -ListAvailable | Where-Object { $_.Version -eq $Version } | Select-Object -First 1
+    }
+    if (-not $tool) { throw "$Name $Version is required. Run Invoke-Build.ps1 -InstallTools to install the pinned tools." }
+    return $tool
+}
 
 # Optional Pre-Gate A: Normalize file encodings to match .editorconfig / .gitattributes
 if ($FixEncoding) {
@@ -190,44 +240,48 @@ if ($FixEncoding) {
     Write-Information -MessageData 'Normalized CRLF (PS/XML) and LF (YAML/Docs/Config) UTF-8 files.' -Tags 'Build' -InformationAction Continue
 }
 
-# Ensure PSScriptAnalyzer is loaded before -Format and Gate 2
-if (-not (Get-Module -Name PSScriptAnalyzer -ListAvailable)) {
-    throw 'PSScriptAnalyzer is not installed. Run: Install-Module PSScriptAnalyzer -Scope CurrentUser -Force'
-}
-if (-not (Get-Module -Name PSScriptAnalyzer)) {
-    Import-Module -Name PSScriptAnalyzer
+# The Pester suite also exercises nested build and hook checks that require the analyzer.
+if (-not $SkipStatic -or -not $SkipTests) {
+    $analyzer = Get-PinnedBuildModule -Name PSScriptAnalyzer -Version $policy.AnalyzerVersion -InstallMissing:$InstallTools
+    if ($Format -or $CheckFormat) {
+        Import-Module -Name $analyzer.Path -Force
+    }
 }
 
 # Optional Pre-Gate B: Auto-format indentation & trailing whitespace via Invoke-Formatter
-if ($Format) {
-    Write-GateBanner -Text 'Pre-Gate: Auto-Formatting PowerShell Indentation'
+if ($Format -or $CheckFormat) {
+    Write-GateBanner -Text 'Pre-Gate: PowerShell Formatting'
+    $drift = [System.Collections.Generic.List[string]]::new()
     $stepTimer.Restart()
     $formattedCount = 0
     $scannedCount   = 0
 
     foreach ($relFile in $scriptTargets) {
         $fullPath = Join-Path $repoRoot $relFile
-        if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf)) {
-            continue
-        }
+        if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf)) { throw "Missing quality target: $relFile" }
         $scannedCount++
 
         $rawBytes = [System.IO.File]::ReadAllBytes($fullPath)
         $hasBom   = ($rawBytes.Length -ge 3 -and [System.BitConverter]::ToString($rawBytes, 0, 3) -eq 'EF-BB-BF')
         $encoding = [System.Text.UTF8Encoding]::new($hasBom)
 
-        $original  = ([System.IO.File]::ReadAllText($fullPath) -replace "\r?\n", "`r`n").TrimEnd() + "`r`n"
-        $formatted = Invoke-Formatter -ScriptDefinition $original -Settings $settingsPath
-        $formatted = ($formatted -replace "\r?\n", "`r`n").TrimEnd() + "`r`n"
+        $original  = ([System.IO.File]::ReadAllText($fullPath) -replace "\r?\n", "`n").TrimEnd() + "`n"
+        $formatted = Invoke-Formatter -ScriptDefinition $original -Settings $settingsPath -ErrorAction Stop
+        $formatted = ($formatted -replace "\r?\n", "`n").TrimEnd() + "`n"
 
         if ($formatted -cne $original) {
-            [System.IO.File]::WriteAllText($fullPath, $formatted, $encoding)
+            if ($CheckFormat) {
+                $drift.Add($relFile)
+                continue
+            }
+            [System.IO.File]::WriteAllText($fullPath, $formatted.Replace("`n", "`r`n"), $encoding)
             $formattedCount++
             Write-Information -MessageData "Auto-formatted $relFile" -Tags 'Build' -InformationAction Continue
         }
     }
 
     $stepTimer.Stop()
+    if ($drift.Count -gt 0) { throw "Formatting drift: $($drift -join ', '). Run Invoke-Build.ps1 -Format." }
     $fmtDetail = if ($formattedCount -gt 0) { "$formattedCount of $scannedCount files updated" } else { "All $scannedCount files already formatted" }
     $gateResults.Add([PSCustomObject]@{
             Gate     = '0. Invoke-Formatter'
@@ -237,101 +291,94 @@ if ($Format) {
         })
 }
 
-# Gate 1: Module Manifest & XML Schema Validation
-Write-GateBanner -Text 'Gate 1/4: Manifest & XML Validation'
-$stepTimer.Restart()
+if (-not $SkipStatic) {
+    # Gate 1: Module Manifest & XML Schema Validation
+    Write-GateBanner -Text 'Gate 1/4: Manifest & XML Validation'
+    $stepTimer.Restart()
 
-$manifestPath = Join-Path $repoRoot 'PSAwake.psd1'
-$manifest     = Test-ModuleManifest -Path $manifestPath -ErrorAction Stop
+    $manifestPath = Join-Path $repoRoot 'PSAwake.psd1'
+    $manifest     = Test-ModuleManifest -Path $manifestPath -ErrorAction Stop
 
-foreach ($xmlName in @('PSAwake.Types.ps1xml', 'PSAwake.Format.ps1xml')) {
-    $xmlPath = Join-Path $repoRoot $xmlName
-    if (Test-Path -LiteralPath $xmlPath -PathType Leaf) {
-        $null = [xml](Get-Content -LiteralPath $xmlPath -Raw -ErrorAction Stop)
-    }
-}
-
-$stepTimer.Stop()
-$gateResults.Add([PSCustomObject]@{
-        Gate     = '1. Manifest & XML'
-        Status   = 'PASSED'
-        Detail   = "$($manifest.Name) v$($manifest.Version)"
-        Duration = $stepTimer.Elapsed.ToString('mm\:ss\.ff')
-    })
-
-# Gate 2: PSScriptAnalyzer Static Analysis
-Write-GateBanner -Text 'Gate 2/4: PSScriptAnalyzer Static Lint'
-$stepTimer.Restart()
-
-$lintTargets = @(
-    'PSAwake.psm1',
-    'PSAwake.psd1',
-    'PSAwake.ps1',
-    'Export-AwakeAgentSkills.ps1',
-    'PSAwake.Tests.ps1',
-    'Build-PSAwakeInstaller.ps1',
-    'Invoke-Build.ps1'
-)
-
-$findings     = [System.Collections.Generic.List[object]]::new()
-$checkedCount = 0
-
-# Run Invoke-ScriptAnalyzer in an isolated runspace so host debugger/coverage hooks (e.g. Pester 6 on PS 5.1) cannot mutate enumerated state
-for ($psaAttempt = 1; $psaAttempt -le 3; $psaAttempt++) {
-    $findings.Clear()
-    $checkedCount = 0
-    $psaRunner = [powershell]::Create()
-    try {
-        $null = $psaRunner.AddCommand('Import-Module').AddParameter('Name', 'PSScriptAnalyzer').AddParameter('ErrorAction', 'Stop')
-        $null = $psaRunner.Invoke()
-        if ($psaRunner.HadErrors) {
-            throw $psaRunner.Streams.Error[0]
+    foreach ($xmlName in @('PSAwake.Types.ps1xml', 'PSAwake.Format.ps1xml')) {
+        $xmlPath = Join-Path $repoRoot $xmlName
+        if (Test-Path -LiteralPath $xmlPath -PathType Leaf) {
+            $null = [xml](Get-Content -LiteralPath $xmlPath -Raw -ErrorAction Stop)
         }
+    }
 
-        foreach ($relFile in $lintTargets) {
-            $fullFile = Join-Path $repoRoot $relFile
-            if (Test-Path -LiteralPath $fullFile -PathType Leaf) {
-                $checkedCount++
-                $psaRunner.Commands.Clear()
-                $psaRunner.Streams.Error.Clear()
-                $null = $psaRunner.AddCommand('Invoke-ScriptAnalyzer').AddParameter('Path', $fullFile).AddParameter('Settings', $settingsPath)
-                $res = $psaRunner.Invoke()
-                if ($psaRunner.HadErrors) {
-                    throw $psaRunner.Streams.Error[0]
-                }
-                foreach ($item in $res) {
-                    $findings.Add($item)
+    $stepTimer.Stop()
+    $gateResults.Add([PSCustomObject]@{
+            Gate     = '1. Manifest & XML'
+            Status   = 'PASSED'
+            Detail   = "$($manifest.Name) v$($manifest.Version)"
+            Duration = $stepTimer.Elapsed.ToString('mm\:ss\.ff')
+        })
+
+    # Gate 2: PSScriptAnalyzer Static Analysis
+    Write-GateBanner -Text 'Gate 2/4: PSScriptAnalyzer Static Lint'
+    $stepTimer.Restart()
+
+    $findings     = [System.Collections.Generic.List[object]]::new()
+    $checkedCount = 0
+
+    # Run Invoke-ScriptAnalyzer in an isolated runspace so host debugger/coverage hooks (e.g. Pester 6 on PS 5.1) cannot mutate enumerated state
+    for ($psaAttempt = 1; $psaAttempt -le 3; $psaAttempt++) {
+        $findings.Clear()
+        $checkedCount = 0
+        $psaRunner = [powershell]::Create()
+        try {
+            $null = $psaRunner.AddCommand('Import-Module').AddParameter('Name', $analyzer.Path).AddParameter('ErrorAction', 'Stop')
+            $null = $psaRunner.Invoke()
+            if ($psaRunner.HadErrors) {
+                throw $psaRunner.Streams.Error[0]
+            }
+
+            foreach ($relFile in $scriptTargets) {
+                $fullFile = Join-Path $repoRoot $relFile
+                if (-not (Test-Path -LiteralPath $fullFile -PathType Leaf)) { throw "Missing quality target: $relFile" }
+                if ($relFile -notin @('PSScriptAnalyzerSettings.psd1', 'PSAwake.BuildSettings.psd1')) {
+                    $checkedCount++
+                    $psaRunner.Commands.Clear()
+                    $psaRunner.Streams.Error.Clear()
+                    $null = $psaRunner.AddCommand('Invoke-ScriptAnalyzer').AddParameter('Path', $fullFile).AddParameter('Settings', $settingsPath)
+                    $res = $psaRunner.Invoke()
+                    if ($psaRunner.HadErrors) {
+                        throw $psaRunner.Streams.Error[0]
+                    }
+                    foreach ($item in $res) {
+                        $findings.Add($item)
+                    }
                 }
             }
+            break
         }
-        break
-    }
-    catch {
-        if ($psaAttempt -ge 3) {
-            throw
+        catch {
+            if ($psaAttempt -ge 3) {
+                throw
+            }
+            Start-Sleep -Milliseconds 200
         }
-        Start-Sleep -Milliseconds 200
+        finally {
+            $psaRunner.Dispose()
+        }
     }
-    finally {
-        $psaRunner.Dispose()
+
+    $stepTimer.Stop()
+    if ($findings.Count -gt 0) {
+        $findingsText = $findings | Format-Table -Property Severity, RuleName, ScriptName, Line, Message -AutoSize | Out-String
+        Write-Information -MessageData $findingsText -Tags 'Build' -InformationAction Continue
+        throw "Gate 2 Failed: PSScriptAnalyzer reported $($findings.Count) violation(s). Tip: run '.\Invoke-Build.ps1 -Format' to auto-fix indentation/whitespace."
     }
+
+    $gateResults.Add([PSCustomObject]@{
+            Gate     = '2. PSScriptAnalyzer'
+            Status   = 'PASSED'
+            Detail   = "0 warnings across $checkedCount files"
+            Duration = $stepTimer.Elapsed.ToString('mm\:ss\.ff')
+        })
 }
 
-$stepTimer.Stop()
-if ($findings.Count -gt 0) {
-    $findingsText = $findings | Format-Table -Property Severity, RuleName, ScriptName, Line, Message -AutoSize | Out-String
-    Write-Information -MessageData $findingsText -Tags 'Build' -InformationAction Continue
-    throw "Gate 2 Failed: PSScriptAnalyzer reported $($findings.Count) violation(s). Tip: run '.\Invoke-Build.ps1 -Format' to auto-fix indentation/whitespace."
-}
-
-$gateResults.Add([PSCustomObject]@{
-        Gate     = '2. PSScriptAnalyzer'
-        Status   = 'PASSED'
-        Detail   = "0 warnings across $checkedCount files"
-        Duration = $stepTimer.Elapsed.ToString('mm\:ss\.ff')
-    })
-
-# Gate 3: Pester 5+ / 6+ Unit & Integration Suite
+# Gate 3: Pinned Pester Unit & Integration Suite
 $coveragePercent = $null
 
 if ($SkipTests) {
@@ -347,47 +394,45 @@ else {
     Write-GateBanner -Text 'Gate 3/4: Pester Test Suite'
     $stepTimer.Restart()
 
-    $pesterAvailable = Get-Module -Name Pester -ListAvailable |
-        Where-Object { $_.Version -ge [version]'5.0.0' } |
-        Sort-Object -Property Version -Descending |
-        Select-Object -First 1
-
-    if (-not $pesterAvailable) {
-        throw 'Pester 5.0+ is required (only legacy 3.x found). Run: Install-Module Pester -Scope CurrentUser -Force -SkipPublisherCheck'
+    $pesterAvailable = Get-PinnedBuildModule -Name Pester -Version $policy.PesterVersion -InstallMissing:$InstallTools
+    $loadedPester = Get-Module -Name Pester
+    if ($loadedPester -and $loadedPester.Version -ne $pesterAvailable.Version) {
+        throw "A different Pester version is loaded. Start a clean PowerShell session and use Pester $($policy.PesterVersion)."
     }
-
-    $legacyPester = Get-Module -Name Pester | Where-Object { $_.Version -lt [version]'5.0.0' }
-    if ($legacyPester) {
-        Remove-Module -ModuleInfo $legacyPester -Force -ErrorAction SilentlyContinue
-    }
-    if (-not (Get-Module -Name Pester | Where-Object { $_.Version -ge [version]'5.0.0' })) {
-        Import-Module -Name $pesterAvailable.Path -Force
-    }
+    if (-not $loadedPester) { Import-Module -Name $pesterAvailable.Path -Force }
 
     $pesterConfig                  = New-PesterConfiguration
     $pesterConfig.Run.Path         = (Join-Path $repoRoot 'PSAwake.Tests.ps1')
     $pesterConfig.Run.PassThru     = $true
     $pesterConfig.Output.Verbosity = $Verbosity
 
+    if ($ReportTag) {
+        $pesterConfig.TestResult.Enabled = $true
+        $pesterConfig.TestResult.OutputFormat = 'NUnitXml'
+        $pesterConfig.TestResult.OutputPath = Join-Path -Path $repoRoot -ChildPath "test-results-$ReportTag.xml"
+    }
     if ($Coverage) {
         $coveragePaths = @(
-            (Join-Path $repoRoot 'PSAwake.psm1'),
-            (Join-Path $repoRoot 'Build-PSAwakeInstaller.ps1'),
-            (Join-Path $repoRoot 'Invoke-Build.ps1')
-        ) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }
+            foreach ($relative in $policy.CoverageTargets) {
+                $coverageFile = Join-Path -Path $repoRoot -ChildPath $relative
+                if (-not (Test-Path -LiteralPath $coverageFile -PathType Leaf)) { throw "Missing coverage target: $relative" }
+                $coverageFile
+            }
+        )
+        $coverageName = if ($ReportTag) { "coverage-$ReportTag.xml" } else { 'coverage-local.xml' }
 
         $pesterConfig.CodeCoverage.Enabled               = $true
         $pesterConfig.CodeCoverage.Path                  = $coveragePaths
         $pesterConfig.CodeCoverage.CoveragePercentTarget = $MinCoverage
         $pesterConfig.CodeCoverage.OutputFormat          = 'JaCoCo'
-        $pesterConfig.CodeCoverage.OutputPath            = (Join-Path $repoRoot 'coverage-local.xml')
+        $pesterConfig.CodeCoverage.OutputPath            = (Join-Path -Path $repoRoot -ChildPath $coverageName)
     }
 
     $testResult = Invoke-Pester -Configuration $pesterConfig
     $stepTimer.Stop()
 
-    if ($testResult.FailedCount -gt 0) {
-        throw "Gate 3 Failed: $($testResult.FailedCount) of $($testResult.TotalCount) Pester test(s) failed."
+    if ($testResult.Result -ne 'Passed' -or $testResult.FailedCount -gt 0 -or $testResult.PassedCount -lt 1) {
+        throw "Gate 3 Failed: $($testResult.Result); $($testResult.PassedCount) of $($testResult.TotalCount) tests passed."
     }
 
     $gate3Detail = "$($testResult.PassedCount)/$($testResult.TotalCount) tests passed"
@@ -425,8 +470,8 @@ else {
             Write-Information -MessageData $missedText -Tags 'Build' -InformationAction Continue
         }
 
-        if ($covPct -lt $MinCoverage) {
-            throw "Gate 3 Failed: Code coverage $covPct% is below target $MinCoverage%."
+        if ($rawCov -lt $MinCoverage) {
+            throw "Gate 3 Failed: Code coverage $rawCov% is below target $MinCoverage%."
         }
     }
 

@@ -42,8 +42,10 @@ LONG DESCRIPTION
       - Export-AwakeAgentSkills
           Exports AI agent configuration files (AGENTS.md, CLAUDE.md, and
           .agents/skills/keep-alive/SKILL.md) using UTF-8 (no BOM) and LF
-          line endings, or removes them with -Clean. Also accessible via
-          .\PSAwake.ps1 -ExportAgentSkills and .\Export-AwakeAgentSkills.ps1.
+          line endings. -Clean removes only unchanged files created by PSAwake,
+          not directories, unrelated files, or unmarked exports. From a source
+          checkout, use .\PSAwake.ps1 -ExportAgentSkills or
+          .\Export-AwakeAgentSkills.ps1. The module packages omit these wrappers.
 
     Stream Discipline and Secret Safety:
       Status banners are written exclusively to Stream 6 (Information) and can
@@ -61,9 +63,9 @@ EXAMPLES
     Keep awake until 5:00 PM local time (rolls forward to tomorrow if past):
         awake -Until '17:00' -DisplayOn
 
-    Wrap a long-running build or backup with a safe transcript label:
-        Invoke-WithAwake -Name 'Nightly Backup' -DisplayOn {
-            robocopy D:\Data E:\Backup /MIR /Z
+    From a source checkout, wrap local validation with a safe transcript label:
+        Invoke-WithAwake -Name 'Local validation' -DisplayOn {
+            .\Invoke-Build.ps1 -SkipPackage
         }
 
     Stream pipeline output cleanly to CSV while suppressing Stream 6 banners:
@@ -76,6 +78,7 @@ EXAMPLES
 
     Export AI agent configuration files and keep-alive skill metadata:
         Export-AwakeAgentSkills -Path . -Force -PassThru
+      From a source checkout only:
         .\PSAwake.ps1 -ExportAgentSkills
         .\PSAwake.ps1 -ExportAgentSkills -Clean
 
@@ -95,4 +98,5 @@ SEE ALSO
     Start-Awake
     Invoke-WithAwake
     Get-AwakeStatus
+    Export-AwakeAgentSkills
     https://github.com/mamanakis/PS-Tools/blob/main/docs/README.md

@@ -10,26 +10,25 @@ Thank you for your interest in contributing to `PSAwake`! This repository is mai
 
 ## Development Prerequisites
 
-- Windows with **Windows PowerShell 5.1** and/or **PowerShell 7+**
+- Windows with **Windows PowerShell 5.1** or **PowerShell 7.4+** for the pinned Pester 6 build gates. This is a contributor-tool requirement, not a new minimum for the PSAwake module.
 - [PSScriptAnalyzer](https://www.powershellgallery.com/packages/PSScriptAnalyzer)
-- [Pester](https://www.powershellgallery.com/packages/Pester) **5.0+**
+- [Pester](https://www.powershellgallery.com/packages/Pester) at the version pinned in [`PSAwake.BuildSettings.psd1`](PSAwake.BuildSettings.psd1)
 
 Install required modules if needed:
 
 ```powershell
-Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
-Install-Module Pester -Scope CurrentUser -Force -SkipPublisherCheck
+.\Invoke-Build.ps1 -InstallTools -CheckFormat -Coverage
 ```
 
 ## Local Validation
 
-Run the local build script before opening a pull request:
+Run the local build script before opening a pull request. To enable the optional staged-format check, run `git config core.hooksPath .githooks` and ensure PowerShell 7 (`pwsh`) is on `PATH`. The hook only reads the index. If it finds formatting drift, run the formatter, review the diff, and stage only the intended changes. For Markdown changes, run `python tools/check_docs_links.py`.
 
 ```powershell
 # Auto-format indentation/whitespace and run all 4 quality gates
 .\Invoke-Build.ps1 -Format
 
-# Verify code coverage (>= 85%)
+# Verify code coverage against the shared policy (85% by default)
 .\Invoke-Build.ps1 -Coverage -ShowMissed
 ```
 

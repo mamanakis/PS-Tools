@@ -1,0 +1,244 @@
+#Requires -Version 5.1
+#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
+
+# These inputs and fixtures are used across Pester script blocks.
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'InstallerPath', Justification = 'Pester container data is read in nested setup and test blocks.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Version', Justification = 'Pester container data is read in nested setup and test blocks.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Edition', Justification = 'Pester container data is read in nested setup and test blocks.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ModuleDirectory', Justification = 'Pester container data is read in nested setup and test blocks.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'versionRoot', Justification = 'Pester shares BeforeEach setup with the It blocks.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'profilePath', Justification = 'Pester shares BeforeEach setup with the It blocks.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'install', Justification = 'Pester shares BeforeEach setup with the It blocks.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'installerWorker', Justification = 'Pester passes the parsed worker from BeforeAll to test blocks.')]
+param (
+    [string]$InstallerPath,
+    [string]$Version,
+    [ValidateSet('Core', 'Desktop')]
+    [string]$Edition,
+    [string]$ModuleDirectory
+)
+
+Describe 'Exact release installer acceptance' {
+    BeforeAll {
+        $script:releaseRenameItem = Get-Command -Name 'Microsoft.PowerShell.Management\Rename-Item' -CommandType Cmdlet
+        # Parse the exact generated installer; inject approval decisions into its private worker.
+        $tokens = $null
+        $parseErrors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($InstallerPath, [ref]$tokens, [ref]$parseErrors)
+        if ($parseErrors.Count -ne 0) { throw 'The release installer could not be parsed.' }
+        $workerAst = $ast.EndBlock.Statements[-1].PipelineElements[0].CommandElements[0]
+        $installerWorker = $workerAst.ScriptBlock.GetScriptBlock()
+    }
+
+    BeforeEach {
+        $documents = Join-Path -Path $TestDrive -ChildPath ([guid]::NewGuid().ToString('N'))
+        $editionPath = Join-Path -Path $documents -ChildPath $ModuleDirectory
+        $moduleRoot = Join-Path -Path $editionPath -ChildPath 'Modules/PSAwake'
+        $versionRoot = Join-Path -Path $moduleRoot -ChildPath $Version
+        $profilePath = Join-Path -Path $editionPath -ChildPath 'Microsoft.PowerShell_profile.ps1'
+        $install = @{
+            Edition       = $Edition
+            DocumentsRoot = $documents
+            Scope         = 'CurrentUser'
+            NoImport      = $true
+        }
+    }
+
+    It 'Replaces the current version and preserves a side-by-side version' {
+        & $InstallerPath @install
+        $older = if ($Version -eq '0.0.0') { '0.0.1' } else { '0.0.0' }
+        $sideBySide = Join-Path -Path $moduleRoot -ChildPath "$older/keep.txt"
+        $oldFile = Join-Path -Path $versionRoot -ChildPath 'old.txt'
+        $null = [System.IO.Directory]::CreateDirectory((Split-Path -Path $sideBySide -Parent))
+        [System.IO.File]::WriteAllText($sideBySide, 'side-by-side installation')
+        [System.IO.File]::WriteAllText($oldFile, 'replaced installation')
+        & $InstallerPath @install
+
+        Test-Path -LiteralPath $oldFile | Should -BeFalse
+        [System.IO.File]::ReadAllText($sideBySide) | Should -BeExactly 'side-by-side installation'
+        Test-Path -LiteralPath (Join-Path -Path $versionRoot -ChildPath 'PSAwake.psd1') -PathType Leaf | Should -BeTrue
+        @(Get-ChildItem -LiteralPath $moduleRoot -Force | Where-Object { $_.Name -match '^\.(staging|backup)-' }).Count | Should -Be 0
+    }
+
+    It 'Restores the original version when activation fails after the backup move' {
+        & $InstallerPath @install
+        $oldFile = Join-Path -Path $versionRoot -ChildPath 'restore.txt'
+        [System.IO.File]::WriteAllText($oldFile, 'original installation')
+        $manifest = Join-Path -Path $versionRoot -ChildPath 'PSAwake.psd1'
+        $before = (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash
+        # Pester 6 needs an explicit pass-through for the real backup and restoration moves.
+        Mock -CommandName Rename-Item -MockWith { & $script:releaseRenameItem @PesterBoundParameters }
+        Mock -CommandName Rename-Item -ParameterFilter {
+            $LiteralPath -match '[\\/]\.staging-'
+        } -MockWith { throw 'PSAwake acceptance: simulated activation failure' }
+
+        { & $InstallerPath @install } | Should -Throw '*simulated activation failure*'
+        [System.IO.File]::ReadAllText($oldFile) | Should -BeExactly 'original installation'
+        (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash | Should -BeExactly $before
+        @(Get-ChildItem -LiteralPath $moduleRoot -Force | Where-Object { $_.Name -match '^\.(staging|backup)-' }).Count | Should -Be 0
+    }
+
+    It 'Reports activation and rollback errors and preserves the recovery backup' {
+        & $InstallerPath @install
+        [System.IO.File]::WriteAllText((Join-Path -Path $versionRoot -ChildPath 'restore.txt'), 'original installation')
+        Mock -CommandName Rename-Item -MockWith { & $script:releaseRenameItem @PesterBoundParameters }
+        Mock -CommandName Rename-Item -ParameterFilter {
+            $LiteralPath -match '[\\/]\.staging-'
+        } -MockWith { throw 'PSAwake acceptance: simulated activation failure' }
+        Mock -CommandName Rename-Item -ParameterFilter {
+            $LiteralPath -match '[\\/]\.backup-'
+        } -MockWith { throw 'PSAwake acceptance: simulated rollback failure' }
+
+        $failure = { & $InstallerPath @install } | Should -Throw '*simulated activation failure*Rollback failed:*simulated rollback failure*' -PassThru
+        $backups = @(Get-ChildItem -LiteralPath $moduleRoot -Directory -Force | Where-Object { $_.Name -like '.backup-*' })
+        $backups.Count | Should -Be 1
+        $failure.Exception.Message | Should -Match ([regex]::Escape($backups[0].FullName))
+        $retainedFile = Join-Path -Path $backups[0].FullName -ChildPath 'restore.txt'
+        [System.IO.File]::ReadAllText($retainedFile) | Should -BeExactly 'original installation'
+        Test-Path -LiteralPath $versionRoot | Should -BeFalse
+        @(Get-ChildItem -LiteralPath $moduleRoot -Force | Where-Object { $_.Name -like '.staging-*' }).Count | Should -Be 0
+    }
+
+    It 'Uses the current PowerShell location for a relative Documents root' {
+        $install.DocumentsRoot = '.\RelativeDocuments'
+        $expected = Join-Path -Path $TestDrive -ChildPath "RelativeDocuments/$ModuleDirectory/Modules/PSAwake/$Version/PSAwake.psd1"
+        $relativeProfile = Join-Path -Path $TestDrive -ChildPath "RelativeDocuments/$ModuleDirectory/Microsoft.PowerShell_profile.ps1"
+        Push-Location -LiteralPath $TestDrive
+        try {
+            & $InstallerPath @install -AddPromptBadge -WhatIf
+            Test-Path -LiteralPath (Join-Path -Path $TestDrive -ChildPath 'RelativeDocuments') | Should -BeFalse
+            & $InstallerPath @install -AddPromptBadge
+            Test-Path -LiteralPath $expected -PathType Leaf | Should -BeTrue
+            Test-Path -LiteralPath $relativeProfile -PathType Leaf | Should -BeTrue
+        }
+        finally {
+            Pop-Location
+        }
+    }
+
+    It 'Preserves bytes and encoding through preview, badge updates, and uninstall' {
+        $null = [System.IO.Directory]::CreateDirectory($editionPath)
+        $original = "  # Caf$([char]0x00E9) $([char]0x4E2D)`r`n`$env:PSAWAKE_USER_SAMPLE = 'keep'  "
+        $encodings = @(
+            [System.Text.UTF8Encoding]::new($false)
+            [System.Text.UTF8Encoding]::new($true)
+            [System.Text.UnicodeEncoding]::new($false, $true)
+        )
+        foreach ($encoding in $encodings) {
+            [byte[]]$bytes = $encoding.GetPreamble() + $encoding.GetBytes($original)
+            $snapshot = [System.Convert]::ToBase64String($bytes)
+            [System.IO.File]::WriteAllBytes($profilePath, $bytes)
+            & $InstallerPath @install -WhatIf -AddPromptBadge
+            [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes($profilePath)) | Should -BeExactly $snapshot
+            & $InstallerPath @install
+            [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes($profilePath)) | Should -BeExactly $snapshot
+            & $InstallerPath @install -AddPromptBadge
+            $installedBytes = [System.IO.File]::ReadAllBytes($profilePath)
+            $unchangedPrefix = [System.Convert]::ToBase64String($installedBytes, 0, $bytes.Length)
+            $unchangedPrefix | Should -BeExactly $snapshot
+            $backups = @(Get-ChildItem -LiteralPath $editionPath -File -Filter '*.psawake-*.bak' | ForEach-Object {
+                    [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes($_.FullName))
+                })
+            $backups | Should -Contain $snapshot
+            $after = [System.Convert]::ToBase64String($installedBytes)
+            & $InstallerPath @install -AddPromptBadge
+            [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes($profilePath)) | Should -BeExactly $after
+            $profileText = $encoding.GetString($installedBytes)
+            [regex]::Matches($profileText, '(?m)^# >>> PSAwake Prompt Indicator >>>').Count | Should -Be 1
+            & $InstallerPath @install -Uninstall
+            [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes($profilePath)) | Should -BeExactly $snapshot
+            Test-Path -LiteralPath $moduleRoot | Should -BeFalse
+        }
+    }
+
+    It 'Leaves unsupported bytes and marker-like here-string content untouched' {
+        $null = [System.IO.Directory]::CreateDirectory($editionPath)
+        [System.IO.File]::WriteAllBytes($profilePath, [byte[]]@(0x23, 0x20, 0xFF))
+        $before = (Get-FileHash -LiteralPath $profilePath -Algorithm SHA256).Hash
+        & $InstallerPath @install -AddPromptBadge
+        (Get-FileHash -LiteralPath $profilePath -Algorithm SHA256).Hash | Should -BeExactly $before
+        $profileText = @'
+$example = @"
+# >>> PSAwake Prompt Indicator >>>
+Not a PSAwake block.
+# <<< PSAwake Prompt Indicator <<<
+"@
+'@
+        [System.IO.File]::WriteAllText($profilePath, $profileText)
+        & $InstallerPath @install -Uninstall
+        [System.IO.File]::ReadAllText($profilePath) | Should -BeExactly $profileText
+    }
+
+    It 'Does not write or import when installation approval is declined for every edition' {
+        $out = @(& $installerWorker -Edition All -Scope CurrentUser -DocumentsRoot $documents -AddPromptBadge:$true -Approve { $false })
+        $out.Count | Should -Be 0
+        Test-Path -LiteralPath $documents | Should -BeFalse
+    }
+
+    It 'Edits and imports only the approved edition when the preferred edition is declined' {
+        $otherDir = if ($ModuleDirectory -eq 'PowerShell') { 'WindowsPowerShell' } else { 'PowerShell' }
+        $approvedRoot = Join-Path -Path $documents -ChildPath $otherDir
+        $prefix = $approvedRoot + [System.IO.Path]::DirectorySeparatorChar
+        $approveOther = ({
+                param ([string]$Target)
+                $Target.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)
+            }).GetNewClosure()
+        try {
+            $out = & $installerWorker -Edition All -Scope CurrentUser -DocumentsRoot $documents -AddPromptBadge:$true -Approve $approveOther
+            $out.PSObject.TypeNames | Should -Contain 'PSAwake.Status'
+            Test-Path -LiteralPath $editionPath | Should -BeFalse
+            Test-Path -LiteralPath (Join-Path -Path $approvedRoot -ChildPath "Modules/PSAwake/$Version/PSAwake.psd1") | Should -BeTrue
+            Test-Path -LiteralPath (Join-Path -Path $approvedRoot -ChildPath 'Microsoft.PowerShell_profile.ps1') | Should -BeTrue
+        }
+        finally {
+            Remove-Module -Name PSAwake -Force -ErrorAction SilentlyContinue
+            if (Get-TypeData -TypeName 'PSAwake.Status') {
+                Remove-TypeData -TypeName 'PSAwake.Status'
+            }
+        }
+    }
+
+    It 'Leaves the module and profile untouched when uninstall approval is declined' {
+        & $InstallerPath @install -AddPromptBadge
+        $before = (Get-FileHash -LiteralPath $profilePath -Algorithm SHA256).Hash
+        & $installerWorker -Edition $Edition -Scope CurrentUser -DocumentsRoot $documents -Uninstall:$true -Approve { $false }
+        Test-Path -LiteralPath $versionRoot -PathType Container | Should -BeTrue
+        (Get-FileHash -LiteralPath $profilePath -Algorithm SHA256).Hash | Should -BeExactly $before
+    }
+
+    It 'Acquires and restores actual Win32 thread flags without mocks' {
+        & $InstallerPath @install
+        $manifest = Join-Path -Path $versionRoot -ChildPath 'PSAwake.psd1'
+        $module = Import-Module -Name $manifest -PassThru -ErrorAction Stop
+        try {
+            # The runner starts a clean PowerShell process for this test step. The probes
+            # request the expected state and inspect the actual prior state on this thread.
+            & $module {
+                Initialize-AwakeInterop
+                $continuous = [uint32]2147483648
+                $system = [uint32]2147483649
+                $systemAndDisplay = [uint32]2147483651
+                $prior = Invoke-Win32SetExecutionState -RawFlags $system
+                if ($prior -eq 0) { throw 'Could not seed real Win32 execution state.' }
+                try {
+                    $during = Invoke-WithAwake -Name 'Release native smoke' -Quiet -DisplayOn -ScriptBlock {
+                        Invoke-Win32SetExecutionState -RawFlags $systemAndDisplay
+                    }
+                    if ($during -ne $systemAndDisplay) { throw "Unexpected Win32 flags during acquisition: $during" }
+                    $after = Invoke-Win32SetExecutionState -RawFlags $system
+                    if ($after -ne $system) { throw "Expected the previous system-only state, got: $after" }
+                }
+                finally {
+                    $restored = Invoke-Win32SetExecutionState -RawFlags ($prior -bor $continuous)
+                    if ($restored -eq 0) { throw 'Could not restore the original Win32 execution state.' }
+                }
+            }
+        }
+        finally {
+            Remove-Module -ModuleInfo $module -Force
+            if (Get-TypeData -TypeName 'PSAwake.Status') {
+                Remove-TypeData -TypeName 'PSAwake.Status'
+            }
+        }
+    }
+}

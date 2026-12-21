@@ -7,7 +7,7 @@
 
 A lightweight, pure-PowerShell **keep-alive (`caffeinate` / PowerToys Awake alternative)** module for Windows that prevents idle-triggered system sleep and display timeout—with **zero external dependencies** and **no Administrator privileges required**.
 
-Compatible with both **Windows PowerShell 5.1 (`Desktop`)** and **PowerShell 7+ (`Core`)**.
+Supports **Windows PowerShell 5.1 (`Desktop`)** and **PowerShell 7 (`Core`)** on Windows. Release jobs record the exact Windows build and PowerShell version tested; they do not certify every Windows or PowerShell 7 version. See [Release Process](docs/governance/release-process.md#3-tagging--automated-publishing-releaseyml).
 
 ---
 
@@ -24,19 +24,15 @@ Compatible with both **Windows PowerShell 5.1 (`Desktop`)** and **PowerShell 7+ 
 
 ## Quick Installation
 
+From a reviewed checkout, run the [small installer bootstrap](Install-PSAwakeVerified.ps1) with a trusted copy of Cosign v3 on `PATH`:
+
 ```powershell
-# Quick Web Install (CurrentUser across Windows PowerShell 5.1 + PowerShell 7+)
-irm https://github.com/mamanakis/PS-Tools/releases/latest/download/Install-PSAwake.ps1 | iex
-
-# Web Install with the live $PROFILE prompt badge enabled
-& ([scriptblock]::Create((irm https://github.com/mamanakis/PS-Tools/releases/latest/download/Install-PSAwake.ps1))) -AddPromptBadge
-
-# Or compile & run the SHA-256-verified offline installer from source
-.\Build-PSAwakeInstaller.ps1
-.\dist\Install-PSAwake.ps1 -AddPromptBadge
+.\Install-PSAwakeVerified.ps1
 ```
 
-For enterprise `AllSigned` code-signing (`-NoImport`), manual `.zip` installation, `$PROFILE` customization, and uninstallation (`-Uninstall`), see [Installation & Deployment](docs/operations/installation-and-deployment.md).
+It resolves the latest stable release, verifies the signed checksum manifest and installer hash, then shows the evidence before asking you to type `INSTALL`. Use `-VerifyOnly` to check without installing, or `-Tag vX.Y.Z` to select an exact stable release. The bootstrap installs for the current user without importing the module or changing `$PROFILE`.
+
+For [manual verification, offline installation, and `AllSigned` deployment](docs/operations/installation-and-deployment.md), see the deployment guide. Cosign is only needed for verifying release downloads; it is not a module runtime dependency.
 
 ---
 
@@ -72,19 +68,19 @@ Start-Awake -Until '2027-01-15 08:00' -DisplayOn
 ### 2. Wrapping Long-Running Tools (`Invoke-WithAwake` / `iawake`)
 
 ```powershell
-# Keep system awake only while a build, scan, or deployment runs
-iawake { terraform apply -auto-approve }
+# In a PSAwake source checkout, keep the system awake during local validation
+iawake { .\Invoke-Build.ps1 -SkipPackage }
 
-# Provide a safe label for transcripts/-WhatIf and keep the monitor on
-Invoke-WithAwake -Name 'Nightly Backup' -DisplayOn {
-    robocopy D:\Data E:\Backup /MIR /Z
+# Preview a read-only workload without running it or changing power state
+Invoke-WithAwake -Name 'File inventory' -DisplayOn -WhatIf {
+    Get-ChildItem -LiteralPath . -File
 }
 
 # Stream pipeline objects cleanly to CSV using -Quiet (suppresses stream 6 banners)
 iawake -Quiet { Get-ChildItem C:\Logs -Recurse } | Export-Csv .\logs.csv -NoTypeInformation
 
-# Execute a validated script or binary file with arguments
-iawake -FilePath .\deploy.cmd -ArgumentList 'production', '--verify'
+# Preview a validated script file without running it
+iawake -FilePath .\Invoke-Build.ps1 -WhatIf
 ```
 
 ### 3. Inspecting Status & ETS Properties (`Get-AwakeStatus` / `awakestatus`)
@@ -124,10 +120,10 @@ Full systems engineering, architecture, verification, operations, and governance
 
 ## Local Development & Quality Gates
 
-Run all four validation gates locally (Manifest/XML schema, `PSScriptAnalyzer`, Pester 5+/6+ unit & sandboxed installer tests, and offline installer compilation):
+Run all four validation gates locally (Manifest/XML schema, `PSScriptAnalyzer`, pinned Pester unit & sandboxed installer tests, and offline installer compilation):
 
 ```powershell
-.\Invoke-Build.ps1
+.\Invoke-Build.ps1 -InstallTools -CheckFormat
 
 # Enforce the >= 85% code coverage gate and inspect any uncovered lines
 .\Invoke-Build.ps1 -Coverage -ShowMissed
@@ -144,7 +140,10 @@ Generate `AGENTS.md`, `CLAUDE.md`, and `.agents/skills/keep-alive/SKILL.md` in a
 # Overwrite existing files and inspect the structured export summary
 .\PSAwake.ps1 -ExportAgentSkills -Force -PassThru
 
-# Remove generated agent configuration files
+# Preview removal of unchanged files created by PSAwake
+.\PSAwake.ps1 -ExportAgentSkills -Clean -WhatIf
+
+# Remove unchanged marked files only; older unmarked exports are not adopted
 .\PSAwake.ps1 -ExportAgentSkills -Clean
 ```
 

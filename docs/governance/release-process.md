@@ -9,8 +9,8 @@ This document describes how versions, changelogs, local verification gates, and 
 `PSAwake` adheres strictly to [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) (`MAJOR.MINOR.PATCH`):
 
 - **MAJOR (`X.0.0`):** Breaking changes to exported cmdlet parameters, error IDs, output types, or minimum PowerShell version.
-- **MINOR (`2.X.0`):** Backwards-compatible new features, switches, ETS properties, or packaging capabilities.
-- **PATCH (`2.2.X`):** Backwards-compatible bug fixes, security hardening, and documentation/help improvements.
+- **MINOR (`X.Y.0`):** Backwards-compatible new features, switches, ETS properties, or packaging capabilities.
+- **PATCH (increment `Z` in `X.Y.Z`):** Backwards-compatible bug fixes, security hardening, and documentation/help improvements.
 - **Pre-Releases (`vX.Y.Z-rc.1`):** Supported by `.github/workflows/release.yml`; automatically marked `--prerelease` on GitHub Releases while verifying `ModuleVersion == X.Y.Z` in `PSAwake.psd1`.
 
 ---
@@ -23,7 +23,7 @@ Before creating a release tag, complete and commit the following updates on `mai
    - Update `ModuleVersion = 'X.Y.Z'`.
    - Update `PrivateData.PSData.ReleaseNotes` with a concise summary for `vX.Y.Z`.
 2. **Update Documentation & `CHANGELOG.md`:**
-   - Move items under `## [Unreleased]` in [CHANGELOG.md](../../CHANGELOG.md) into a dated section header matching `## [X.Y.Z] - YYYY-MM-DD` (following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)).
+   - Move items under `## [Unreleased]` in [CHANGELOG.md](../../CHANGELOG.md) into the section for `X.Y.Z` (following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)). A rehearsal or prerelease may use `TBD`; before pushing a stable tag replace it with the actual release date (`## [X.Y.Z] - YYYY-MM-DD`). The stable tag build rejects missing, empty, or undated release entries.
    - Update the `[Unreleased]` and `[X.Y.Z]` comparison links at the bottom of `CHANGELOG.md`.
    - Update version references in `docs/` if public contracts changed.
 3. **Run Full Local Quality Gates (`Invoke-Build.ps1`):**
@@ -53,24 +53,30 @@ git tag -a vX.Y.Z -m "Release vX.Y.Z"
 git push origin vX.Y.Z
 ```
 
-Pushing a `v*` tag triggers `.github/workflows/release.yml`, which executes two sequential stages:
+Pushing a `v*` tag triggers `.github/workflows/release.yml`. The workflow builds once, tests the exact package files on GitHub-hosted Windows runners, then signs and publishes those files without rebuilding them.
 
-### Stage 1: `verify` (`contents: read`)
-- Validates that the Git tag matches `^v(?<ver>\d+\.\d+\.\d+)(?<pre>-.+)?$` and that `<ver>` equals `PSAwake.psd1` `ModuleVersion`.
-- Runs `PSScriptAnalyzer` (`1.25.0`) across all 5 PowerShell source/build/test files with zero warnings allowed.
-- Runs the full `Pester` (`6.3.0`) suite on both **PowerShell 7 (`pwsh`)** and **Windows PowerShell 5.1 (`powershell`)**.
+### Stage 1: `build` (`contents: read`)
+- Checks out the event commit and validates that the `vX.Y.Z` portion of the tag matches `PSAwake.psd1`.
+- Compiles `Install-PSAwake.ps1` and packs `PSAwake-<tag>.zip` with the versioned module, conceptual help, package-specific README, license, and changelog. The package README links to the source commit. The link checker runs on both the staged package and the extracted ZIP.
+- Creates `SHA256SUMS.txt` and release notes from the matching changelog section, source commit, workflow run link, and package hashes. Uploads them with the two packages as one artifact retained for 30 days and exposes the artifact ID and checksum-manifest hash as build outputs.
 
-### Stage 2: `publish` (`environment: release`, `contents: write`, `id-token: write`)
-- Protected by the GitHub `release` environment approval gate.
-- Compiles `dist\Install-PSAwake.ps1` via `Build-PSAwakeInstaller.ps1` and smoke-tests `-AddPromptBadge -WhatIf` and `-Edition Core`.
-- Packages the versioned archive `PSAwake-vX.Y.Z.zip` containing `PSAwake/<Version>/{PSAwake.psd1, PSAwake.psm1, PSAwake.Types.ps1xml, PSAwake.Format.ps1xml, en-US/about_PSAwake.help.txt, README.md, LICENSE, CHANGELOG.md}`.
-- Generates `SHA256SUMS.txt` covering both `Install-PSAwake.ps1` and `PSAwake-vX.Y.Z.zip`.
-- Uses the pinned `sigstore/cosign-installer` action and its default Cosign CLI. Signs `SHA256SUMS.txt` with GitHub Actions OpenID Connect and verifies the signature against the exact `release.yml` tag identity before publishing. Signing or verification failure blocks publication. The release includes `SHA256SUMS.txt.sigstore.json`.
-- Extracts the `## [X.Y.Z]` release notes section from `CHANGELOG.md`, appends the SHA-256 checksum block, and idempotently creates or updates the GitHub Release via `gh release`.
+### Stage 2: `verify` (`contents: read`)
+- Runs shared format, manifest and analyzer gates on Core, and the shared pinned Pester and coverage gate on **PowerShell 7** and **Windows PowerShell 5.1**. `PSAwake.BuildSettings.psd1` defines the versions and threshold.
+- Both legs download by the same build artifact ID and fail if the manifest hash or either package hash differs. They preview and stage the installer in a temporary Documents folder, then import the installed module and the module extracted from the ZIP. They verify version, help-file presence, and that `Get-AwakeStatus -Quiet` returns a Boolean. The job summary reports the engine and the tested hashes. A separate runner process checks same-version replacement, side-by-side version preservation, relative Documents paths, successful rollback after an injected activation failure, retained backup files and diagnostics after an injected rollback failure, and profile preservation through uninstall. A native test verifies real Win32 acquisition and prior-state restoration. The acceptance summary records the Windows build and PowerShell version and labels injected decisions versus native checks. Test `-Confirm` interactively on each engine in a disposable Documents root before release; the approval fixtures do not exercise the console prompt UI.
+
+### Stage 3: `publish` (`environment: release`, `contents: write`, `id-token: write`)
+- Runs only on a tag push after both matrix legs pass. Configure the `release` environment's required reviewers and deployment rules in GitHub; naming the environment in YAML does not configure reviewer approval.
+- Downloads the same artifact by ID and rechecks the checksum manifest, package hashes, and release notes. It does not check out source or rebuild the installer or ZIP.
+- Uses the pinned Cosign installer action. Signs the unchanged `SHA256SUMS.txt` with GitHub Actions OpenID Connect and verifies the resulting `SHA256SUMS.txt.sigstore.json` against the exact `.github/workflows/release.yml` tag identity before publishing.
+- Checks that the remote tag still resolves to the tested commit and creates the GitHub Release with `--verify-tag`. Existing releases and drafts are not edited or overwritten. If a previous run left a draft, inspect it before retrying; for a correction to a published release, use a new version tag. Protect release tags in GitHub to prevent retagging outside this workflow.
+
+### Rehearse without publishing
+
+Once the workflow is on the default branch, use **Actions → PSAwake Release → Run workflow** and select the source ref and a release tag matching that ref's module version (for example, `v2.4.0-rc.1` for `2.4.0`). The input tag need not exist for a rehearsal. This runs `build` and both `verify` legs without invoking the signer or publishing. To exercise signing and publishing as well, push an unused prerelease tag after the rehearsal passes. Use the manual Sigstore check below for prereleases; the verified-install bootstrap accepts stable tags only. Use an isolated `-DocumentsRoot` to test a prerelease without replacing a stable module with the same numeric version. If build artifacts have expired, a new workflow run must build and retest them.
 
 ### Verify downloaded assets before running or extracting them
 
-Download `SHA256SUMS.txt`, `SHA256SUMS.txt.sigstore.json`, and the installer and ZIP from the same release. In that directory, run the following in PowerShell with Cosign v3 installed. Set `$tag` to the exact release tag, including any prerelease suffix. Older releases without the bundle cannot be verified this way.
+Download `SHA256SUMS.txt`, `SHA256SUMS.txt.sigstore.json`, and the asset you intend to use (the installer or ZIP) from the same release. In that directory, run the following in PowerShell with Cosign v3 installed. Set `$tag` to the exact release tag, including any prerelease suffix. Older releases without the bundle cannot be verified this way.
 
 ```powershell
 $tag = 'vX.Y.Z' # Replace with the expected release tag.
@@ -80,7 +86,8 @@ cosign verify-blob --bundle './SHA256SUMS.txt.sigstore.json' --certificate-ident
 if ($LASTEXITCODE -ne 0) { throw 'Release signature verification failed.' }
 
 $signedSums = Get-Content -LiteralPath './SHA256SUMS.txt' -ErrorAction Stop
-foreach ($name in @('Install-PSAwake.ps1', "PSAwake-$tag.zip")) {
+$assetNames = @('Install-PSAwake.ps1') # For the ZIP, use @("PSAwake-$tag.zip").
+foreach ($name in $assetNames) {
     $hash = (Get-FileHash -LiteralPath "./$name" -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
     if ($signedSums -cnotcontains "$hash  $name") { throw "Checksum mismatch for $name." }
 }
@@ -92,7 +99,7 @@ Cosign verifies the authenticity of the checksum file; it does not replace Authe
 
 ## 4. Advisory Checks and Action Update Review
 
-- **Review findings in Actions.** Use the Trivy run **Summary**, zizmor check annotations, and the Pinact job log. An advisory check is not a required merge or release gate. A failed audit step is not a clean scan: determine whether it reported findings or failed to complete.
+- **Review findings in Actions.** Use the Trivy run **Summary** for the aggregate suspected-secret count, zizmor check annotations, and the Pinact job log. Investigate suspected secrets privately; do not paste findings or matched text into issues. An advisory check is not a required merge or release gate. A failed audit step is not a clean scan: determine whether it reported findings or failed to complete.
 - **Run on demand.** Once the workflows are on the default branch, open **Actions**, select **PSAwake Security Scan**, **PSAwake Workflow Security Audit**, or **PSAwake Action Pin Audit**, and select **Run workflow**.
 - **Review Dependabot PRs before merging.** Confirm that the new full-length SHA matches the intended upstream version comment and review the release notes. Dependabot applies a 14-day cooldown to routine version updates, not security updates. Pinact also reports on age, but neither mechanism enforces a merge-time wait for manual updates. If a strict wait is needed, check the upstream publication date before adopting a version; a tag or commit timestamp is not necessarily that date.
 - **Maintain the Trivy CLI separately.** Update `TRIVY_VERSION` and `TRIVY_CHECKSUMS_SHA256` together from the publisher's release; the workflow verifies the checksum manifest and the archive before running the scanner. Smoke-test the updated workflow manually. Dependabot manages `uses:` references, not this binary pin.

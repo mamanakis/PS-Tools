@@ -256,13 +256,14 @@ Describe '10. Module Manifest & Format.ps1xml Validation' {
             $manifest = Test-ModuleManifest -Path $script:manifestPath -ErrorAction Stop
 
             $manifest.Name                     | Should -Be 'PSAwake'
-            $manifest.Version                  | Should -Be ([version]'2.3.0')
             $manifest.RootModule               | Should -Be 'PSAwake.psm1'
             $manifest.ExportedFunctions.Keys   | Should -HaveCount 4
             $manifest.ExportedAliases.Keys     | Should -HaveCount 4
 
             # Verify rawpsd1 contains no '*' wildcards that degrade PowerShell auto-discovery
             $rawData = Read-ManifestHashtable -Path $script:manifestPath
+            $rawData.ModuleVersion | Should -Match '^\d+\.\d+\.\d+$'
+            $manifest.Version | Should -Be ([version]$rawData.ModuleVersion)
             $rawData.FunctionsToExport | Should -Not -Contain '*'
             $rawData.AliasesToExport   | Should -Not -Contain '*'
             $rawData.CmdletsToExport   | Should -BeNullOrEmpty
@@ -487,6 +488,19 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
         }
 
 
+        It 'Writes a relative output path under the PowerShell filesystem location' {
+            Push-Location -LiteralPath $script:sandboxRoot
+            try {
+                $artifact = & $script:buildScriptPath -OutputPath '.\relative-build\Install-PSAwake.ps1'
+                $expected = [System.IO.Path]::Combine($script:sandboxRoot, 'relative-build', 'Install-PSAwake.ps1')
+                $artifact.FullName | Should -BeExactly $expected
+                Test-Path -LiteralPath $expected -PathType Leaf | Should -BeTrue
+            }
+            finally {
+                Pop-Location
+            }
+        }
+
         It 'Fails fast when a required source file is missing or malformed' {
             $brokenSrc = Join-Path $TestDrive 'BrokenSource'
             New-Item -Path $brokenSrc -ItemType Directory -Force | Out-Null
@@ -568,7 +582,7 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
             $cleanedProfile | Should -Not -Match 'PSAwake Prompt Indicator'
         }
 
-        It 'Runs cleanly via dot-sourced ScriptBlock (irm | iex model) without leaking internal variables or preferences' {
+        It 'Runs cleanly via a dot-sourced local ScriptBlock without leaking internal variables or preferences' {
             $iexDocs = Join-Path $script:sandboxRoot 'IexDocs'
             $installerRaw = Get-Content -LiteralPath $script:distInstaller -Raw
             $prevEap = $ErrorActionPreference
@@ -1302,6 +1316,10 @@ Describe '14. Agent Skills Export' {
         $forceResult = Export-AwakeAgentSkills -Path $script:agentSandbox -Force -PassThru -InformationAction SilentlyContinue
         $forceResult.OverwrittenCount | Should -Be 3
         [System.IO.File]::ReadAllText($agentsFile) | Should -Match 'PSAwake Agent Rules'
+
+        $cleanResult = Export-AwakeAgentSkills -Path $script:agentSandbox -Clean -PassThru -InformationAction SilentlyContinue
+        $cleanResult.RemovedCount | Should -Be 2
+        Test-Path -LiteralPath $agentsFile -PathType Leaf | Should -BeTrue
     }
 
     It 'Respects -WhatIf without creating or removing files' {
@@ -1315,20 +1333,77 @@ Describe '14. Agent Skills Export' {
         Test-Path -LiteralPath (Join-Path $script:agentSandbox '.agents') | Should -BeTrue
     }
 
-    It 'Removes generated .agents/, AGENTS.md, and CLAUDE.md when -Clean is specified' {
+    It 'Removes generated files but leaves directories in place when -Clean is specified' {
         Export-AwakeAgentSkills -Path $script:agentSandbox -InformationAction SilentlyContinue
 
         $cleanResult = Export-AwakeAgentSkills -Path $script:agentSandbox -Clean -PassThru -InformationAction SilentlyContinue
         $cleanResult.Action | Should -Be 'Clean'
         $cleanResult.RemovedCount | Should -Be 3
 
-        Test-Path -LiteralPath (Join-Path $script:agentSandbox '.agents') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:agentSandbox '.agents') -PathType Container | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $script:agentSandbox '.agents\skills\keep-alive\SKILL.md') | Should -BeFalse
         Test-Path -LiteralPath (Join-Path $script:agentSandbox 'AGENTS.md') | Should -BeFalse
         Test-Path -LiteralPath (Join-Path $script:agentSandbox 'CLAUDE.md') | Should -BeFalse
 
         $secondClean = Export-AwakeAgentSkills -Path $script:agentSandbox -Clean -PassThru -InformationAction SilentlyContinue
         $secondClean.RemovedCount | Should -Be 0
         $secondClean.SkippedCount | Should -Be 3
+    }
+
+
+    It 'Keeps unrelated skills, edited exports, and user files even with -Clean -Force' {
+        $agentsFile = Join-Path $script:agentSandbox 'AGENTS.md'
+        [System.IO.File]::WriteAllText($agentsFile, 'User-owned instructions')
+        Export-AwakeAgentSkills -Path $script:agentSandbox -InformationAction SilentlyContinue
+
+        $claudeFile = Join-Path $script:agentSandbox 'CLAUDE.md'
+        [System.IO.File]::AppendAllText($claudeFile, 'User edit')
+        $otherSkill = Join-Path $script:agentSandbox '.agents\skills\other\SKILL.md'
+        $null = [System.IO.Directory]::CreateDirectory((Split-Path -Path $otherSkill -Parent))
+        [System.IO.File]::WriteAllText($otherSkill, 'Unrelated skill')
+
+        $result = Export-AwakeAgentSkills -Path $script:agentSandbox -Clean -Force -PassThru -InformationAction SilentlyContinue
+        $result.RemovedCount | Should -Be 1
+        [System.IO.File]::ReadAllText($agentsFile) | Should -Be 'User-owned instructions'
+        [System.IO.File]::ReadAllText($claudeFile) | Should -Match 'User edit'
+        [System.IO.File]::ReadAllText($otherSkill) | Should -Be 'Unrelated skill'
+    }
+
+    It 'Does not adopt an older unmarked file or a copied export' {
+        $source = Join-Path $script:agentSandbox 'source'
+        $target = Join-Path $script:agentSandbox 'target'
+        Export-AwakeAgentSkills -Path $source -InformationAction SilentlyContinue
+        $null = [System.IO.Directory]::CreateDirectory($target)
+        $legacyFile = Join-Path $target 'AGENTS.md'
+        $original = [System.IO.File]::ReadAllText((Join-Path $source 'AGENTS.md'))
+        $legacyText = $original -replace '(?m)^<!-- PSAwake export v1 sha256=[0-9A-F]{64} -->\n\z', ''
+        [System.IO.File]::WriteAllText($legacyFile, $legacyText)
+        $copy = Join-Path $target 'CLAUDE.md'
+        Copy-Item -LiteralPath (Join-Path $source 'CLAUDE.md') -Destination $copy
+
+        $result = Export-AwakeAgentSkills -Path $target -Clean -PassThru -InformationAction SilentlyContinue
+        $result.RemovedCount | Should -Be 0
+        [System.IO.File]::ReadAllText($legacyFile) | Should -BeExactly $legacyText
+        Test-Path -LiteralPath $copy -PathType Leaf | Should -BeTrue
+    }
+
+    It 'Skips linked export paths for both cleanup and forced export' -Skip:($env:OS -ne 'Windows_NT') {
+        $outside = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $outsideFile = Join-Path $outside 'skills\keep-alive\SKILL.md'
+        $null = [System.IO.Directory]::CreateDirectory((Split-Path -Path $outsideFile -Parent))
+        [System.IO.File]::WriteAllText($outsideFile, 'Outside workspace')
+        $junction = Join-Path $script:agentSandbox '.agents'
+        $null = New-Item -Path $junction -ItemType Junction -Target $outside
+        try {
+            $result = Export-AwakeAgentSkills -Path $script:agentSandbox -Clean -PassThru -InformationAction SilentlyContinue
+            $result.Results.Status | Should -Contain 'UnsafePath'
+            $result = Export-AwakeAgentSkills -Path $script:agentSandbox -Force -PassThru -InformationAction SilentlyContinue
+            $result.Results.Status | Should -Contain 'UnsafePath'
+            [System.IO.File]::ReadAllText($outsideFile) | Should -Be 'Outside workspace'
+        }
+        finally {
+            [System.IO.Directory]::Delete($junction)
+        }
     }
 
     It 'Supports invocation through PSAwake.ps1 and Export-AwakeAgentSkills.ps1 wrappers' {
@@ -1372,6 +1447,19 @@ Describe '15. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
         if (Test-Path -LiteralPath $srcEnUs -PathType Container) {
             Copy-Item -LiteralPath $srcEnUs -Destination $script:sandboxBuildDir -Recurse -Force
         }
+
+        $sandboxPolicy = @'
+@{
+    AnalyzerVersion = '__ANALYZER__'
+    PesterVersion = '__PESTER__'
+    MinCoverage = 85
+    Targets = @('PSAwake.psd1', 'PSAwake.psm1', 'PSAwake.Tests.ps1')
+    CoverageTargets = @('PSAwake.psm1')
+}
+'@
+        $pins = Import-PowerShellDataFile -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath 'PSAwake.BuildSettings.psd1')
+        $sandboxPolicy = $sandboxPolicy.Replace('__ANALYZER__', $pins.AnalyzerVersion).Replace('__PESTER__', $pins.PesterVersion)
+        Set-Content -LiteralPath (Join-Path -Path $script:sandboxBuildDir -ChildPath 'PSAwake.BuildSettings.psd1') -Value $sandboxPolicy -Encoding UTF8
 
         $dummyTests = @(
             '#Requires -Version 5.1'
@@ -1441,6 +1529,86 @@ Describe '15. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
         Test-Path -LiteralPath (Join-Path $script:sandboxBuildDir 'dist\Install-PSAwake.ps1') | Should -BeTrue
     }
 
+    It 'Fails a read-only format check without changing fixture bytes' {
+        $testPath = Join-Path -Path $script:sandboxBuildDir -ChildPath 'PSAwake.Tests.ps1'
+        $before = [System.IO.File]::ReadAllBytes($testPath)
+        try {
+            [System.IO.File]::WriteAllText($testPath, "if (`$true) {`nWrite-Output 'fixture'`n}`n")
+            $hash = (Get-FileHash -LiteralPath $testPath -Algorithm SHA256).Hash
+            {
+                & $script:invokeBuildPath -WorkspacePath $script:sandboxBuildDir -CheckFormat -SkipTests -SkipPackage
+            } | Should -Throw '*Formatting drift*'
+            (Get-FileHash -LiteralPath $testPath -Algorithm SHA256).Hash | Should -BeExactly $hash
+        }
+        finally {
+            [System.IO.File]::WriteAllBytes($testPath, $before)
+        }
+    }
+
+    It 'Writes tagged test and coverage reports using the same test gate' {
+        # Exercise real NUnit/JaCoCo export in a clean engine, not inside the active Pester run.
+        $reportRoot = Join-Path -Path $TestDrive -ChildPath 'TaggedReports'
+        $null = New-Item -Path $reportRoot -ItemType Directory
+        $pins = Import-PowerShellDataFile -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath 'PSAwake.BuildSettings.psd1')
+        $fixturePolicy = @"
+@{
+    AnalyzerVersion = '$($pins.AnalyzerVersion)'
+    PesterVersion = '$($pins.PesterVersion)'
+    MinCoverage = $($pins.MinCoverage)
+    Targets = @('CoverageProbe.ps1')
+    CoverageTargets = @('CoverageProbe.ps1')
+}
+"@
+        $fixtureTest = @'
+Describe 'Tagged report fixture' {
+    It 'executes the coverage target' {
+        & (Join-Path -Path $PSScriptRoot -ChildPath 'CoverageProbe.ps1') | Should -Be 'covered'
+    }
+}
+'@
+        Set-Content -LiteralPath (Join-Path -Path $reportRoot -ChildPath 'PSAwake.BuildSettings.psd1') -Value $fixturePolicy -Encoding UTF8
+        Set-Content -LiteralPath (Join-Path -Path $reportRoot -ChildPath 'PSAwake.Tests.ps1') -Value $fixtureTest -Encoding UTF8
+        Set-Content -LiteralPath (Join-Path -Path $reportRoot -ChildPath 'CoverageProbe.ps1') -Value "Write-Output 'covered'" -Encoding UTF8
+
+        $engineName = if ($PSEdition -eq 'Desktop') { 'powershell.exe' } elseif ($env:OS -eq 'Windows_NT') { 'pwsh.exe' } else { 'pwsh' }
+        $enginePath = Join-Path -Path $PSHOME -ChildPath $engineName
+        $child = & {
+            # Capture child stderr on both editions without changing the parent's preferences.
+            $ErrorActionPreference = 'Continue'
+            Set-Variable -Name PSNativeCommandUseErrorActionPreference -Value $false
+            Push-Location -LiteralPath $reportRoot
+            try {
+                $output = & $enginePath -NoLogo -NoProfile -NonInteractive -File $script:invokeBuildPath `
+                    -WorkspacePath $reportRoot -SkipStatic -SkipPackage -Coverage -ReportTag fixture -Verbosity Normal 2>&1
+                [PSCustomObject]@{ ExitCode = $LASTEXITCODE; Output = $output -join "`n" }
+            }
+            finally {
+                Pop-Location
+            }
+        }
+        if ($child.ExitCode -ne 0) { throw "Tagged report build exited $($child.ExitCode):`n$($child.Output)" }
+
+        $reportRoots = @{
+            'test-results-fixture.xml' = 'test-results'
+            'coverage-fixture.xml'     = 'report'
+        }
+        $xmlSettings = [System.Xml.XmlReaderSettings]::new()
+        $xmlSettings.DtdProcessing = [System.Xml.DtdProcessing]::Ignore
+        $xmlSettings.XmlResolver = $null
+        foreach ($reportName in $reportRoots.Keys) {
+            $reportPath = Join-Path -Path $reportRoot -ChildPath $reportName
+            $reader = [System.Xml.XmlReader]::Create($reportPath, $xmlSettings)
+            try {
+                $xmlReport = [System.Xml.XmlDocument]::new()
+                $xmlReport.Load($reader)
+                $xmlReport.DocumentElement.PSBase.LocalName | Should -BeExactly $reportRoots[$reportName]
+            }
+            finally {
+                $reader.Dispose()
+            }
+        }
+    }
+
     It 'Runs -Coverage -MinCoverage 10 -ShowMissed -PassThru against sandbox workspace' {
         Remove-Item -LiteralPath (Join-Path -Path $script:sandboxBuildDir -ChildPath 'Build-PSAwakeInstaller.ps1') -Force -ErrorAction SilentlyContinue
 
@@ -1470,5 +1638,121 @@ Describe '15. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
                 -Verbosity None `
                 -InformationAction SilentlyContinue
         } | Should -Throw '*below target*'
+    }
+}
+
+Describe '16. Verified Release Bootstrap' -Skip:($env:OS -ne 'Windows_NT') {
+    BeforeAll {
+        $script:bootstrap = Join-Path $PSScriptRoot 'Install-PSAwakeVerified.ps1'
+    }
+
+    BeforeEach {
+        # Mocks called by the bootstrap run in a different script scope.
+        # Use TestDrive files to share fixture paths and preserve exact download bytes.
+        $fixtureRoot = Join-Path -Path $TestDrive -ChildPath 'VerifiedRelease'
+        $null = [System.IO.Directory]::CreateDirectory($fixtureRoot)
+        # Use a physical path: Set-Content can misresolve a new file on TestDrive: on Windows.
+        $cosignPath = Join-Path -Path $fixtureRoot -ChildPath 'fake-cosign.cmd'
+        Set-Content -LiteralPath $cosignPath -Value '@exit /b 0' -Encoding Ascii -ErrorAction Stop
+        $payloadPath = Join-Path -Path $fixtureRoot -ChildPath 'Install-PSAwake.ps1'
+        $payload = 'param([string]$Scope, [switch]$NoImport) "fixture-install:$Scope/$NoImport"'
+        [System.IO.File]::WriteAllText($payloadPath, $payload)
+        $fixtureHash = (Get-FileHash -LiteralPath $payloadPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        [System.IO.File]::WriteAllText((Join-Path -Path $fixtureRoot -ChildPath 'SHA256SUMS.txt'), "$fixtureHash  Install-PSAwake.ps1`n")
+        [System.IO.File]::WriteAllText((Join-Path -Path $fixtureRoot -ChildPath 'SHA256SUMS.txt.sigstore.json'), '{}')
+
+        Mock -CommandName Get-Command -MockWith { Microsoft.PowerShell.Core\Get-Command @PesterBoundParameters }
+        Mock -CommandName Get-Command -ParameterFilter { $Name -eq 'cosign.exe' } -MockWith {
+            $drive = Get-PSDrive -Name TestDrive -PSProvider FileSystem -ErrorAction Stop
+            $cosignPath = Join-Path -Path $drive.Root -ChildPath 'VerifiedRelease\fake-cosign.cmd'
+            $fixture = Get-Item -LiteralPath $cosignPath -ErrorAction Stop
+            [PSCustomObject]@{ Path = $fixture.FullName }
+        }
+        Mock -CommandName Invoke-RestMethod -MockWith { [PSCustomObject]@{ tag_name = 'v2.3.0' } }
+        Mock -CommandName Invoke-WebRequest -MockWith {
+            $asset = switch -Wildcard ($Uri.ToString()) {
+                '*/releases/download/v2.3.0/SHA256SUMS.txt' { 'SHA256SUMS.txt' }
+                '*/releases/download/v2.3.0/SHA256SUMS.txt.sigstore.json' { 'SHA256SUMS.txt.sigstore.json' }
+                '*/releases/download/v2.3.0/Install-PSAwake.ps1' { 'Install-PSAwake.ps1' }
+                default { throw "Unexpected fixture download: $Uri" }
+            }
+            $drive = Get-PSDrive -Name TestDrive -PSProvider FileSystem -ErrorAction Stop
+            $fixtureRoot = Join-Path -Path $drive.Root -ChildPath 'VerifiedRelease'
+            $source = Join-Path -Path $fixtureRoot -ChildPath $asset
+            Copy-Item -LiteralPath $source -Destination $OutFile -ErrorAction Stop
+        }
+        Mock -CommandName Read-Host -MockWith { 'INSTALL' }
+    }
+
+    It 'Resolves latest once and does not prompt or execute when verifying only' {
+        $result = & $script:bootstrap -VerifyOnly
+        $result | Should -BeNullOrEmpty
+        Should -Invoke -CommandName Invoke-RestMethod -Times 1 -Exactly -Scope It
+        Should -Invoke -CommandName Read-Host -Times 0 -Exactly -Scope It
+    }
+
+    It 'Passes current-user and no-import options after approval for an explicit tag' {
+        & $script:bootstrap -Tag 'v2.3.0' | Should -Be 'fixture-install:CurrentUser/True'
+        Should -Invoke -CommandName Invoke-RestMethod -Times 0 -Exactly -Scope It
+    }
+
+    It 'Does not execute the verified installer when approval is declined' {
+        Mock -CommandName Read-Host -MockWith { '' }
+        $result = & $script:bootstrap -Tag 'v2.3.0'
+        $result | Should -BeNullOrEmpty
+    }
+
+    It 'Stops on a nonzero verifier exit before requesting the installer' {
+        Set-Variable -Name PSNativeCommandUseErrorActionPreference -Value $false
+        $cosignPath = Join-Path -Path $TestDrive -ChildPath 'VerifiedRelease\fake-cosign.cmd'
+        Set-Content -LiteralPath $cosignPath -Value '@exit /b 1' -Encoding Ascii -ErrorAction Stop
+        { & $script:bootstrap -Tag 'v2.3.0' } | Should -Throw '*Cosign could not verify the checksum manifest*'
+        Should -Invoke -CommandName Invoke-WebRequest -Times 2 -Exactly -Scope It
+        Should -Invoke -CommandName Read-Host -Times 0 -Exactly -Scope It
+    }
+
+    It 'Rejects changed installer bytes before prompting' {
+        $payloadPath = Join-Path -Path $TestDrive -ChildPath 'VerifiedRelease/Install-PSAwake.ps1'
+        [System.IO.File]::AppendAllText($payloadPath, ' # bytes changed after the manifest was generated')
+        { & $script:bootstrap -Tag 'v2.3.0' } | Should -Throw '*SHA-256*'
+        Should -Invoke -CommandName Read-Host -Times 0 -Exactly -Scope It
+    }
+}
+
+Describe '17. Staged formatting is non-mutating' {
+    It 'Reads only the staged text and preserves staged and unstaged bytes on pass and failure' {
+        $repo = Join-Path -Path $TestDrive -ChildPath 'PartialCommit'
+        $null = [System.IO.Directory]::CreateDirectory($repo)
+        $null = & git -C $repo init --quiet
+        if ($LASTEXITCODE -ne 0) { throw 'Could not initialize hook fixture.' }
+        $rootPolicy = Import-PowerShellDataFile -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath 'PSAwake.BuildSettings.psd1')
+        $policy = Join-Path -Path $repo -ChildPath 'PSAwake.BuildSettings.psd1'
+        $settings = Join-Path -Path $PSScriptRoot -ChildPath 'PSScriptAnalyzerSettings.psd1'
+        Copy-Item -LiteralPath $settings -Destination $repo
+        [System.IO.File]::WriteAllText($policy, "@{ AnalyzerVersion = '$($rootPolicy.AnalyzerVersion)'; Targets = @('fixture.ps1') }")
+        $fixture = Join-Path -Path $repo -ChildPath 'fixture.ps1'
+        $checker = Join-Path -Path $PSScriptRoot -ChildPath 'tools/Test-StagedFormatting.ps1'
+        $indexPath = Join-Path -Path $repo -ChildPath '.git/index'
+        # Use multiline indentation drift, which is covered by the shared formatter rules.
+        $clean = "if (`$true) {`n    Write-Output 'fixture'`n}"
+        $drift = "if (`$true) {`nWrite-Output 'fixture'`n}"
+        foreach ($expectedPass in @($true, $false)) {
+            $staged = if ($expectedPass) { $clean } else { $drift }
+            $unstaged = if ($expectedPass) { $drift } else { $clean }
+            [System.IO.File]::WriteAllText($fixture, "$staged`n")
+            & git -C $repo -c core.autocrlf=false add -- PSAwake.BuildSettings.psd1 PSScriptAnalyzerSettings.psd1 fixture.ps1
+            if ($LASTEXITCODE -ne 0) { throw 'Could not stage hook fixture.' }
+            [System.IO.File]::WriteAllText($fixture, "$unstaged`n")
+            $indexHash = (Get-FileHash -LiteralPath $indexPath -Algorithm SHA256).Hash
+            $fileHash = (Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash
+            if ($expectedPass) {
+                { & $checker -RepositoryPath $repo } | Should -Not -Throw
+            }
+            else {
+                { & $checker -RepositoryPath $repo } | Should -Throw '*Staged formatting differs*'
+            }
+            (Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash | Should -BeExactly $fileHash
+            (Get-FileHash -LiteralPath $indexPath -Algorithm SHA256).Hash | Should -BeExactly $indexHash
+        }
     }
 }

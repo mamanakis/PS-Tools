@@ -22,70 +22,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install PSScriptAnalyzer
+      - name: Check format, manifest and lint with shared build gates
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          Install-Module -Name PSScriptAnalyzer -RequiredVersion '1.25.0' -Repository PSGallery -Scope CurrentUser -Force
+        run: .\Invoke-Build.ps1 -InstallTools -CheckFormat -SkipTests -SkipPackage
 
-      - name: Verify PowerShell Formatting (Non-Mutating)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-
-          $formatTargets = @(
-              '.\PSAwake.psm1',
-              '.\PSAwake.psd1',
-              '.\PSAwake.Tests.ps1',
-              '.\PSScriptAnalyzerSettings.psd1',
-              '.\Build-PSAwakeInstaller.ps1',
-              '.\Invoke-Build.ps1'
-          ) | Where-Object { Test-Path -LiteralPath $_ }
-
-          $unformattedFiles = [System.Collections.Generic.List[string]]::new()
-
-          foreach ($relPath in $formatTargets) {
-              $fullPath = Convert-Path -LiteralPath $relPath
-              $original = ((Get-Content -LiteralPath $fullPath -Raw) -replace "\r?\n", "`r`n").TrimEnd() + "`r`n"
-              $formatted = Invoke-Formatter -ScriptDefinition $original -Settings .\PSScriptAnalyzerSettings.psd1
-              $formatted = ($formatted -replace "\r?\n", "`r`n").TrimEnd() + "`r`n"
-
-              if ($formatted -cne $original) {
-                  $unformattedFiles.Add($relPath)
-              }
-          }
-
-          if ($unformattedFiles.Count -gt 0) {
-              throw "Formatting drift detected in: $($unformattedFiles -join ', '). Run '.\Invoke-Build.ps1 -Format' locally and commit the result."
-          }
-
-      - name: Validate Module Manifest & Run PSScriptAnalyzer
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-
-          $manifest = Test-ModuleManifest -Path .\PSAwake.psd1 -ErrorAction Stop
-          Write-Host "Validated $($manifest.Name) v$($manifest.Version)" -ForegroundColor Cyan
-
-          $targets = @(
-              '.\PSAwake.psm1',
-              '.\PSAwake.psd1',
-              '.\PSAwake.Tests.ps1',
-              '.\Build-PSAwakeInstaller.ps1',
-              '.\Invoke-Build.ps1'
-          ) | Where-Object { Test-Path -LiteralPath $_ }
-
-          $findings = foreach ($file in $targets) {
-              Invoke-ScriptAnalyzer -Path $file -Settings .\PSScriptAnalyzerSettings.psd1
-          }
-
-          if ($findings) {
-              $findings | Format-Table -Property Severity, RuleName, ScriptName, Line, Message -AutoSize
-              throw "PSScriptAnalyzer detected $($findings.Count) violation(s)."
-          }
-
-          "### :white_check_mark: PSScriptAnalyzer Passed`nZero warnings or errors across $($targets.Count) files." |
-              Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+      - name: Check repository Markdown links
+        shell: bash
+        run: python tools/check_docs_links.py
 
   test:
     name: Pester & Coverage (${{ matrix.name }})
@@ -108,107 +51,21 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Run Pester Suite & Enforce Coverage (${{ matrix.name }})
+      - name: Run Pester Suite & Enforce Coverage (PowerShell 7)
+        if: matrix.shell == 'pwsh'
         shell: pwsh
         env:
-          MATRIX_NAME: ${{ matrix.name }}
-          MATRIX_SHELL: ${{ matrix.shell }}
           MATRIX_TAG: ${{ matrix.tag }}
         run: |
-          $ErrorActionPreference = 'Stop'
+          .\Invoke-Build.ps1 -InstallTools -SkipStatic -SkipPackage -Coverage -ReportTag $env:MATRIX_TAG -Verbosity Normal
 
-          $runnerScript = Join-Path $env:RUNNER_TEMP "ci-pester-$($env:MATRIX_TAG).ps1"
-          @'
-          $ErrorActionPreference = 'Stop'
-          try {
-              [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-              Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser -ErrorAction SilentlyContinue | Out-Null
-              $pesterVersion = [version]'6.3.0'
-              if (-not (Get-Module -Name Pester -ListAvailable | Where-Object { $_.Version -eq $pesterVersion })) {
-                  Install-Module -Name Pester -RequiredVersion $pesterVersion.ToString() -Repository PSGallery -Scope CurrentUser -Force
-              }
-
-              Remove-Module -Name Pester -Force -ErrorAction SilentlyContinue
-              Import-Module -Name Pester -RequiredVersion $pesterVersion.ToString() -Force
-
-              $minCoverage = 85
-
-              $config                                   = New-PesterConfiguration
-              $config.Run.Path                          = '.\PSAwake.Tests.ps1'
-              $config.Run.PassThru                      = $true
-              $config.Output.Verbosity                  = 'Normal'
-              $config.TestResult.Enabled                = $true
-              $config.TestResult.OutputFormat           = 'NUnitXml'
-              $config.TestResult.OutputPath             = "test-results-$($env:MATRIX_TAG).xml"
-              $config.CodeCoverage.Enabled              = $true
-              $config.CodeCoverage.Path                 = @(
-                  '.\PSAwake.psm1',
-                  '.\Build-PSAwakeInstaller.ps1',
-                  '.\Invoke-Build.ps1'
-              )
-              $config.CodeCoverage.CoveragePercentTarget = $minCoverage
-              $config.CodeCoverage.OutputFormat          = 'JaCoCo'
-              $config.CodeCoverage.OutputPath            = "coverage-$($env:MATRIX_TAG).xml"
-
-              $result = Invoke-Pester -Configuration $config
-              $cc     = $result.CodeCoverage
-
-              $rawCov = if ($null -ne $cc -and $null -ne $cc.PSObject.Properties['CoveragePercent']) {
-                  [double]$cc.CoveragePercent
-              }
-              elseif ($null -ne $cc -and $cc.CommandsAnalyzedCount -gt 0) {
-                  ([double]$cc.CommandsExecutedCount / [double]$cc.CommandsAnalyzedCount) * 100.0
-              }
-              else {
-                  0.0
-              }
-              $covPct = [math]::Round($rawCov, 1)
-
-              $summaryLines = @(
-                  "### Pester & Coverage: $($env:MATRIX_NAME)"
-                  ''
-                  '| Metric | Value |'
-                  '|---|---|'
-                  "| Engine | ``$($PSVersionTable.PSEdition) $($PSVersionTable.PSVersion)`` |"
-                  "| Passed | $($result.PassedCount) / $($result.TotalCount) |"
-                  "| Failed | $($result.FailedCount) |"
-                  "| Coverage | $covPct% (Target: >= $minCoverage%) |"
-                  ''
-              ) -join "`n"
-
-              if ($env:GITHUB_STEP_SUMMARY) {
-                  $summaryLines | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
-              }
-
-              if ($result.FailedCount -gt 0) {
-                  foreach ($failedTest in $result.Failed) {
-                      Write-Host "FAILED: $($failedTest.ExpandedName)" -ForegroundColor Red
-                      Write-Host "  Message: $($failedTest.ErrorRecord.Exception.Message)" -ForegroundColor Red
-                      Write-Host "  At: $($failedTest.ErrorRecord.ScriptStackTrace)" -ForegroundColor Yellow
-                  }
-                  if ($env:GITHUB_STEP_SUMMARY) {
-                      $failedSummary = ($result.Failed | ForEach-Object { "- **$($_.ExpandedName)**: ``$($_.ErrorRecord.Exception.Message)``" }) -join "`n"
-                      "`n#### Failed Tests`n$failedSummary`n" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
-                  }
-                  Write-Error "Pester reported $($result.FailedCount) failed test(s) under $($env:MATRIX_SHELL)." -ErrorAction Continue
-                  exit 1
-              }
-
-              if ($covPct -lt $minCoverage) {
-                  Write-Error "Code coverage $covPct% is below minimum threshold $minCoverage%." -ErrorAction Continue
-                  exit 1
-              }
-          }
-          catch {
-              Write-Error -ErrorRecord $_ -ErrorAction Continue
-              exit 1
-          }
-          '@ | Set-Content -LiteralPath $runnerScript -Encoding UTF8
-
-          & $env:MATRIX_SHELL -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $runnerScript
-          if ($LASTEXITCODE -ne 0) {
-              throw "CI test/coverage check failed under $($env:MATRIX_SHELL)."
-          }
+      - name: Run Pester Suite & Enforce Coverage (Windows PowerShell 5.1)
+        if: matrix.shell == 'powershell'
+        shell: powershell
+        env:
+          MATRIX_TAG: ${{ matrix.tag }}
+        run: |
+          .\Invoke-Build.ps1 -InstallTools -SkipStatic -SkipPackage -Coverage -ReportTag $env:MATRIX_TAG -Verbosity Normal
 
       - name: Upload Test & Coverage Artifacts
         if: always()

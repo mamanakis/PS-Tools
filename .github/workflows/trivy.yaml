@@ -1,0 +1,57 @@
+name: PSAwake Security Scan
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  trivy:
+    name: Trivy checkout secret scan (advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TRIVY_VERSION: '0.77.0'
+      # SHA-256 of the checksum manifest published with upstream v0.77.0.
+      TRIVY_CHECKSUMS_SHA256: 8bae635124385ea8e63dfbf5308ea30df8de6326a01be38368360b67de65977a
+    steps:
+      - name: Checkout without credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify Trivy and scan tracked source
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          base="https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}"
+          archive="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          checksums="trivy_${TRIVY_VERSION}_checksums.txt"
+          # Archive the checked-out tree only; no Git history, credentials, or runner files.
+          mkdir "$work/source"
+          git archive HEAD | tar -xf - -C "$work/source"
+          find "$work/source" -type l -delete
+          cd "$work"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 90 --output "$checksums" "$base/$checksums"
+          printf '%s  %s\n' "$TRIVY_CHECKSUMS_SHA256" "$checksums" | sha256sum --check --strict
+          awk -v asset="$archive" '$2 == asset || $2 == "*" asset {print; count++} END {if (count != 1) exit 1}' "$checksums" > archive.sha256
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 --output "$archive" "$base/$archive"
+          sha256sum --check --strict archive.sha256
+          tar -xzf "$archive" -- trivy
+          if ! ./trivy --config="" fs --scanners secret --ignorefile="" --secret-config="" --skip-version-check --disable-telemetry --exit-code 0 \
+              --format json --output report.json "$work/source" >scan.log 2>&1; then
+            echo 'Trivy did not complete; raw scanner output is withheld.' >&2
+            exit 1
+          fi
+          # Do not publish raw results, matched lines, or contributor-controlled filenames.
+          if ! count=$(jq -er 'if type == "object" and (.SchemaVersion | type == "number") then [.Results[]?.Secrets[]?] | length else error("unexpected report schema") end' report.json 2>/dev/null); then
+            echo 'Trivy report could not be summarized safely.' >&2
+            exit 1
+          fi
+          printf '### Trivy advisory checkout scan\n\nPotential secret findings: **%s**. This count is not a merge or release gate. Review and triage privately.\n' "$count" >> "$GITHUB_STEP_SUMMARY"

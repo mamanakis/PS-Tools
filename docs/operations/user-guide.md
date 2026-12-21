@@ -1,6 +1,6 @@
 # PSAwake — User Guide & Command Reference
 
-This guide covers every exported cmdlet, parameter, Extended Type System (ETS) property, and common pipeline/automation pattern in **PSAwake v2.3.0**.
+This guide covers every exported cmdlet, parameter, Extended Type System (ETS) property, and common pipeline/automation pattern in **PSAwake v2.4.0**.
 
 - For installation, offline deployment, `AllSigned` signing, and `$PROFILE` setup, see [Installation & Deployment](installation-and-deployment.md).
 - For operational caveats and error resolution, see [Troubleshooting](troubleshooting.md).
@@ -55,16 +55,16 @@ Holds a wake lock only for the lifetime of a `ScriptBlock` or validated script/e
 | `-WhatIf` / `-Confirm` | `switch` | `false` | All | Validates inputs and displays the safe label without running the workload. |
 
 ```powershell
-# Keep system awake only while a build, scan, or deployment runs
-iawake { terraform apply -auto-approve }
+# In a PSAwake source checkout, keep the system awake during local validation
+iawake { .\Invoke-Build.ps1 -SkipPackage }
 
-# Provide a safe label for transcripts/-WhatIf and keep the monitor on
-Invoke-WithAwake -Name 'Nightly Backup' -DisplayOn {
-    robocopy D:\Data E:\Backup /MIR /Z
+# Preview a read-only workload without running it or changing power state
+Invoke-WithAwake -Name 'File inventory' -DisplayOn -WhatIf {
+    Get-ChildItem -LiteralPath . -File
 }
 
-# Execute a validated script or binary file with arguments
-iawake -FilePath .\deploy.cmd -ArgumentList 'production', '--verify'
+# Preview a validated script file without running it
+iawake -FilePath .\Invoke-Build.ps1 -WhatIf
 ```
 
 ---
@@ -110,13 +110,15 @@ if ((awakestatus).IsAnyAwake) {
 
 ### 1.4 `Export-AwakeAgentSkills`
 
+Cleanup uses a path-bound checksum footer added at export. Edited, moved, copied, and older unmarked files are left in place. When upgrading, use `-Clean -WhatIf` to preview owned files and review older unmarked exports manually. Do not expect `-Clean` to remove directory trees or automatically adopt pre-2.4 exports. Linked paths are not traversed.
+
 Exports AI agent configuration files (`AGENTS.md`, `CLAUDE.md`, and `.agents/skills/keep-alive/SKILL.md`) with UTF-8 (no BOM) and LF line endings.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `-Path` | `string` | Module root | Target directory where agent files are written or cleaned. |
-| `-Clean` | `switch` | `false` | Removes generated `.agents/`, `AGENTS.md`, and `CLAUDE.md`. |
-| `-Force` | `switch` | `false` | Overwrites existing agent files without failing or skipping. |
+| `-Clean` | `switch` | `false` | Removes only unchanged files created by PSAwake at the original path. Never removes directories. |
+| `-Force` | `switch` | `false` | Overwrites existing regular agent files during export. Does not claim an unowned file or override cleanup safeguards. |
 | `-PassThru` | `switch` | `false` | Returns a `PSAwake.AgentSkillsExport` summary object. |
 | `-WhatIf` / `-Confirm` | `switch` | `false` | Previews or confirms file creation, overwrite, or removal. |
 
@@ -128,7 +130,10 @@ Export-AwakeAgentSkills -Path . -Force -PassThru
 .\PSAwake.ps1 -ExportAgentSkills
 .\Export-AwakeAgentSkills.ps1 -Force -PassThru
 
-# Clean generated agent files
+# Preview cleanup of unchanged PSAwake exports
+.\PSAwake.ps1 -ExportAgentSkills -Clean -WhatIf
+
+# Clean unchanged PSAwake exports
 .\PSAwake.ps1 -ExportAgentSkills -Clean
 ```
 

@@ -6,7 +6,7 @@ Before opening an issue, please check the existing documentation:
 
 - [README.md](README.md) — quick start, overview, and documentation map
 - [User Guide](docs/operations/user-guide.md) — complete cmdlet reference, ETS properties, and pipeline recipes
-- [Installation & Deployment](docs/operations/installation-and-deployment.md) — web install, offline `Install-PSAwake.ps1`, and `AllSigned` workflows
+- [Installation & Deployment](docs/operations/installation-and-deployment.md) — verified release install, offline `Install-PSAwake.ps1`, and `AllSigned` workflows
 - [Troubleshooting](docs/operations/troubleshooting.md) — GPO lock screens, lid-close sleep, `powercfg /requests`, and error codes
 - [Documentation Index](docs/README.md) — full architecture, requirements, and verification docs
 - Built-in help in PowerShell:

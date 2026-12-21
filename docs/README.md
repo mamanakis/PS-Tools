@@ -1,6 +1,6 @@
 # PSAwake — Documentation Index
 
-Welcome to the **PSAwake** engineering, operations, and governance documentation tree (`v2.3.0`). Start with the [PowerShell file map](architecture/detailed-design.md#powershell-file-relationships), the [repository support map](#documentation-and-repository-support-files), or the [GitHub automation map](architecture/system-architecture.md#6-local-build--cicd-pipeline-architecture).
+Welcome to the **PSAwake** engineering, operations, and governance documentation tree (`v2.4.0`). Start with the [PowerShell file map](architecture/detailed-design.md#powershell-file-relationships), the [repository support map](#documentation-and-repository-support-files), or the [GitHub automation map](architecture/system-architecture.md#6-local-build--cicd-pipeline-architecture).
 
 ---
 
@@ -25,11 +25,11 @@ Welcome to the **PSAwake** engineering, operations, and governance documentation
   - [Detailed Design & Testability Rationale](architecture/detailed-design.md) — PowerShell file relationships, function allocation, Pester mock seams, and test suite structure.
   - [Architecture Decision Records (`adr/`)](architecture/adr/README.md) — Index of numbered ADRs (`ADR-001` through `ADR-004`).
 - **Verification (`docs/verification/`)**
-  - [Test Strategy](verification/test-strategy.md) — Pester 5+/6+ test isolation, dual-edition CI matrix, static analysis, and `>= 85%` coverage gate.
+  - [Test Strategy](verification/test-strategy.md) — pinned Pester test isolation, dual-edition CI matrix, static analysis, and `>= 85%` coverage gate.
   - [Requirements Traceability Matrix (RTM)](verification/traceability-matrix.md) — Bidirectional mapping across SRS, Behavioral Spec, Detailed Design, and `PSAwake.Tests.ps1`.
 - **Operations (`docs/operations/`)**
   - [User Guide](operations/user-guide.md) — Complete cmdlet reference (`Start-Awake`, `Invoke-WithAwake`, `Get-AwakeStatus`), ETS properties, and CLI patterns.
-  - [Installation & Deployment](operations/installation-and-deployment.md) — Web install (`irm | iex`), offline `Install-PSAwake.ps1`, transactional staging, `AllSigned` signing, and `$PROFILE` prompt badge.
+  - [Installation & Deployment](operations/installation-and-deployment.md) — Verified release install, offline `Install-PSAwake.ps1`, transactional staging, `AllSigned` signing, and `$PROFILE` prompt badge.
   - [Troubleshooting](operations/troubleshooting.md) — GPO lock screens, hardware sleep triggers, `powercfg /requests`, DST spring-forward errors, and detached launchers.
 - **Governance (`docs/governance/`)**
   - [Coding Standards](governance/coding-standards.md) — Engine compatibility, file encodings, formatting, 46 PSScriptAnalyzer rules, and stream/error discipline.
