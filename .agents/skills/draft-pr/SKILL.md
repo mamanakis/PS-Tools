@@ -9,7 +9,7 @@ Write PR titles and descriptions for a PSAwake user or single-maintainer reviewe
 
 ## Writing Principles
 
-- **Describe the final result:** Compare the title and body against the full current diff (`git diff main...HEAD`), especially after review feedback changes the implementation. Remove abandoned approaches, stale claims, and intermediate debugging notes.
+- **Describe the final result:** Compare the title and body against the full current diff (`git diff main...HEAD`), using the intended PR base (normally `main`), especially after review feedback changes the implementation. Remove abandoned approaches, stale claims, and intermediate debugging notes.
 - **Lead with the user-visible outcome:** Name the affected cmdlet/workflow and outcome in the title (e.g., `Add -ProcessId lifetime binding to Start-Awake`, not `Address review feedback` or `Fix CI`). For internal build, test, or agent-skill changes, state the concrete contributor/maintainer benefit without inventing user-facing impact.
 - **Make behavior concrete:** For new parameters or commands, include a short, valid PowerShell snippet and its expected result. For bug fixes, explain the trigger and before/after behavior in plain text so readers understand the change without opening external links.
 - **Keep scope focused:** Per `CONTRIBUTING.md`, PRs should stay small and scoped to a single fix or feature.
@@ -47,3 +47,5 @@ Mark `[x]` **only** for gates and PowerShell editions actually executed and veri
 
 - **Never fabricate validation:** Do not claim `5.1` or `7+` testing, coverage numbers, interactive Windows wake-lifecycle checks, or `Invoke-Build.ps1` passes that were not run; state which edition(s) and flags were actually executed.
 - **Align with `CHANGELOG.md` and advisory checks:** User-visible changes in `## Summary` must match `## [Unreleased]` in `CHANGELOG.md`. When GitHub Actions or packaging files change, note any relevant Trivy, zizmor, or Pinact checks (`CONTRIBUTING.md`).
+
+Return reviewed draft text only. The optional [contributor helper](../../../docs/governance/contributor-workflow.md) takes just the title and summary; it leaves checklist items unchecked and requires an explicit issue number and relationship. Do not create or update a PR as part of drafting.

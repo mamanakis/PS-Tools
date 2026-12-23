@@ -59,6 +59,8 @@ Review Trivy, zizmor, and Pinact results in Actions when relevant to your pull r
 3. Run `.\Invoke-Build.ps1 -Format -Coverage` locally and confirm all gates pass.
 4. Open a pull request using the PR template and link any related issue.
 
+The [Contributor Workflow](docs/governance/contributor-workflow.md) describes the optional PowerShell helper, the equivalent manual steps, and CI evidence reporting. Neither the helper, GitHub CLI, nor AI is required to contribute.
+
 ## Code of Conduct
 
 All participants are expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).

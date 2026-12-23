@@ -1,13 +1,13 @@
 ---
 name: cut-release
-description: Walk through cutting a PSAwake release, automating SemVer diff analysis, version/changelog/docs boilerplate updates, verification gates, commit message generation, PR template population, and tag/rehearsal handoff. Use when preparing a vX.Y.Z release or generating commit messages from staged/branch changes. Do not use for routine code edits without commit or release preparation (use governance-process).
+description: Walk through cutting a PSAwake release, automating SemVer diff analysis, version/changelog/docs boilerplate updates, verification gates, commit message generation, PR template population, and tag/rehearsal handoff. Use when preparing a vX.Y.Z release. Do not use for routine code edits without commit or release preparation (use governance-process).
 ---
 
 # Guided Release Orchestration & Commit Authoring
 
 Guide the maintainer step-by-step through analyzing repository changes, updating all release boilerplate, verifying build gates, generating commit messages, populating the PR template, and rehearsing/tagging a GitHub Release per [docs/governance/release-process.md](../../../docs/governance/release-process.md).
 
-*(If invoked solely to generate a commit message for non-release work, jump directly to **Phase 4.1**.)*
+For routine commit prose use [draft-commit](../draft-commit/SKILL.md). The maintainer owns all Git/GitHub writes.
 
 ## Phase 1: Diff Analysis & SemVer Triage (Checkpoint 1)
 
@@ -63,16 +63,14 @@ Run the verification suite per [governance-process](../governance-process/SKILL.
 
 ## Phase 4: Commit Message Generation & Release PR (Checkpoint 2)
 
-### 4.1 Generate Commit Message (Standalone or Release)
-1. Inspect `git diff --staged` (or working tree diff if unstaged) and `git log -n 10 --oneline` to match repository conventions.
-2. Draft a clean, reviewable commit message:
-   - **Subject line (<= 72 chars):** Imperative mood naming the concrete outcome (e.g., `Prepare PSAwake v2.6.0 release` or `Fix lock-aware display restore on session unlock`).
-   - **Body:** 2–5 concise bullets summarizing *what* changed and *why*, grouped logically (runtime/cmdlet behavior, docs/release metadata, tests/gates verified). Never include raw secrets, local machine paths, or unexecuted test claims.
+### 4.1 Draft the Release Commit Message
+
+Use [draft-commit](../draft-commit/SKILL.md) against the reviewed staged changes (for example, `Prepare PSAwake vX.Y.Z release`).
 
 ### 4.2 Populate Pull Request Template
 Follow [draft-pr](../draft-pr/SKILL.md) to fill out [.github/pull_request_template.md](../../../.github/pull_request_template.md) (`## Summary`, `## Related Issue`, and `## Checklist`—checking `[x]` **only** for gates and PowerShell editions actually executed).
 
-**Checkpoint 2:** Present the proposed commit message and PR description to the user and wait for approval before running `git commit` or pushing a branch.
+**Checkpoint 2:** Present the proposed commit message and PR description to the user and hand them to the maintainer to review, commit, and push manually or through the [optional contributor helper](../../../docs/governance/contributor-workflow.md).
 
 ## Phase 5: Rehearsal, Manual Checks & Tag Handoff (Checkpoint 3)
 
@@ -83,7 +81,7 @@ Never auto-push a `v*` release tag without explicit maintainer execution. Walk t
    - Test `.\dist\Install-PSAwake.ps1 -Confirm` interactively in a disposable `-DocumentsRoot` on both `pwsh` and `powershell`.
    - If wake-lock, session-lock, or process-binding code changed, prompt the maintainer to run the [interactive Windows wake lifecycle check](../../../docs/verification/test-strategy.md#interactive-windows-wake-lifecycle-check).
 3. **Non-publishing GitHub Actions rehearsal:**
-   - Guide the maintainer through [rehearse-without-publishing](../../../docs/governance/release-process.md#rehearse-without-publishing) (**Actions → PSAwake Release → Run workflow** with e.g. `vX.Y.Z-rc.1`) to verify `build` and both Windows `verify` legs before tagging.
+   - Guide the maintainer through [rehearse-without-publishing](../../../docs/governance/release-process.md#rehearse-without-publishing) (**Actions → PSAwake Release → Run workflow** with e.g. `vX.Y.Z-rc.1`) to verify `build` and both Windows `verify` legs on the intended commit before tagging. The optional contributor helper can dispatch and inspect rehearsals; it does not authorize or create tags.
 4. **Annotated tag & post-publish verification (after PR merges to `main`):**
    ```powershell
    git checkout main

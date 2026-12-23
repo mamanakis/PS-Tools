@@ -30,9 +30,16 @@ jobs:
         shell: bash
         run: python tools/check_docs_links.py
 
+      - name: Test the CI evidence policy with offline fixtures
+        shell: bash
+        run: python -B -m unittest discover -s tools -p test_psawake_ci_evidence.py
+
   test:
     name: Pester & Coverage (${{ matrix.name }})
     needs: lint
+    permissions:
+      contents: read
+      actions: read
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -51,24 +58,35 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Run Pester Suite & Enforce Coverage (PowerShell 7)
-        if: matrix.shell == 'pwsh'
+      - name: Check for matching Pester evidence
+        id: evidence
+        continue-on-error: true
         shell: pwsh
         env:
           MATRIX_TAG: ${{ matrix.tag }}
-        run: |
-          .\Invoke-Build.ps1 -InstallTools -SkipStatic -SkipPackage -Coverage -ReportTag $env:MATRIX_TAG -Verbosity Normal
+          EVIDENCE_TOKEN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.token || '' }}
+          PSAWAKE_CI_TRUSTED_ACTORS: ${{ vars.PSAWAKE_CI_TRUSTED_ACTORS }}
+          PSAWAKE_CI_REUSE: ${{ vars.PSAWAKE_CI_REUSE }}
+        run: python tools/psawake_ci_evidence.py probe $env:MATRIX_TAG
 
-      - name: Run Pester Suite & Enforce Coverage (Windows PowerShell 5.1)
-        if: matrix.shell == 'powershell'
-        shell: powershell
+      - name: Run Pester Suite & Enforce Coverage
+        id: pester
+        if: steps.evidence.outputs.reuse != 'true'
+        shell: ${{ matrix.shell }}
         env:
           MATRIX_TAG: ${{ matrix.tag }}
         run: |
-          .\Invoke-Build.ps1 -InstallTools -SkipStatic -SkipPackage -Coverage -ReportTag $env:MATRIX_TAG -Verbosity Normal
+          $ErrorActionPreference = 'Stop'
+          $result = .\Invoke-Build.ps1 -InstallTools -SkipStatic -SkipPackage -Coverage -ReportTag $env:MATRIX_TAG -Verbosity Normal -PassThru
+          if (-not $result.Succeeded) { throw 'Pester and coverage gate did not succeed.' }
+          try {
+              $value = $result.CoveragePercent.ToString([System.Globalization.CultureInfo]::InvariantCulture)
+              [System.IO.File]::WriteAllText((Join-Path -Path $env:RUNNER_TEMP -ChildPath 'psawake-pester-coverage.txt'), $value)
+          }
+          catch { Write-Warning 'Pester passed; optional coverage receipt could not be written.' }
 
       - name: Upload Test & Coverage Artifacts
-        if: always()
+        if: always() && steps.pester.outcome != 'skipped'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pester-artifacts-${{ matrix.tag }}
@@ -76,6 +94,27 @@ jobs:
             test-results-${{ matrix.tag }}.xml
             coverage-${{ matrix.tag }}.xml
           retention-days: 14
+
+      - name: Record fresh Pester evidence
+        id: receipt
+        continue-on-error: true
+        if: steps.pester.outcome == 'success' && steps.evidence.outputs.artifact != ''
+        shell: pwsh
+        env:
+          MATRIX_TAG: ${{ matrix.tag }}
+          EVIDENCE_ARTIFACT: ${{ steps.evidence.outputs.artifact }}
+        run: python tools/psawake_ci_evidence.py record $env:MATRIX_TAG
+
+      - name: Upload fresh Pester evidence
+        if: steps.receipt.outputs.ready == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.evidence.outputs.artifact }}
+          path: ${{ runner.temp }}/test-evidence.json
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
 
   package:
     name: Build Offline Installer

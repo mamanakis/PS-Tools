@@ -260,7 +260,7 @@ flowchart LR
 
 ## 6. Local Build & CI/CD Pipeline Architecture
 
-[`Invoke-Build.ps1`](../../Invoke-Build.ps1), [`ci.yml`](../../.github/workflows/ci.yml), and [`release.yml`](../../.github/workflows/release.yml) share verification tools but serve different purposes. The local build validates the manifest and XML and can enforce coverage with `-Coverage`; CI enforces the coverage threshold on both PowerShell editions. The release workflow builds the tagged installer and ZIP once, verifies that exact artifact on both PowerShell editions, and rechecks the hashes before signing and publishing without a rebuild. PR and release jobs call the same read-only format and test gates used locally. The pre-commit hook reads staged source and settings from the index without writing or re-staging files.
+[`Invoke-Build.ps1`](../../Invoke-Build.ps1), [`ci.yml`](../../.github/workflows/ci.yml), and [`release.yml`](../../.github/workflows/release.yml) share verification tools but serve different purposes. The local build validates the manifest and XML and can enforce coverage with `-Coverage`; CI enforces the coverage threshold on both PowerShell editions. The release workflow builds the tagged installer and ZIP once, verifies that exact artifact on both PowerShell editions, and rechecks the hashes before signing and publishing without a rebuild. PR and release jobs call the same read-only format and test gates used locally. A push to `main` may reuse a trusted exact-match Pester receipt per engine under the optional [CI evidence policy](../governance/contributor-workflow.md#pester-evidence-reuse-on-pushes-to-main); PRs, manual CI, and releases test fresh. The pre-commit hook reads staged source and settings from the index without writing or re-staging files.
 
 ```mermaid
 flowchart TB
@@ -274,7 +274,7 @@ flowchart TB
 
     subgraph CI["ci.yml: push to main or master, PRs to either, or manual"]
         Lint["lint<br/>Read-only format check, manifest, PSScriptAnalyzer"]
-        Test["test: PowerShell 7 and Windows PowerShell 5.1<br/>Pester and 85% coverage threshold<br/>Upload test and coverage artifacts"]
+        Test["test: PowerShell 7 and Windows PowerShell 5.1<br/>Pester and 85% coverage threshold<br/>Fresh: upload reports and evidence; reuse: link originating job"]
         Package["package<br/>Build and smoke-test the offline installer<br/>Upload installer and its SHA-256 hash"]
         Lint --> Test --> Package
     end

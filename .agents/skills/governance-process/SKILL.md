@@ -35,10 +35,12 @@ Pinned tool versions and coverage targets live in `PSAwake.BuildSettings.psd1` (
 ## 3. Packaging & Release Readiness (`release-process.md`)
 
 - **Installer smoke & acceptance:** Preview `.\dist\Install-PSAwake.ps1 -AddPromptBadge -WhatIf`; when changing `Build-PSAwakeInstaller.ps1` or installer logic, also run `tools\PSAwake.Release.Tests.ps1` via Pester.
-- **Cutting a release & authoring commits:** Use [cut-release](../cut-release/SKILL.md) for interactive SemVer triage, version/changelog/`SECURITY.md` boilerplate updates, commit message generation, PR template population, and rehearsal/tag handoff:
+- **Cutting a release:** Use [cut-release](../cut-release/SKILL.md) for interactive SemVer triage, version/changelog/`SECURITY.md` boilerplate updates, commit message generation, PR template population, and rehearsal/tag handoff:
   1. Update `ModuleVersion` and `PrivateData.PSData.ReleaseNotes` in `PSAwake.psd1`.
   2. Move `## [Unreleased]` items in `CHANGELOG.md` under `## [X.Y.Z] - YYYY-MM-DD` (stable tag builds reject `TBD` or empty sections) and update bottom comparison links.
   3. Run the [docs-coherency](../docs-coherency/SKILL.md) pass (including `Get-Help` rendering checks) and review advisory Actions results (Trivy, zizmor, Pinact; 14-day Dependabot cooldown).
+
+For a routine commit message, use [draft-commit](../draft-commit/SKILL.md); keep AI drafting separate from publication.
 
 ## Guardrails
 

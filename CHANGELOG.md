@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Optional contributor helper for reviewed commits, draft PRs, and release rehearsal without changing the manual workflow.
+- CI records per-engine Pester evidence; maintainers can opt in to exact-match reuse on `main` after report-only validation. Release verification still runs fresh.
+
 ## [2.5.0] - 2026-12-21
 
 ### Added

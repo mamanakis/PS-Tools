@@ -72,6 +72,8 @@ Pushing a `v*` tag triggers `.github/workflows/release.yml`. The workflow builds
 
 ### Rehearse without publishing
 
+The [optional contributor helper](contributor-workflow.md) can dispatch and inspect a rehearsal. The GitHub web workflow below and all maintainer verification steps remain available without it.
+
 Once the workflow is on the default branch, use **Actions → PSAwake Release → Run workflow** and select the source ref and a release tag matching that ref's module version (for example, `v2.5.0-rc.1` for `2.5.0`). The input tag need not exist for a rehearsal. This runs `build` and both `verify` legs without invoking the signer or publishing. To exercise signing and publishing as well, push an unused prerelease tag after the rehearsal passes. Use the manual Sigstore check below for prereleases; the verified-install bootstrap accepts stable tags only. Use an isolated `-DocumentsRoot` to test a prerelease without replacing a stable module with the same numeric version. If build artifacts have expired, a new workflow run must build and retest them.
 
 ### Verify downloaded assets before running or extracting them

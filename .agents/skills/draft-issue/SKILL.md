@@ -38,3 +38,5 @@ Write focused, reproducible GitHub issues aligned with `.github/ISSUE_TEMPLATE/b
 
 - **Never fabricate diagnostics:** Only include `$PSVersionTable`, `Get-AwakeStatus`, or error output that was actually observed; leave clear placeholders when the reporter must supply values.
 - **Redact sensitive data:** Strip local usernames, workstation paths, tokens, and raw scriptblocks/passwords (`AGENTS.md` rule) from pasted logs.
+
+Return an editable issue draft for human review. Do not open, update, close, or comment on an issue as part of drafting.
