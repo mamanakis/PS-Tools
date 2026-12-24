@@ -32,6 +32,7 @@ Pinned tool versions and coverage targets live in `PSAwake.BuildSettings.psd1` (
 3. **Staged formatting & docs checks before commit:**
    - Optional Git hook: `git config core.hooksPath .githooks` (invokes `tools\Test-PSAwakeStagedFormatting.ps1` read-only against the Git index).
    - Run `pwsh -NoProfile -File .\tools\Test-PSAwakeStagedFormatting.ps1` when PowerShell targets in `PSAwake.BuildSettings.psd1` are staged.
+   - Run `python -B -m unittest discover -s tests/python` for contributor-tool fixtures.
    - Run `python tools/psawake_check_docs_links.py` and verify UTF-8 (no BOM) + LF on any `.md` files outside `Invoke-Build.ps1 -FixEncoding`'s explicit target list (including `.agents/**/*.md`).
 
 ## 3. Packaging & Release Readiness (`release-process.md`)

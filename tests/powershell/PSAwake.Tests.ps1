@@ -1,9 +1,10 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
 
 BeforeAll {
-    $script:manifestPath = Join-Path $PSScriptRoot 'PSAwake.psd1'
-    $script:formatPath = Join-Path $PSScriptRoot 'PSAwake.Format.ps1xml'
-    $script:typesPath = Join-Path $PSScriptRoot 'PSAwake.Types.ps1xml'
+    $script:repoRoot = Split-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -Parent
+    $script:manifestPath = Join-Path $script:repoRoot 'PSAwake.psd1'
+    $script:formatPath = Join-Path $script:repoRoot 'PSAwake.Format.ps1xml'
+    $script:typesPath = Join-Path $script:repoRoot 'PSAwake.Types.ps1xml'
 
     function Read-ManifestHashtable {
         [CmdletBinding()]
@@ -100,7 +101,8 @@ Describe '3. Terminating Error Preservation & Cleanup Isolation' {
         Mock -ModuleName PSAwake Invoke-Win32GetSystemExecutionState { return [uint32]0 }
     }
 
-    It 'Restores prior state and preserves the workload exception' {
+    # RST-05: FR-03.6
+    It 'RST-05 Restores prior state and preserves the workload exception' {
         $script:calls = [System.Collections.Generic.List[uint32]]::new()
         Mock -ModuleName PSAwake Invoke-Win32SetExecutionState {
             $script:calls.Add($RawFlags)
@@ -113,7 +115,8 @@ Describe '3. Terminating Error Preservation & Cleanup Isolation' {
         (Get-AwakeStatus).IsSessionActive | Should -BeFalse
     }
 
-    It 'Does not mask the workload exception even if Exit-AwakeState fails under ErrorActionPreference=Stop' {
+    # RST-04: FR-03.6
+    It 'RST-04 Does not mask the workload exception even if Exit-AwakeState fails under ErrorActionPreference=Stop' {
         $script:callCount = 0
         Mock -ModuleName PSAwake Invoke-Win32SetExecutionState {
             $script:callCount++
@@ -124,8 +127,9 @@ Describe '3. Terminating Error Preservation & Cleanup Isolation' {
         $oldEap = $ErrorActionPreference
         $ErrorActionPreference = 'Stop'
         try {
-            { Invoke-WithAwake -Quiet -ScriptBlock { throw 'Primary Workload Failure' } 2>$null } |
-                Should -Throw '*Primary Workload Failure*'
+            $failure = { Invoke-WithAwake -Quiet -ScriptBlock { throw 'Primary Workload Failure' } 2>$null } |
+                Should -Throw '*Primary Workload Failure*' -PassThru
+            $failure.Exception.Message | Should -BeExactly 'Primary Workload Failure'
             (Get-AwakeStatus).SessionMode | Should -Be 'Restore pending'
             Invoke-WithAwake -Quiet { 'recovered' } | Should -Be 'recovered'
             (Get-AwakeStatus).IsSessionActive | Should -BeFalse
@@ -453,14 +457,14 @@ Describe '10. Module Manifest & Format.ps1xml Validation' {
 
 Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
     BeforeAll {
-        $script:buildScriptPath = Join-Path $PSScriptRoot 'Build-PSAwakeInstaller.ps1'
+        $script:buildScriptPath = Join-Path $script:repoRoot 'Build-PSAwakeInstaller.ps1'
         $script:sandboxRoot = Join-Path $TestDrive 'EndToEnd'
         $script:distInstaller = Join-Path $script:sandboxRoot 'dist\Install-PSAwake.ps1'
         $script:fakeDocuments = Join-Path $script:sandboxRoot 'FakeDocuments'
 
         # Compile inside Describe-level BeforeAll so $TestDrive retains it across child Contexts
         $script:builtArtifact = & $script:buildScriptPath `
-            -SourcePath $PSScriptRoot `
+            -SourcePath $script:repoRoot `
             -OutputPath $script:distInstaller `
             -InformationAction SilentlyContinue
     }
@@ -515,7 +519,7 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
         It 'Fails fast when a required source file is missing or malformed' {
             $brokenSrc = Join-Path $TestDrive 'BrokenSource'
             New-Item -Path $brokenSrc -ItemType Directory -Force | Out-Null
-            Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'PSAwake.psd1') -Destination $brokenSrc
+            Copy-Item -LiteralPath (Join-Path $script:repoRoot 'PSAwake.psd1') -Destination $brokenSrc
 
             # Missing PSAwake.psm1 and XML files must throw
             { & $script:buildScriptPath -SourcePath $brokenSrc -OutputPath (Join-Path $brokenSrc 'out.ps1') } |
@@ -527,7 +531,7 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
             New-Item -Path (Join-Path $badSyntaxSrc 'en-US') -ItemType Directory -Force | Out-Null
 
             foreach ($reqFile in @('PSAwake.psd1', 'PSAwake.Types.ps1xml', 'PSAwake.Format.ps1xml', 'en-US\about_PSAwake.help.txt')) {
-                Copy-Item -LiteralPath (Join-Path $PSScriptRoot $reqFile) -Destination (Join-Path $badSyntaxSrc $reqFile) -Force
+                Copy-Item -LiteralPath (Join-Path $script:repoRoot $reqFile) -Destination (Join-Path $badSyntaxSrc $reqFile) -Force
             }
             Set-Content -LiteralPath (Join-Path $badSyntaxSrc 'PSAwake.psm1') -Value 'function Broken-Syntax { if ($true) {'
 
@@ -650,7 +654,8 @@ Describe '12. Extended Branch Coverage: Start-Awake, Merge Flags, Status, Comple
     }
 
     Context 'Start-Awake Countdown Progress, -Until, Indefinite Loop & Error Paths' {
-        It 'Updates Write-Progress and completes cleanly during a timed countdown' {
+        # TIM-01: FR-02.4
+        It 'TIM-01 Updates Write-Progress and completes cleanly during a timed countdown' {
             $script:simulatedNow = [datetimeoffset]'2026-12-13T12:00:00+00:00'
             $script:elapsedSeconds = 0
             Mock -ModuleName PSAwake Get-AwakeNow { return $script:simulatedNow }
@@ -1194,7 +1199,8 @@ Describe '13. Time, Timezone, DST, and Culture Edge Cases' {
             }
         }
 
-        It 'Keeps a 1-hour Start-Awake countdown accurate across a DST fall-back clock jump' {
+        # TIM-03: FR-06.7
+        It 'TIM-03 Keeps a 1-hour Start-Awake countdown accurate across a DST fall-back clock jump' {
             # Sequence: 01:30 MDT (-06:00) -> 01:00 MST (-07:00, +30 real min) -> 01:30 MST (-07:00, +60 real min)
             $script:dstTicks = @(
                 [datetimeoffset]'2026-11-01T01:30:00-06:00',
@@ -1428,8 +1434,8 @@ Describe '14. Agent Skills Export' {
     }
 
     It 'Supports invocation through PSAwake.ps1 and Export-AwakeAgentSkills.ps1 wrappers' {
-        $cliScript = Join-Path $PSScriptRoot 'PSAwake.ps1'
-        $wrapperScript = Join-Path $PSScriptRoot 'Export-AwakeAgentSkills.ps1'
+        $cliScript = Join-Path $script:repoRoot 'PSAwake.ps1'
+        $wrapperScript = Join-Path $script:repoRoot 'Export-AwakeAgentSkills.ps1'
 
         $cliRes = & $cliScript -ExportAgentSkills -Path $script:agentSandbox -PassThru -InformationAction SilentlyContinue
         $cliRes.CreatedCount | Should -Be 3
@@ -1444,7 +1450,7 @@ Describe '14. Agent Skills Export' {
 
 Describe '15. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
     BeforeAll {
-        $script:invokeBuildPath = Join-Path $PSScriptRoot 'Invoke-Build.ps1'
+        $script:invokeBuildPath = Join-Path $script:repoRoot 'Invoke-Build.ps1'
         $script:sandboxBuildDir = Join-Path $TestDrive 'SandboxRepo'
         New-Item -Path $script:sandboxBuildDir -ItemType Directory -Force | Out-Null
 
@@ -1459,12 +1465,12 @@ Describe '15. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
             'CHANGELOG.md'
         )
         foreach ($f in $filesToCopy) {
-            $src = Join-Path $PSScriptRoot $f
+            $src = Join-Path $script:repoRoot $f
             if (Test-Path -LiteralPath $src -PathType Leaf) {
                 Copy-Item -LiteralPath $src -Destination $script:sandboxBuildDir -Force
             }
         }
-        $srcEnUs = Join-Path $PSScriptRoot 'en-US'
+        $srcEnUs = Join-Path $script:repoRoot 'en-US'
         if (Test-Path -LiteralPath $srcEnUs -PathType Container) {
             Copy-Item -LiteralPath $srcEnUs -Destination $script:sandboxBuildDir -Recurse -Force
         }
@@ -1474,16 +1480,17 @@ Describe '15. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
     AnalyzerVersion = '__ANALYZER__'
     PesterVersion = '__PESTER__'
     MinCoverage = 85
-    Targets = @('PSAwake.psd1', 'PSAwake.psm1', 'PSAwake.Tests.ps1')
+    Targets = @('PSAwake.psd1', 'PSAwake.psm1', 'tests/powershell/PSAwake.Tests.ps1')
     CoverageTargets = @('PSAwake.psm1')
 }
 '@
-        $pins = Import-PowerShellDataFile -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath 'PSAwake.BuildSettings.psd1')
+        $pins = Import-PowerShellDataFile -LiteralPath (Join-Path -Path $script:repoRoot -ChildPath 'PSAwake.BuildSettings.psd1')
         $sandboxPolicy = $sandboxPolicy.Replace('__ANALYZER__', $pins.AnalyzerVersion).Replace('__PESTER__', $pins.PesterVersion)
         Set-Content -LiteralPath (Join-Path -Path $script:sandboxBuildDir -ChildPath 'PSAwake.BuildSettings.psd1') -Value $sandboxPolicy -Encoding UTF8
 
         # The in-process fixture tests stub Invoke-Pester. Real Pester runs in a child.
-        Set-Content -LiteralPath (Join-Path -Path $script:sandboxBuildDir -ChildPath 'PSAwake.Tests.ps1') -Value '# Sandbox test path fixture' -Encoding UTF8
+        $null = New-Item -Path (Join-Path -Path $script:sandboxBuildDir -ChildPath 'tests/powershell') -ItemType Directory -Force
+        Set-Content -LiteralPath (Join-Path -Path $script:sandboxBuildDir -ChildPath 'tests/powershell/PSAwake.Tests.ps1') -Value '# Sandbox test path fixture' -Encoding UTF8
     }
 
     It 'Executes fast static path with -SkipTests -SkipPackage -PassThru' {
@@ -1505,7 +1512,7 @@ Describe '15. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
             [PSCustomObject]@{ Result = 'Passed'; FailedCount = 0; PassedCount = 1; TotalCount = 1 }
         }
 
-        $sandboxTestPath = Join-Path $script:sandboxBuildDir 'PSAwake.Tests.ps1'
+        $sandboxTestPath = Join-Path $script:sandboxBuildDir 'tests/powershell/PSAwake.Tests.ps1'
         $rawSandboxTest = Get-Content -LiteralPath $sandboxTestPath -Raw
         Set-Content -LiteralPath $sandboxTestPath -Value ($rawSandboxTest + "    `r`n") -Encoding UTF8
 
@@ -1524,7 +1531,7 @@ Describe '15. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
     }
 
     It 'Fails a read-only format check without changing fixture bytes' {
-        $testPath = Join-Path -Path $script:sandboxBuildDir -ChildPath 'PSAwake.Tests.ps1'
+        $testPath = Join-Path -Path $script:sandboxBuildDir -ChildPath 'tests/powershell/PSAwake.Tests.ps1'
         $before = [System.IO.File]::ReadAllBytes($testPath)
         try {
             [System.IO.File]::WriteAllText($testPath, "if (`$true) {`nWrite-Output 'fixture'`n}`n")
@@ -1543,7 +1550,7 @@ Describe '15. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
         # Exercise real NUnit/JaCoCo export in a clean engine, not inside the active Pester run.
         $reportRoot = Join-Path -Path $TestDrive -ChildPath 'TaggedReports'
         $null = New-Item -Path $reportRoot -ItemType Directory
-        $pins = Import-PowerShellDataFile -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath 'PSAwake.BuildSettings.psd1')
+        $pins = Import-PowerShellDataFile -LiteralPath (Join-Path -Path $script:repoRoot -ChildPath 'PSAwake.BuildSettings.psd1')
         $fixturePolicy = @"
 @{
     AnalyzerVersion = '$($pins.AnalyzerVersion)'
@@ -1556,12 +1563,13 @@ Describe '15. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
         $fixtureTest = @'
 Describe 'Tagged report fixture' {
     It 'executes the coverage target' {
-        & (Join-Path -Path $PSScriptRoot -ChildPath 'CoverageProbe.ps1') | Should -Be 'covered'
+        & (Join-Path -Path $PSScriptRoot -ChildPath '../../CoverageProbe.ps1') | Should -Be 'covered'
     }
 }
 '@
         Set-Content -LiteralPath (Join-Path -Path $reportRoot -ChildPath 'PSAwake.BuildSettings.psd1') -Value $fixturePolicy -Encoding UTF8
-        Set-Content -LiteralPath (Join-Path -Path $reportRoot -ChildPath 'PSAwake.Tests.ps1') -Value $fixtureTest -Encoding UTF8
+        $null = New-Item -Path (Join-Path -Path $reportRoot -ChildPath 'tests/powershell') -ItemType Directory -Force
+        Set-Content -LiteralPath (Join-Path -Path $reportRoot -ChildPath 'tests/powershell/PSAwake.Tests.ps1') -Value $fixtureTest -Encoding UTF8
         Set-Content -LiteralPath (Join-Path -Path $reportRoot -ChildPath 'CoverageProbe.ps1') -Value "Write-Output 'covered'" -Encoding UTF8
 
         $engineName = if ($PSEdition -eq 'Desktop') { 'powershell.exe' } elseif ($env:OS -eq 'Windows_NT') { 'pwsh.exe' } else { 'pwsh' }
@@ -1644,7 +1652,8 @@ Describe 'Tagged report fixture' {
         $workspace = Join-Path -Path $TestDrive -ChildPath 'ManifestlessBuild'
         $null = New-Item -Path $workspace -ItemType Directory
         Copy-Item -LiteralPath (Join-Path -Path $script:sandboxBuildDir -ChildPath 'PSAwake.BuildSettings.psd1') -Destination $workspace
-        Set-Content -LiteralPath (Join-Path -Path $workspace -ChildPath 'PSAwake.Tests.ps1') -Value '# Sandbox test path fixture' -Encoding UTF8
+        $null = New-Item -Path (Join-Path -Path $workspace -ChildPath 'tests/powershell') -ItemType Directory -Force
+        Set-Content -LiteralPath (Join-Path -Path $workspace -ChildPath 'tests/powershell/PSAwake.Tests.ps1') -Value '# Sandbox test path fixture' -Encoding UTF8
         Mock -CommandName Invoke-Pester {
             [PSCustomObject]@{ Result = 'Passed'; FailedCount = 0; PassedCount = 1; TotalCount = 1 }
         }
@@ -1695,7 +1704,7 @@ Describe 'Tagged report fixture' {
 
 Describe '16. Verified Release Bootstrap' -Skip:($env:OS -ne 'Windows_NT') {
     BeforeAll {
-        $script:bootstrap = Join-Path $PSScriptRoot 'Install-PSAwakeVerified.ps1'
+        $script:bootstrap = Join-Path $script:repoRoot 'Install-PSAwakeVerified.ps1'
     }
 
     BeforeEach {
@@ -1777,13 +1786,13 @@ Describe '17. Staged formatting is non-mutating' {
         $null = [System.IO.Directory]::CreateDirectory($repo)
         $null = & git -C $repo init --quiet
         if ($LASTEXITCODE -ne 0) { throw 'Could not initialize hook fixture.' }
-        $rootPolicy = Import-PowerShellDataFile -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath 'PSAwake.BuildSettings.psd1')
+        $rootPolicy = Import-PowerShellDataFile -LiteralPath (Join-Path -Path $script:repoRoot -ChildPath 'PSAwake.BuildSettings.psd1')
         $policy = Join-Path -Path $repo -ChildPath 'PSAwake.BuildSettings.psd1'
-        $settings = Join-Path -Path $PSScriptRoot -ChildPath 'PSScriptAnalyzerSettings.psd1'
+        $settings = Join-Path -Path $script:repoRoot -ChildPath 'PSScriptAnalyzerSettings.psd1'
         Copy-Item -LiteralPath $settings -Destination $repo
         [System.IO.File]::WriteAllText($policy, "@{ AnalyzerVersion = '$($rootPolicy.AnalyzerVersion)'; Targets = @('fixture.ps1') }")
         $fixture = Join-Path -Path $repo -ChildPath 'fixture.ps1'
-        $checker = Join-Path -Path $PSScriptRoot -ChildPath 'tools/Test-PSAwakeStagedFormatting.ps1'
+        $checker = Join-Path -Path $script:repoRoot -ChildPath 'tools/Test-PSAwakeStagedFormatting.ps1'
         $indexPath = Join-Path -Path $repo -ChildPath '.git/index'
         # Use multiline indentation drift, which is covered by the shared formatter rules.
         $clean = "if (`$true) {`n    Write-Output 'fixture'`n}"
@@ -1828,9 +1837,11 @@ Describe '18. Wake lifecycle: monotonic timing, lock-aware display and process b
         Mock -ModuleName PSAwake Start-Sleep { $script:awakeElapsed++ }
     }
 
-    It 'Measures a fixed duration independently from a backward or forward wall-clock step' {
+    # TIM-02: FR-02.4, FR-06.7
+    It 'TIM-02 Measures a fixed duration independently from a backward or forward wall-clock step' {
         Mock -ModuleName PSAwake Start-Sleep {
             $script:awakeElapsed++
+            if ($script:awakeElapsed -gt 3) { throw 'Fixed duration did not expire on schedule.' }
             $script:awakeClock = $script:awakeClock.AddHours($(if ($script:awakeElapsed -eq 1) { -2 } else { 4 }))
         }
         Start-Awake -Seconds 3 -Quiet -NoProgress
@@ -1838,14 +1849,33 @@ Describe '18. Wake lifecycle: monotonic timing, lock-aware display and process b
         ($script:awakeHistory -join ',') | Should -Be '2147483649,2147483648'
     }
 
-    It 'Uses monotonic remaining time in status after a wall-clock step' {
+    # TIM-04: FR-05.4
+    It 'TIM-04 Uses monotonic remaining time in status after backward and forward wall-clock steps' {
+        $script:remainingSamples = [System.Collections.Generic.List[double]]::new()
         Mock -ModuleName PSAwake Start-Sleep {
             $script:awakeElapsed++
-            $script:awakeClock = $script:awakeClock.AddHours(1)
-            (Get-AwakeStatus).Remaining.TotalSeconds | Should -Be (3 - $script:awakeElapsed)
+            if ($script:awakeElapsed -gt 3) { throw 'Fixed duration did not expire on schedule.' }
+            $script:awakeClock = $script:awakeClock.AddHours($(if ($script:awakeElapsed -eq 1) { -1 } else { 2 }))
+            $script:remainingSamples.Add((Get-AwakeStatus).Remaining.TotalSeconds)
         }
         Start-Awake -Seconds 3 -Quiet -NoProgress
-        $script:awakeElapsed | Should -Be 3
+        ($script:remainingSamples -join ',') | Should -Be '2,1,0'
+    }
+
+    # TIM-05: FR-02.4, FR-05.4, FR-06.7
+    It 'TIM-05 Tracks Remaining and expires at the resolved absolute deadline' {
+        $script:wallSteps = @(0.25, -1.25, 5.25)
+        $script:remainingSamples = [System.Collections.Generic.List[double]]::new()
+        Mock -ModuleName PSAwake Start-Sleep {
+            if ($script:awakeElapsed -ge $script:wallSteps.Count) { throw 'Absolute deadline did not expire on schedule.' }
+            $script:awakeClock = ([datetimeoffset]'2026-12-21T12:00:00Z').AddSeconds($script:wallSteps[$script:awakeElapsed])
+            $script:awakeElapsed++
+            $script:remainingSamples.Add((Get-AwakeStatus).Remaining.TotalSeconds)
+        }
+
+        Start-Awake -Until '2026-12-21T07:00:05-05:00' -Quiet -NoProgress
+        ($script:remainingSamples -join ',') | Should -Be '5,7,0'
+        ($script:awakeHistory -join ',') | Should -Be '2147483649,2147483648'
     }
 
     It 'Drops and reapplies only display on lock and unlock, without resetting the timer' {
@@ -1901,19 +1931,48 @@ Describe '18. Wake lifecycle: monotonic timing, lock-aware display and process b
         $script:awakeTestHandle.IsClosed | Should -BeTrue
     }
 
-    It 'Retries a transient restore failure and never leaves a stale frame' {
+    # RST-01: FR-04.4
+    It 'RST-01 Retries a transient restore failure and never leaves a stale frame' {
         $script:restoreAttempts = 0
         Mock -ModuleName PSAwake Invoke-Win32SetExecutionState {
+            $script:awakeHistory.Add($RawFlags)
             $script:restoreAttempts++
             if ($script:restoreAttempts -eq 2) { return [uint32]0 }
             return [uint32]2147483648
         }
         Start-Awake -Seconds 1 -Quiet -NoProgress
-        $script:restoreAttempts | Should -Be 3
+        ($script:awakeHistory -join ',') | Should -Be '2147483649,2147483648,2147483648'
         (Get-AwakeStatus).IsSessionActive | Should -BeFalse
     }
 
-    It 'Lets an outer finally restore the baseline after inner cleanup was unresolved' {
+    # RST-02: FR-04.4, FR-05.2
+    It 'RST-02 Reports continued restore failure and recovers before the next same-thread acquisition' {
+        Mock -ModuleName PSAwake Invoke-Win32SetExecutionState {
+            $script:awakeHistory.Add($RawFlags)
+            if ($script:awakeHistory.Count -in @(2, 3)) { return [uint32]0 }
+            $prior = $script:awakeNativeFlags
+            $script:awakeNativeFlags = $RawFlags
+            return $prior
+        }
+
+        $diagnostic = Start-Awake -Seconds 1 -Quiet -NoProgress 2>&1
+        $failedCalls = $script:awakeHistory -join ','
+        $pendingMode = (Get-AwakeStatus).SessionMode
+        $pendingQuiet = Get-AwakeStatus -Quiet
+        $recovered = Invoke-WithAwake -Quiet -DisplayOn { 'recovered' }
+
+        $diagnostic | Should -BeOfType ([System.Management.Automation.ErrorRecord])
+        $diagnostic.FullyQualifiedErrorId | Should -Match '^RestoreExecutionStateFailed(,|$)'
+        $failedCalls | Should -Be '2147483649,2147483648,2147483648'
+        $pendingMode | Should -Be 'Restore pending'
+        $pendingQuiet | Should -BeTrue
+        $recovered | Should -Be 'recovered'
+        ($script:awakeHistory -join ',') | Should -Be '2147483649,2147483648,2147483648,2147483648,2147483651,2147483648'
+        (Get-AwakeStatus -Quiet) | Should -BeFalse
+    }
+
+    # RST-03: FR-04.4
+    It 'RST-03 Lets an outer finally restore the baseline after inner cleanup was unresolved' {
         $script:nativeCalls = 0
         Mock -ModuleName PSAwake Invoke-Win32SetExecutionState {
             $script:nativeCalls++
@@ -1928,7 +1987,8 @@ Describe '18. Wake lifecycle: monotonic timing, lock-aware display and process b
         (Get-AwakeStatus).IsSessionActive | Should -BeFalse
     }
 
-    It 'Does not re-enable display when an absolute deadline passes during the unlock query' {
+    # TIM-06: FR-02.4, FR-06.7
+    It 'TIM-06 Does not re-enable display when an absolute deadline passes during the unlock query' {
         Mock -ModuleName PSAwake Get-AwakeSessionLockState {
             if ($script:awakeElapsed -eq 0) { return 0 }
             $script:awakeClock = $script:awakeClock.AddSeconds(10)

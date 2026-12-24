@@ -13,8 +13,14 @@ Python checks, and the PowerShell tool versions pinned in
 | [`psawake_ci_evidence.py`](../../tools/psawake_ci_evidence.py) | CI-only: `python tools/psawake_ci_evidence.py {probe,record} {pwsh7,winps51}` (select one action and one leg). Use the offline fixtures to test locally. | `probe` checks for an exact eligible prior result; `record` uses coverage output from this job's successful Pester step. Missing or failed lookup leaves Pester enabled. See [Evidence policy](contributor-workflow.md#pester-evidence-reuse-on-pushes-to-main) for controls. |
 | [`Invoke-PSAwakeWorkflow.ps1`](../../tools/Invoke-PSAwakeWorkflow.ps1) | `./tools/Invoke-PSAwakeWorkflow.ps1 -Action Plan` for a local read-only snapshot. See the [Contributor Workflow](contributor-workflow.md) for previews and required inputs. | Optional contributor/maintainer helper. Uses Git locally and authenticated `gh` for GitHub actions. |
 | [`Invoke-PSAwakeWorkflowGuide.ps1`](../../tools/Invoke-PSAwakeWorkflowGuide.ps1) | Invoke via `./tools/Invoke-PSAwakeWorkflow.ps1 -Action Guide -GuidePhase Feature`; other phases are `ReleasePrep` and `Rehearsal`. | Internal interactive helper, not a separate entry point. |
-| [`PSAwake.Installer.Tests.ps1`](../../tools/PSAwake.Installer.Tests.ps1) | Run a Pester container as shown below, not the file directly. | Release verification runs it on Windows against the exact built installer in both PowerShell editions. It uses a sandbox and exercises real Win32 power requests in the test process. |
-| [`test_psawake_tools.py`](../../tools/test_psawake_tools.py) | `python -B -m unittest discover -s tools` | CI runs offline evidence, link, workflow, and Git/PowerShell fixtures. PowerShell fixtures run on Windows and require both `pwsh` and `powershell`. |
+
+## Test suites
+
+| Suite | How to run it | Purpose |
+| --- | --- | --- |
+| [`PSAwake.Tests.ps1`](../../tests/powershell/PSAwake.Tests.ps1) | `./Invoke-Build.ps1` selects only this Pester suite. | Ordinary unit and integration tests for contributors, CI, and release verification. |
+| [`PSAwake.Installer.Tests.ps1`](../../tests/acceptance/PSAwake.Installer.Tests.ps1) | Run a Pester container as shown below, not the file directly. | Release verification runs it on Windows against the exact built installer in both PowerShell editions. It uses a sandbox and exercises real Win32 power requests in the test process. |
+| [`test_psawake_tools.py`](../../tests/python/test_psawake_tools.py) | `python -B -m unittest discover -s tests/python` | CI runs offline evidence, link, workflow, and Git/PowerShell fixtures. PowerShell fixtures run on Windows and require both `pwsh` and `powershell`. |
 
 ## Run installer acceptance locally
 
@@ -33,7 +39,7 @@ $data = @{
     Edition         = $edition
     ModuleDirectory = $moduleDirectory
 }
-$container = New-PesterContainer -Path './tools/PSAwake.Installer.Tests.ps1' -Data $data
+$container = New-PesterContainer -Path './tests/acceptance/PSAwake.Installer.Tests.ps1' -Data $data
 Invoke-Pester -Container $container -CI
 ```
 

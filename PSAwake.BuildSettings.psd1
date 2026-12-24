@@ -7,7 +7,7 @@
         'PSAwake.psd1'
         'PSAwake.ps1'
         'Export-AwakeAgentSkills.ps1'
-        'PSAwake.Tests.ps1'
+        'tests/powershell/PSAwake.Tests.ps1'
         'PSScriptAnalyzerSettings.psd1'
         'PSAwake.BuildSettings.psd1'
         'Build-PSAwakeInstaller.ps1'
@@ -16,7 +16,7 @@
         'tools/Test-PSAwakeStagedFormatting.ps1'
         'tools/Invoke-PSAwakeWorkflow.ps1'
         'tools/Invoke-PSAwakeWorkflowGuide.ps1'
-        'tools/PSAwake.Installer.Tests.ps1'
+        'tests/acceptance/PSAwake.Installer.Tests.ps1'
     )
     CoverageTargets = @(
         'PSAwake.psm1'

@@ -64,7 +64,7 @@ Pushing a `v*` tag triggers `.github/workflows/release.yml`. The workflow builds
 - Runs shared format, manifest and analyzer gates on Core, and the shared pinned Pester and coverage gate on **PowerShell 7** and **Windows PowerShell 5.1**. `PSAwake.BuildSettings.psd1` defines the versions and threshold.
 - Both legs download by the same build artifact ID and fail if the manifest hash or either package hash differs. They preview and stage the installer in a temporary Documents folder, then import the installed module and the module extracted from the ZIP. They verify version, help-file presence, and that `Get-AwakeStatus -Quiet` returns a Boolean. The job summary reports the engine and the tested hashes. A separate runner process checks same-version replacement, side-by-side version preservation, relative Documents paths, successful rollback after an injected activation failure, retained backup files and diagnostics after an injected rollback failure, and profile preservation through uninstall. A native test verifies real Win32 acquisition and prior-state restoration. The acceptance summary records the Windows build and PowerShell version and labels injected decisions versus native checks. Test `-Confirm` interactively on each engine in a disposable Documents root before release; the approval fixtures do not exercise the console prompt UI.
 
-To run the exact-installer Pester container locally in either Windows edition, see [Repository Tools](repository-tools.md#run-installer-acceptance-locally).
+To run the separate [exact-installer Pester container](../../tests/acceptance/PSAwake.Installer.Tests.ps1) locally in either Windows edition, see [Repository Tools](repository-tools.md#run-installer-acceptance-locally).
 
 ### Stage 3: `publish` (`environment: release`, `contents: write`, `id-token: write`)
 - Runs only on a tag push after both matrix legs pass. Configure the `release` environment's required reviewers and deployment rules in GitHub; naming the environment in YAML does not configure reviewer approval.
@@ -77,6 +77,30 @@ To run the exact-installer Pester container locally in either Windows edition, s
 The [optional contributor helper](contributor-workflow.md) can dispatch and inspect a rehearsal. The GitHub web workflow below and all maintainer verification steps remain available without it.
 
 Once the workflow is on the default branch, use **Actions → PSAwake Release → Run workflow** and select the source ref and a release tag matching that ref's module version (for example, `v2.5.0-rc.1` for `2.5.0`). The input tag need not exist for a rehearsal. This runs `build` and both `verify` legs without invoking the signer or publishing. To exercise signing and publishing as well, push an unused prerelease tag after the rehearsal passes. Use the manual Sigstore check below for prereleases; the verified-install bootstrap accepts stable tags only. Use an isolated `-DocumentsRoot` to test a prerelease without replacing a stable module with the same numeric version. If build artifacts have expired, a new workflow run must build and retest them.
+
+### Record release evidence
+
+Use the release run's existing **Summary**, job results, and build artifact.
+For the rehearsal and again for the tag-triggered release, review and record:
+
+- **Tested commit and assets:** Record the run link, full checkout SHA, and
+  SHA-256 for `Install-PSAwake.ps1` and `PSAwake-<tag>.zip`. Both verification
+  summaries must match the build's commit and artifact hashes. For publication,
+  confirm the released assets match the signed `SHA256SUMS.txt`. A rehearsal's
+  hashes do not stand in for the tag run's hashes.
+- **Fresh automated results by edition:** In the same run record the Core
+  and Desktop version and job result, plus the outcome of the Pester/coverage,
+  exact-asset smoke, and installer acceptance steps. Use job conclusions/logs
+  for failed or skipped steps; a missing success summary is not a pass.
+  Reused CI Pester evidence links to the original fresh job and cannot satisfy
+  either release verification leg. Release verification always runs fresh.
+- **Manual results and outstanding checks:** In the release-prep PR or review
+  note linked to the run, record what was tested, edition/version and Windows
+  build, source SHA or asset hash, and pass/fail/not-run with reason. Record
+  interactive `-Confirm` on both editions, help rendering, and any applicable
+  [interactive wake checks](../verification/test-strategy.md#interactive-windows-wake-lifecycle-check).
+  List outstanding checks explicitly (or `None`); review them before tagging
+  and before publication. The job summary does not attest to manual results.
 
 ### Verify downloaded assets before running or extracting them
 

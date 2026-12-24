@@ -1,6 +1,6 @@
 """Offline tests for PSAwake contributor tooling.
 
-Run ``python -B -m unittest discover -s tools`` from the checkout root.
+Run ``python -B -m unittest discover -s tests/python`` from the checkout root.
 Python-only cases use temporary fixtures and no network. Windows additionally
 runs the PowerShell integration cases on both installed PowerShell editions.
 """
@@ -19,6 +19,11 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 import zipfile
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+TOOLS_DIR = REPO_ROOT / 'tools'
+# Import the checkout's production modules, not copies or a site-installed module.
+sys.path.insert(0, str(TOOLS_DIR))
 
 import psawake_check_docs_links as links
 import psawake_check_workflows as cw
@@ -187,13 +192,12 @@ class DocsLinkTests(unittest.TestCase):
 @unittest.skipUnless(os.name == 'nt', 'Runs in the Windows CI lint job.')
 class StagedWorkflowTests(unittest.TestCase):
     def test_yaml_paths_and_partial_staging_on_both_engines(self):
-        tools_source = Path(__file__).resolve().parent
         for engine in ('pwsh', 'powershell'):
             with self.subTest(engine=engine), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 tools = root / 'tools'
                 tools.mkdir()
-                checker = tools_source / 'Test-PSAwakeStagedFormatting.ps1'
+                checker = TOOLS_DIR / 'Test-PSAwakeStagedFormatting.ps1'
                 shutil.copyfile(Path(cw.__file__), tools / Path(cw.__file__).name)
                 (root / 'PSAwake.BuildSettings.psd1').write_text('@{ Targets = @() }', encoding='ascii')
                 wf_dir = root / '.github' / 'workflows'
@@ -237,7 +241,7 @@ class StagedWorkflowTests(unittest.TestCase):
 @unittest.skipUnless(os.name == 'nt', 'Runs in the Windows CI lint job.')
 class WorkflowHelperTests(unittest.TestCase):
     def test_plan_whatif_and_stale_index_on_both_engines(self):
-        source = Path(__file__).with_name('Invoke-PSAwakeWorkflow.ps1')
+        source = TOOLS_DIR / 'Invoke-PSAwakeWorkflow.ps1'
         for engine in ('pwsh', 'powershell'):
             with self.subTest(engine=engine), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
@@ -293,8 +297,8 @@ class WorkflowHelperTests(unittest.TestCase):
 @unittest.skipUnless(os.name == 'nt', 'Run in the Windows CI lint job on both engines.')
 class AidedWorkflowTests(unittest.TestCase):
     def test_reviewed_metadata_and_github_writes(self):
-        source = Path(__file__).with_name('Invoke-PSAwakeWorkflow.ps1')
-        pr_template = source.parents[1] / '.github' / 'pull_request_template.md'
+        source = TOOLS_DIR / 'Invoke-PSAwakeWorkflow.ps1'
+        pr_template = REPO_ROOT / '.github' / 'pull_request_template.md'
         for engine in ('pwsh', 'powershell'):
             with self.subTest(engine=engine), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
@@ -418,7 +422,7 @@ else:
 
 class WorkflowExpressionTests(unittest.TestCase):
     def test_repo_workflows_have_no_unrecognized_named_values(self):
-        wf_dir = Path(__file__).resolve().parents[1] / '.github' / 'workflows'
+        wf_dir = REPO_ROOT / '.github' / 'workflows'
         workflows = sorted(list(wf_dir.glob('*.yml')) + list(wf_dir.glob('*.yaml')))
         self.assertTrue(workflows)
         for wf in workflows:
