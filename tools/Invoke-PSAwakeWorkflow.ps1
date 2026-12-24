@@ -58,7 +58,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-Set-Variable -Name PSNativeCommandUseErrorActionPreference -Value $false -Scope Local
+Set-Variable -Name PSNativeCommandUseErrorActionPreference -Value $false -Scope Local -WhatIf:$false
 
 function Invoke-WorkflowGit {
     param([string[]]$ArgumentList)

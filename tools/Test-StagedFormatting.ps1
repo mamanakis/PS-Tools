@@ -23,6 +23,36 @@ try {
     $policyPath = Join-Path -Path $stage -ChildPath 'PSAwake.BuildSettings.psd1'
     $policy | Set-Content -LiteralPath $policyPath -Encoding UTF8
     $build = Import-PowerShellDataFile -LiteralPath $policyPath
+    $stagedWorkflows = @(
+        & git --no-optional-locks --literal-pathspecs -C $root diff --cached --name-only --diff-filter=ACMRT -- '.github/workflows/*.yml' '.github/workflows/*.yaml'
+    )
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect staged workflow files.' }
+    $stagedWorkflows = @($stagedWorkflows | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+
+    if ($stagedWorkflows.Count -gt 0) {
+        $workflowCheck = Join-Path -Path $root -ChildPath 'tools\check_workflows.py'
+        if (Test-Path -LiteralPath $workflowCheck -PathType Leaf) {
+            $pythonCmd = Get-Command -Name 'python' -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($null -ne $pythonCmd) {
+                $workflowStage = Join-Path -Path $stage -ChildPath 'workflows'
+                $null = [System.IO.Directory]::CreateDirectory($workflowStage)
+                $stagedFiles = [System.Collections.Generic.List[string]]::new()
+                foreach ($wfRel in $stagedWorkflows) {
+                    $wfContent = & git --no-optional-locks -C $root show ":$wfRel"
+                    if ($LASTEXITCODE -ne 0) { throw "Cannot read staged workflow: $wfRel" }
+                    $wfDest = Join-Path -Path $workflowStage -ChildPath ([System.IO.Path]::GetFileName($wfRel))
+                    ($wfContent -join "`n") + "`n" | Set-Content -LiteralPath $wfDest -Encoding UTF8
+                    $stagedFiles.Add($wfDest)
+                }
+                $wfOutput = & $pythonCmd.Source $workflowCheck $stagedFiles.ToArray() 2>&1
+                if ($LASTEXITCODE -ne 0) {
+                    $wfDetail = ($wfOutput | Out-String).Trim()
+                    throw "Staged workflow validation failed:`n$wfDetail"
+                }
+            }
+        }
+    }
+
     $changed = @(
         foreach ($relative in $build.Targets) {
             & git --no-optional-locks --literal-pathspecs -C $root diff --cached --quiet --no-ext-diff --diff-filter=ACMRT -- $relative

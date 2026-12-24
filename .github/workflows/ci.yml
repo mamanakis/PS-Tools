@@ -30,6 +30,10 @@ jobs:
         shell: bash
         run: python tools/check_docs_links.py
 
+      - name: Check GitHub Actions workflow expressions
+        shell: bash
+        run: python tools/check_workflows.py
+
       - name: Test the CI evidence policy with offline fixtures
         shell: bash
         run: python -B -m unittest discover -s tools -p test_psawake_ci_evidence.py

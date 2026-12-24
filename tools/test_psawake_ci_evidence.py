@@ -15,6 +15,7 @@ import unittest
 from unittest.mock import Mock, patch
 import zipfile
 
+import check_workflows as cw
 import psawake_ci_evidence as ev
 
 
@@ -300,6 +301,82 @@ else:
                 posted = json.loads(posts.read_text().splitlines()[-1])
                 self.assertEqual(posted['body'], draft['Body'])
                 self.assertTrue(posted['draft'])
+
+
+class WorkflowExpressionTests(unittest.TestCase):
+    def test_repo_workflows_have_no_unrecognized_named_values(self):
+        wf_dir = Path(__file__).resolve().parents[1] / '.github' / 'workflows'
+        workflows = sorted(list(wf_dir.glob('*.yml')) + list(wf_dir.glob('*.yaml')))
+        self.assertTrue(workflows)
+        for wf in workflows:
+            issues = cw.find_issues(wf.read_text(encoding='utf-8'))
+            self.assertEqual(issues, [], f'{wf.name}: {issues}')
+
+    def test_valid_expressions_pass(self):
+        workflow = """
+jobs:
+  test:
+    runs-on: windows-latest
+    if: github.event_name != 'pull_request' && needs.lint.result == 'success'
+    steps:
+      - name: Run
+        if: always() && steps.pester.outcome != 'skipped'
+        shell: pwsh
+        env:
+          TAG: ${{ matrix.tag }}
+          REF: ${{ github.ref }}
+          TMP: ${{ runner.temp }}
+          ART: ${{ steps.evidence.outputs.artifact }}
+          VAR: ${{ vars.PSAWAKE_CI_REUSE }}
+          SEC: ${{ secrets.GITHUB_TOKEN }}
+          NEED: ${{ needs.lint.result }}
+          INP: ${{ inputs.mode }}
+          HAS_STR: ${{ contains(github.ref, 'marix') }}
+          PROP: ${{ github.event.marix }}
+        run: |
+          echo "${{ matrix.tag }}"
+"""
+        self.assertEqual(cw.find_issues(workflow), [])
+
+    def test_catches_context_unavailable_in_step_shell_and_ifs(self):
+        workflow = """
+jobs:
+  test:
+    runs-on: windows-latest
+    if: matrix.tag == 'pwsh7'
+    steps:
+      - name: Run
+        if: secrets.GITHUB_TOKEN != ''
+        shell: ${{ matrix.shell }}
+        run: echo ok
+"""
+        issues = cw.find_issues(workflow)
+        self.assertEqual([(i['name'], i['line'], i['location']) for i in issues], [
+            ('matrix', 5, 'jobs.<id>.if'),
+            ('secrets', 8, 'steps.if'),
+            ('matrix', 9, 'steps.shell'),
+        ])
+        self.assertTrue(all(i['suggestion'] is None for i in issues))
+
+    def test_catches_marix_typo_and_suggests_matrix(self):
+        workflow = "jobs:\n  test:\n    env:\n      TAG: ${{ marix.tag }}\n"
+        issues = cw.find_issues(workflow)
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0]['name'], 'marix')
+        self.assertEqual(issues[0]['line'], 4)
+        self.assertEqual(issues[0]['suggestion'], 'matrix')
+
+    def test_fix_rewrites_marix_to_matrix(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wf_dir = Path(tmp) / '.github' / 'workflows'
+            wf_dir.mkdir(parents=True)
+            wf = wf_dir / 'ci.yml'
+            wf.write_text("jobs:\n  test:\n    env:\n      TAG: ${{ marix.tag }}\n", encoding='utf-8')
+
+            rc = cw.main(['--fix', str(wf)])
+            self.assertEqual(rc, 0)
+            self.assertEqual(wf.read_text(encoding='utf-8'), "jobs:\n  test:\n    env:\n      TAG: ${{ matrix.tag }}\n")
+            self.assertEqual(cw.main([str(wf)]), 0)
 
 
 if __name__ == '__main__':

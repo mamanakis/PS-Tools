@@ -307,6 +307,22 @@ if (-not $SkipStatic) {
         }
     }
 
+    $workflowCheck = Join-Path -Path $repoRoot -ChildPath 'tools\check_workflows.py'
+    if (Test-Path -LiteralPath $workflowCheck -PathType Leaf) {
+        $pythonCmd = Get-Command -Name 'python' -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($null -ne $pythonCmd) {
+            $wfDir = Join-Path -Path $repoRoot -ChildPath '.github\workflows'
+            $wfFiles = @(Get-ChildItem -LiteralPath $wfDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in @('.yml', '.yaml') } | ForEach-Object { $_.FullName })
+            if ($wfFiles.Count -gt 0) {
+                $wfOutput = & $pythonCmd.Source $workflowCheck @wfFiles 2>&1
+                if ($LASTEXITCODE -ne 0) {
+                    $wfDetail = ($wfOutput | Out-String).Trim()
+                    throw "Gate 1 Failed: Workflow expression validation failed:`n$wfDetail"
+                }
+            }
+        }
+    }
+
     $stepTimer.Stop()
     $gateResults.Add([PSCustomObject]@{
             Gate     = '1. Manifest & XML'
