@@ -15,6 +15,7 @@
         'Invoke-Build.ps1'
         'tools/Test-StagedFormatting.ps1'
         'tools/Invoke-PSAwakeWorkflow.ps1'
+        'tools/Invoke-PSAwakeWorkflowGuide.ps1'
         'tools/PSAwake.Release.Tests.ps1'
     )
     CoverageTargets = @(

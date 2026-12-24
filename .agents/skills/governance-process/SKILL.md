@@ -7,6 +7,8 @@ description: Execute code, test, build, packaging, and release changes in compli
 
 Operationalize `AGENTS.md`, `CONTRIBUTING.md`, `docs/governance/coding-standards.md`, and `docs/governance/release-process.md` so every change passes local and CI verification with zero warnings.
 
+For issue-to-PR sequencing and explicit approvals, use [contributor-workflow](../contributor-workflow/SKILL.md). This skill still owns the local quality-gate guidance.
+
 ## 1. Platform & Coding Constraints (`coding-standards.md`)
 
 - **Headers & strictness:** Start scripts/modules with `#Requires -Version 5.1` (or the Pester `#Requires` header in test suites) and `Set-StrictMode -Version Latest`. Build/tool scripts set `$ErrorActionPreference = 'Stop'`; runtime module functions must never mutate caller `$ErrorActionPreference` or `$global:LASTEXITCODE`.

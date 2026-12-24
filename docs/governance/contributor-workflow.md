@@ -2,17 +2,43 @@
 
 [CONTRIBUTING.md](../../CONTRIBUTING.md), [Coding Standards](coding-standards.md), and the [Release Process](release-process.md) apply whether you use the helper or not. GitHub CLI (`gh`) is optional on contributor machines. Neither AI nor the helper is required to contribute or release.
 
+## Start the interactive guide
+
+On your feature branch, stage only your intended changes (or use a branch you already committed). Run one command from the root:
+
+```powershell
+.\tools\Invoke-PSAwakeWorkflow.ps1 -Action Guide
+```
+
+The guide shows the named push remote and its GitHub.com repository. It checks for related feature issues, fills the issue and PR templates with your reviewed prose, and stops separately before posting the issue, committing, pushing, and opening a draft PR. Enter `yes` at the relevant checkpoint; Enter without `yes` stops. Type `/stop` at a text prompt to exit. It uses no model. The optional local build runs read-only formatting/lint and the regular test/build gates without autoformatting; confirm prior validation only if it applies to the exact revision. Do not use the guide for public vulnerability reporting. Rerun on the same branch and choose the existing issue number if you resume after posting; the guide returns an existing matching PR without editing it.
+
+Use the same entry point for the next release phases:
+
+```powershell
+# On a dedicated release-prep branch:
+.\tools\Invoke-PSAwakeWorkflow.ps1 -Action Guide -GuidePhase ReleasePrep
+# After the release-prep PR merges, on clean, up-to-date main:
+.\tools\Invoke-PSAwakeWorkflow.ps1 -Action Guide -GuidePhase Rehearsal
+```
+
+`ReleasePrep` can propose and apply the standard manifest version/notes and dated changelog changes after review. It refuses an unexpected layout and does not choose SemVer. Review the final diff and any other governance-required files. `Rehearsal` shows the committed version and recent runs and asks before dispatching verification only. The guide does not merge, tag, or publish. `Guide -WhatIf` shows a local plan without prompts or writes.
+
+### Use a repo-aware agent instead
+
+Ask: **“Use the contributor-workflow skill to take this branch from feature issue to draft PR. Show me each draft and wait for approval before posting.”** The [repo-local skill](../../.agents/skills/contributor-workflow/SKILL.md) sequences the existing drafting and governance skills, then uses the same helper actions with exact-preview approval. Provide your own approved prose instead if you do not want AI assistance. GitHub writes require a repo-enabled terminal with `gh`; GitHub in the browser remains the manual alternative.
+
 ## Manual or assisted workflow
 
 | Step | Manual | Optional helper |
 | --- | --- | --- |
+| Feature issue | Use the GitHub feature-request form. | `FindIssues` searches related issues; `OpenIssue -Preview` returns the exact title, body, label, and approval hash required to post. |
 | Prepare | Review the staged index with `git diff --cached`; run the applicable local gates from the contributing guide before opening a PR. The optional hook checks staged formatting, not Pester. | `Plan` reports `Head`, `Tree`, `PlanId`, staged paths, and working-tree status. It does not modify the index. |
 | Commit | `git commit` using the reviewed staged files and message. | `Commit` checks a reviewed `PlanId` and uses a UTF-8 message file. It never stages files or bypasses Git hooks. |
 | Push | Push your feature branch to your intended GitHub remote. | `PushBranch` checks the explicit GitHub.com repository against the remote push URL and pushes only the selected feature ref, not tags. |
 | Draft PR | Open a draft in the GitHub web UI with the PR template. Open a feature issue first for larger changes; report vulnerabilities privately as specified in [SECURITY.md](../../SECURITY.md). | `OpenDraftPR` verifies the remote head, accepts reviewed title/summary and optional existing issue, and reuses a matching open PR without editing it. `Status` reports GitHub's current PR checks and review decision; confirm that the returned SHA is the revision you reviewed. |
 | Rehearse and release | Merge in GitHub. On updated `main`, follow the [Release Process](release-process.md), including manifest/changelog updates and human checks. Dispatch the rehearsal in Actions, then tag and publish through the documented gates. | `ReleaseStatus` reports committed version, changelog heading, and recent rehearsal runs for the local/remote `main` SHA. `RehearseRelease` dispatches verification only; check the run input, checkout SHA, and both verification legs yourself. The helper never merges, changes settings, pushes a tag, or publishes. |
 
-Run the optional helper from the repository root. `Plan`, `Commit`, and `PushBranch` use Git without `gh`. The other actions use `gh` authenticated to GitHub.com with permission for the requested operation; the web UI is an equivalent alternative. Helpers do not install tools, run local Pester, update release metadata, or decide SemVer. All write actions support `-WhatIf` (preflight reads can still occur). Avoid changing the repository from another shell during apply.
+Run the optional helper from the repository root. `Plan`, `Commit`, and `PushBranch` use Git without `gh`. The other actions use `gh` authenticated to GitHub.com with permission for the requested operation; the web UI is an equivalent alternative. The helper does not install tools or decide SemVer. The interactive guide can run local validation and review a standard metadata update; the underlying atomic actions remain available. All write actions support `-WhatIf` (preflight reads can still occur). Avoid changing the repository from another shell during apply.
 
 ```powershell
 $tool = '.\tools\Invoke-PSAwakeWorkflow.ps1'
@@ -27,7 +53,9 @@ $plan = & $tool # Refresh after committing.
 & $tool -Action Status -Repository $repo
 ```
 
-Store drafts outside the checkout or deliberately exclude them from staging. `OpenDraftPR` is for same-repository branches; use GitHub's web form for a PR across a fork boundary. Pass `-IssueNumber` only for an existing issue, and explicitly select `-IssueRelation Closes` only when the change resolves the issue. The helper does not automatically check template boxes. If a request fails or the ref moves, inspect GitHub before retrying. AI can draft a commit message, issue, PR, or comment for review but must not post or attest to unobserved checks. Handwritten text works the same way.
+`OpenIssue` and `PrepareRelease` require an `ApprovalHash` from their `-Preview` output. For `OpenDraftPR`, the guide and agent also use preview and hash; the original direct invocation remains available for an explicitly reviewed manual call.
+
+Store drafts outside the checkout or deliberately exclude them from staging. `OpenDraftPR` is for same-repository branches; use GitHub's web form for a PR across a fork boundary. Pass `-IssueNumber` only for an existing issue, and explicitly select `-IssueRelation Closes` only when the change resolves the issue. The helper does not automatically check template boxes. If a request fails or the ref moves, inspect GitHub before retrying. AI can draft a commit message, issue, PR, or comment for review. The contributor workflow hands approved actions to the helper, and never attests to unobserved checks. Handwritten text works the same way.
 
 After merging release preparation, on clean, current `main`:
 

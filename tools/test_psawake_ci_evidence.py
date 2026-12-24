@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -175,6 +176,130 @@ class WorkflowHelperTests(unittest.TestCase):
                 self.assertNotEqual(git('rev-parse', 'HEAD'), sha)
                 self.assertEqual(git('log', '-1', '--format=%s'), 'Second')
                 self.assertIn('?? message.txt', git('status', '--porcelain'))
+
+
+@unittest.skipUnless(os.name == 'nt', 'Run in the Windows CI lint job on both engines.')
+class AidedWorkflowTests(unittest.TestCase):
+    def test_reviewed_metadata_and_github_writes(self):
+        source = Path(__file__).with_name('Invoke-PSAwakeWorkflow.ps1')
+        pr_template = source.parents[1] / '.github' / 'pull_request_template.md'
+        for engine in ('pwsh', 'powershell'):
+            with self.subTest(engine=engine), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                checkout = root / 'checkout'
+                checkout.mkdir()
+                tools = checkout / 'tools'
+                tools.mkdir()
+                shutil.copyfile(source, tools / source.name)
+                gh_dir = checkout / '.github'
+                gh_dir.mkdir()
+                shutil.copyfile(pr_template, gh_dir / pr_template.name)
+                manifest = checkout / 'PSAwake.psd1'
+                manifest.write_bytes(b"@{\r\n    ModuleVersion = '2.5.0'\r\n    ReleaseNotes = 'Old'\r\n}\r\n")
+                changelog = checkout / 'CHANGELOG.md'
+                changelog.write_bytes(b'# Changelog\n\n## [Unreleased]\n\n### Added\n- New thing.\n\n'
+                                      b'## [2.5.0] - 2026-01-01\n\n- Old thing.\n\n'
+                                      b'[Unreleased]: https://github.com/owner/repo/compare/v2.5.0...HEAD\n')
+
+                def git(*args):
+                    return subprocess.check_output(['git', *args], cwd=checkout, text=True).strip()
+
+                git('init', '-q', '-b', 'test-branch')
+                git('config', 'user.name', 'Test')
+                git('config', 'user.email', 'test@example.invalid')
+                git('config', 'core.autocrlf', 'false')
+                git('add', '--', '.')
+                git('commit', '-qm', 'Fixture')
+                sha = git('rev-parse', 'HEAD')
+                shim = root / 'gh.cmd'
+                fixture = root / 'fake_gh.py'
+                fixture.write_text('''import json, os, sys
+from pathlib import Path
+parts = sys.argv[1:]
+endpoint = parts[-1]
+head = os.environ['GUIDE_HEAD']
+log = Path('..') / 'posts.jsonl'
+if '--method' in parts:
+    body = json.loads(Path(parts[parts.index('--input') + 1]).read_text(encoding='utf-8'))
+    with log.open('a', encoding='utf-8') as stream:
+        print(json.dumps(body), file=stream)
+    print(json.dumps(dict(number=33, html_url='https://github.com/owner/repo/issues/33', head={'sha': head})))
+elif endpoint.startswith('search/issues?'):
+    print(json.dumps(dict(incomplete_results=False, items=[])))
+elif '/git/ref/heads/' in endpoint:
+    print(json.dumps(dict(object={'sha': head})))
+elif '/issues?' in endpoint:
+    posted = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    print(json.dumps([dict(item, number=33, html_url='https://github.com/owner/repo/issues/33') for item in posted if 'labels' in item]))
+elif '/issues/33' in endpoint:
+    print('{"number": 33}')
+elif '/pulls?' in endpoint:
+    print('[]')
+else:
+    raise SystemExit(2)
+''', encoding='ascii')
+                shim.write_bytes(b'@echo off\r\nexit /b 111\r\n')
+                shell = shutil.which(engine)
+                self.assertIsNotNone(shell)
+                env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'], GUIDE_HEAD=sha,
+                           GUIDE_PYTHON=sys.executable, GUIDE_FIXTURE=str(fixture))
+                self.assertEqual(Path(shutil.which('gh', path=env['PATH'])), shim)
+
+                def call(arguments, expect_success=True):
+                    function = 'function gh { & $env:GUIDE_PYTHON $env:GUIDE_FIXTURE @args }; '
+                    command = function + '& ./tools/Invoke-PSAwakeWorkflow.ps1 ' + arguments + ' | ConvertTo-Json -Compress -Depth 12'
+                    out = subprocess.run([shell, '-NoProfile', '-NonInteractive', '-Command', command],
+                                         cwd=checkout, env=env, encoding=locale.getpreferredencoding(False),
+                                         errors='replace', capture_output=True, timeout=40)
+                    if expect_success:
+                        self.assertEqual(out.returncode, 0, out.stderr)
+                        return json.loads(out.stdout) if out.stdout.strip() else None
+                    self.assertNotEqual(out.returncode, 0, out.stdout)
+                    return out.stderr
+
+                self.assertEqual(call('-Action Guide -WhatIf')['Head'], sha)
+                meta = "-Action PrepareRelease -Version '2.5.1' -ReleaseDate '2026-02-01' -ReleaseNotes 'A reviewed change'"
+                self.assertEqual(git('status', '--porcelain'), '')
+                draft = call(meta + ' -Preview')
+                self.assertEqual(draft['Version'], '2.5.1')
+                self.assertEqual(git('status', '--porcelain'), '')
+                code = draft['ApprovalHash']
+                self.assertIn('stale', call(meta.replace('reviewed', 'different') + f' -ApprovalHash {code}', False))
+                call(meta + f' -ApprovalHash {code}')
+                self.assertIn(b"ModuleVersion = '2.5.1'\r\n", manifest.read_bytes())
+                self.assertIn(b'## [Unreleased]\n\n## [2.5.1] - 2026-02-01\n\n### Added\n- New thing.', changelog.read_bytes())
+                self.assertIn(b'/compare/v2.5.0...v2.5.1', changelog.read_bytes())
+                self.assertEqual(git('diff', '--cached', '--name-only'), '')
+
+                issue_file = root / 'issue.md'
+                issue_file.write_text('## Problem / Use Case\n\nRepeat steps.\n\n## Proposed Solution\n\nGuide the workflow.\n\n'
+                                      '## Alternatives Considered\n\nKeep manual steps.\n', encoding='ascii')
+                issue = "-Action OpenIssue -Repository owner/repo -Title 'Guide workflow' -IssueBodyFile ../issue.md"
+                call("-Action FindIssues -Repository owner/repo -Query 'guide'")
+                draft = call(issue + ' -Preview')
+                self.assertEqual(draft['Title'], '[Feature]: Guide workflow')
+                posts = root / 'posts.jsonl'
+                self.assertFalse(posts.exists())
+                self.assertIn('stale', call(issue, False))
+                code = draft['ApprovalHash']
+                self.assertEqual(call(issue + f' -ApprovalHash {code}')['Number'], 33)
+                self.assertEqual(call(issue + f' -ApprovalHash {code}')['Action'], 'ExistingIssue')
+                self.assertEqual(len(posts.read_text().splitlines()), 1)
+                (root / 'summary.md').write_text('Explain guided issue to PR.', encoding='ascii')
+                pr = (f'-Action OpenDraftPR -Repository owner/repo -ExpectedHead {sha} -ExpectedBranch test-branch '
+                      "-IssueNumber 33 -Title 'Guide workflow' -SummaryFile ../summary.md")
+                draft = call(pr + ' -Preview')
+                self.assertIn('Refs #33', draft['Body'])
+                self.assertTrue(draft['Draft'])
+                code = draft['ApprovalHash']
+                (root / 'summary.md').write_text('Changed without approval.', encoding='ascii')
+                self.assertIn('stale', call(pr + f' -ApprovalHash {code}', False))
+                self.assertEqual(len(posts.read_text().splitlines()), 1)
+                (root / 'summary.md').write_text('Explain guided issue to PR.', encoding='ascii')
+                call(pr + f' -ApprovalHash {code}')
+                posted = json.loads(posts.read_text().splitlines()[-1])
+                self.assertEqual(posted['body'], draft['Body'])
+                self.assertTrue(posted['draft'])
 
 
 if __name__ == '__main__':
