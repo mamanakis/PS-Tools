@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Standardized contributor tool names and updated the hook, CI, release workflow, and documentation. Draft PR writes through the helper now require the hash from an unchanged preview.
+- Aligned requirements and help with fixed-duration timing and pending wake-state restoration, and consolidated the repository file map. No runtime behavior changed.
 
 ### Fixed
 - Check staged workflow YAML even when its working copy differs, and record reusable Pester coverage only from the current successful test step.

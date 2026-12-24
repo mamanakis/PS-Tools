@@ -40,8 +40,8 @@ The module ships with five runtime/help files. Importing `PSAwake.psd1` loads th
 
 | File | Architectural Role |
 |---|---|
-| `PSAwake.psd1` | Manifest declaring metadata (`v2.5.0`), `PowerShellVersion = '5.1'`, `CompatiblePSEditions = @('Desktop', 'Core')`, explicit exports (4 functions, 4 aliases), `TypesToProcess`, and `FormatsToProcess`. |
-| `PSAwake.psm1` | Single-file script module partitioned into three `#region` blocks: `Private Helpers`, `Public Functions` (4 functions), and `Aliases, Completers & Best-Effort Unload`. |
+| [`PSAwake.psd1`](../../PSAwake.psd1) | Authoritative module manifest: version, supported PowerShell editions, explicit exported commands and aliases, and type and format definitions to load. |
+| `PSAwake.psm1` | Single-file script module partitioned into three `#region` blocks: `Private Helpers`, `Public Functions` (including helpers used by agent export), and `Aliases, Completers & Best-Effort Unload`. |
 | `PSAwake.Types.ps1xml` | ETS definitions for `PSAwake.Status` and `PSAwake.AgentSkillsExport`, including aliases and computed properties. |
 | `PSAwake.Format.ps1xml` | Table and list views for `PSAwake.Status` and `PSAwake.AgentSkillsExport`. |
 | `en-US/about_PSAwake.help.txt` | Native PowerShell conceptual help topic (`Get-Help about_PSAwake`). |
@@ -173,7 +173,7 @@ If acquisition reveals additional supported flags already set on the calling thr
 
 `Start-Awake -AllowDisplayOffWhileLocked` queries the current Windows session at acquisition and about once a second while waiting. On a lock or unlock transition, it updates the effective display mask on the owner thread only if the mask has changed, without dropping inherited flags or its system request. The loop checks for expiry before reapplying display. If a session-state query temporarily fails, it retains the last known state.
 
-`Start-Awake -ProcessId` opens a handle with wait-only access before acquiring a wake request. It polls that handle rather than looking up the PID again, so an exit and subsequent PID reuse do not extend the request. On exit or cancellation, it restores the prior wake state and disposes the handle; it does not terminate the target.
+`Start-Awake -ProcessId` opens a handle with wait-only access before acquiring a wake request. It polls that handle rather than looking up the PID again, so an exit and subsequent PID reuse do not extend the request. On exit or cancellation, it attempts prior-state restoration and disposes the handle; it does not terminate the target. See [ADR-002](adr/ADR-002-thread-local-lock-stacks.md) for retry and pending recovery.
 
 ---
 

@@ -1,6 +1,6 @@
 # PSAwake — Documentation Index
 
-Welcome to the **PSAwake** engineering, operations, and governance documentation tree (`v2.5.0`). Start with the [PowerShell file map](architecture/detailed-design.md#powershell-file-relationships), the [repository support map](#documentation-and-repository-support-files), or the [GitHub automation map](architecture/system-architecture.md#6-local-build--cicd-pipeline-architecture).
+**PSAwake** is the product and PowerShell module; **PS-Tools** is the source repository. This index describes the current source revision. To read documentation for an installed release, browse the matching release tag.
 
 ---
 
@@ -9,30 +9,30 @@ Welcome to the **PSAwake** engineering, operations, and governance documentation
 | Audience | Recommended Documents | Purpose |
 |---|---|---|
 | **Users & Operators** | [User Guide](operations/user-guide.md)<br>[Installation & Deployment](operations/installation-and-deployment.md)<br>[Troubleshooting](operations/troubleshooting.md) | Cmdlet parameters, pipeline recipes, offline/enterprise `AllSigned` setup, `$PROFILE` badge, and operational caveats. |
-| **Developers & Contributors** | [Coding Standards](governance/coding-standards.md)<br>[Detailed Design](architecture/detailed-design.md)<br>[Test Strategy](verification/test-strategy.md) | Dual-edition PowerShell 5.1/7+ conventions, 46-rule PSScriptAnalyzer policy, PowerShell file relationships, and Pester mock seams. |
+| **Developers & Contributors** | [Coding Standards](governance/coding-standards.md)<br>[Detailed Design](architecture/detailed-design.md)<br>[Test Strategy](verification/test-strategy.md) | Dual-edition PowerShell 5.1/7+ conventions, PSScriptAnalyzer policy, PowerShell file relationships, and Pester mock seams. |
 | **Architects & Porters** | [System Architecture](architecture/system-architecture.md)<br>[Behavioral Specification](requirements/behavioral-spec.md)<br>[ADR Index](architecture/adr/README.md) | Runtime views, per-thread lock stack lifecycle, language-agnostic Win32 FFI contracts, conformance vectors, and design trade-offs. |
-| **QA, Security & Release** | [Software Requirements (SRS)](requirements/srs.md)<br>[Traceability Matrix (RTM)](verification/traceability-matrix.md)<br>[Release Process](governance/release-process.md) | ISO/IEC/IEEE 29148 requirements (`FR-01`..`FR-11`, `NFR-01`..`NFR-08`), V-Model test mapping, and tag-driven release gates. |
+| **QA, Security & Release** | [Software Requirements (SRS)](requirements/srs.md)<br>[Traceability Matrix (RTM)](verification/traceability-matrix.md)<br>[Release Process](governance/release-process.md) | Requirements, test mapping, and tag-triggered release gates. |
 
 ---
 
 ## Documentation Tree Overview
 
 - **Requirements (`docs/requirements/`)**
-  - [Software Requirements Specification (SRS)](requirements/srs.md) — Functional, non-functional, error contract, and file inventory requirements.
+  - [Software Requirements Specification (SRS)](requirements/srs.md) — Functional and non-functional requirements and the error contract.
   - [Language-Agnostic Behavioral Specification](requirements/behavioral-spec.md) — Win32 FFI bitmasks, state machine algorithms, time resolution rules, and test vectors.
 - **Architecture (`docs/architecture/`)**
   - [System & Software Architecture](architecture/system-architecture.md) — Context, runtime layering, per-thread stack sequence, DST resolution, offline packaging, CI/CD, and advisory security workflows.
   - [Detailed Design & Testability Rationale](architecture/detailed-design.md) — PowerShell file relationships, function allocation, Pester mock seams, and test suite structure.
-  - [Architecture Decision Records (`adr/`)](architecture/adr/README.md) — Index of numbered ADRs (`ADR-001` through `ADR-004`).
+  - [Architecture Decision Records (`adr/`)](architecture/adr/README.md) — Index of architecture decisions and rationale.
 - **Verification (`docs/verification/`)**
-  - [Test Strategy](verification/test-strategy.md) — pinned Pester test isolation, dual-edition CI matrix, static analysis, and `>= 85%` coverage gate.
+  - [Test Strategy](verification/test-strategy.md) — Pinned Pester test isolation, the dual-edition CI matrix, static analysis, and coverage policy.
   - [Requirements Traceability Matrix (RTM)](verification/traceability-matrix.md) — Bidirectional mapping across SRS, Behavioral Spec, Detailed Design, and `PSAwake.Tests.ps1`.
 - **Operations (`docs/operations/`)**
-  - [User Guide](operations/user-guide.md) — Complete cmdlet reference (`Start-Awake`, `Invoke-WithAwake`, `Get-AwakeStatus`), ETS properties, and CLI patterns.
+  - [User Guide](operations/user-guide.md) — Exported command reference, Extended Type System (ETS) properties, and recipes.
   - [Installation & Deployment](operations/installation-and-deployment.md) — Verified release install, offline `Install-PSAwake.ps1`, transactional staging, `AllSigned` signing, and `$PROFILE` prompt badge.
   - [Troubleshooting](operations/troubleshooting.md) — GPO lock screens, hardware sleep triggers, `powercfg /requests`, DST spring-forward errors, and detached launchers.
 - **Governance (`docs/governance/`)**
-  - [Coding Standards](governance/coding-standards.md) — Engine compatibility, file encodings, formatting, 46 PSScriptAnalyzer rules, and stream/error discipline.
+  - [Coding Standards](governance/coding-standards.md) — Engine compatibility, file encodings, formatting, PSScriptAnalyzer rules, and stream/error discipline.
   - [Repository Tools](governance/repository-tools.md) — How to run the staged checks, contributor helpers, and CI/release tooling.
   - [Contributor Workflow](governance/contributor-workflow.md) — Manual and guided contribution paths and CI evidence.
   - [Release Process](governance/release-process.md) — SemVer versioning, Keep a Changelog conventions, local `Invoke-Build.ps1` gates, and `release.yml` publishing.
@@ -41,35 +41,26 @@ Welcome to the **PSAwake** engineering, operations, and governance documentation
 
 ## Documentation and Repository Support Files
 
-This map shows how readers navigate the docs and how the supporting files guide contributors. These links and conventions are separate from the files PowerShell loads at runtime.
+Use this map to distinguish installed files, contributor tooling, and generated artifacts. For load order and packaging relationships, see [Detailed Design](architecture/detailed-design.md#powershell-file-relationships).
 
-```mermaid
-flowchart TB
-    Root["README.md<br/>Project overview and quick start"]
-    Index["docs/README.md<br/>Documentation index"]
-    Root --> Index
-    Index --> Requirements["requirements/<br/>srs.md and behavioral-spec.md"]
-    Index --> Architecture["architecture/<br/>system-architecture.md and detailed-design.md<br/>adr/README.md and ADRs 001–004"]
-    Index --> Verification["verification/<br/>test-strategy.md and traceability-matrix.md"]
-    Index --> Operations["operations/<br/>user-guide.md, installation-and-deployment.md,<br/>and troubleshooting.md"]
-    Index --> Governance["governance/<br/>coding-standards.md and release-process.md"]
-    Requirements -. requirements traced to tests .-> Verification
-    Architecture -. design and test rationale .-> Verification
+| Role | Authoritative paths and contents |
+|---|---|
+| **Module and native help** | [`PSAwake.psd1`](../PSAwake.psd1) declares `ModuleVersion`, `FunctionsToExport`, `AliasesToExport`, and the load configuration. It ships with [`PSAwake.psm1`](../PSAwake.psm1), [`PSAwake.Types.ps1xml`](../PSAwake.Types.ps1xml), [`PSAwake.Format.ps1xml`](../PSAwake.Format.ps1xml), and [`en-US/about_PSAwake.help.txt`](../en-US/about_PSAwake.help.txt). |
+| **Source checkout wrappers** | [`PSAwake.ps1`](../PSAwake.ps1) and [`Export-AwakeAgentSkills.ps1`](../Export-AwakeAgentSkills.ps1) wrap module functions; neither is an installed module file. |
+| **Build and contributor configuration** | [`Invoke-Build.ps1`](../Invoke-Build.ps1) runs the gates. [`PSAwake.BuildSettings.psd1`](../PSAwake.BuildSettings.psd1) defines pinned tool versions, quality targets, coverage targets, and the default coverage floor. [`PSScriptAnalyzerSettings.psd1`](../PSScriptAnalyzerSettings.psd1) defines analyzer and formatter rules. [Repository Tools](governance/repository-tools.md) covers helper scripts, Python tooling, and the optional Git hook. |
+| **Tests and automation** | [`PSAwake.Tests.ps1`](../PSAwake.Tests.ps1) is the local and CI Pester suite; [Repository Tools](governance/repository-tools.md) points to offline tooling fixtures and the separate exact-installer test container. The [workflow map](architecture/system-architecture.md#6-local-build--cicd-pipeline-architecture) distinguishes CI, release, and advisory jobs. |
+| **Installer and release assets** | [`Build-PSAwakeInstaller.ps1`](../Build-PSAwakeInstaller.ps1) generates `dist/Install-PSAwake.ps1`; [`Install-PSAwakeVerified.ps1`](../Install-PSAwakeVerified.ps1) verifies and runs the stable release download. [`PACKAGE-README.md`](../PACKAGE-README.md) supplies the release ZIP readme; [`CHANGELOG.md`](../CHANGELOG.md) supplies release notes. See [Release Process](governance/release-process.md) for the archive and signed checksum manifest. |
+| **Agent guidance** | [`AGENTS.md`](../AGENTS.md) and [`.agents/skills/`](../.agents/skills/) guide repository work. `Export-AwakeAgentSkills` uses embedded templates in [`PSAwake.psm1`](../PSAwake.psm1); the export is not a copy of the repository's full skill set. |
 
-    Root --> Contributing["CONTRIBUTING.md"]
-    Contributing -->|local checks| Build["Invoke-Build.ps1"]
-    Contributing -->|issue and PR process| Templates[".github/pull_request_template.md<br/>.github/ISSUE_TEMPLATE/<br/>bug_report.md, feature_request.md, config.yml"]
-    Contributing --> Conduct["CODE_OF_CONDUCT.md"]
-    Root --> Support["SUPPORT.md"]
-    Support --> Operations
-    Support --> Security["SECURITY.md<br/>Private vulnerability reporting"]
-    Root --> Changelog["CHANGELOG.md<br/>Version history and release notes source"]
-    Root --> License["LICENSE<br/>Distribution terms"]
-    Style[".editorconfig and .gitattributes"] -. line-ending and encoding conventions .-> Build
-    Ignore[".gitignore"] -->|excludes generated files| Output["dist/ and local test or coverage reports"]
-```
+See [Community & Security](#community--security) below for contributor, support, and reporting policies.
 
-See [Advisory Security Checks and Action Updates](architecture/system-architecture.md#advisory-security-checks-and-action-updates) for Trivy, zizmor, Pinact, and Dependabot. For the separately shipped help topic, see below.
+## Support and verification scope
+
+| Scope | What it means |
+|---|---|
+| **Module runtime** | PSAwake targets Windows with **Windows PowerShell 5.1 (Desktop)** or **PowerShell 7 (Core)**. The [module manifest](../PSAwake.psd1) declares PowerShell compatibility. Normal module use has no external dependencies. |
+| **Contributor builds** | The pinned Pester 6 build gates run on Windows PowerShell 5.1 or PowerShell 7.4 or later on Windows. See [Development Prerequisites](../CONTRIBUTING.md#development-prerequisites) and the shared [build settings](../PSAwake.BuildSettings.psd1). These are not module runtime requirements. The verified-download bootstrap separately requires Cosign; see [Installation & Deployment](operations/installation-and-deployment.md). |
+| **Test evidence** | The [CI and release workflows](../.github/workflows/) exercise Windows PowerShell 5.1 and PowerShell 7 on the Windows runner matrix. Release acceptance summaries report the actual Windows build and PowerShell version. This demonstrates those configurations, not every Windows build, CPU architecture, or PowerShell 7 version. See [Test Strategy](verification/test-strategy.md). |
 
 ---
 

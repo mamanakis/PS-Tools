@@ -219,8 +219,12 @@ function Get-WorkflowApprovalHash {
 function Confirm-WorkflowDraft {
     [CmdletBinding()]
     [OutputType([void])]
-    param([string]$ActualHash)
-    if ($ActualHash -ine $ApprovalHash) {
+    param(
+        [string]$ActualHash,
+        [string]$ProvidedHash
+    )
+
+    if ([string]::IsNullOrEmpty($ProvidedHash) -or $ActualHash -ine $ProvidedHash) {
         throw 'Approval is absent or stale. Preview again and approve the exact destination and contents.'
     }
 }
@@ -365,10 +369,10 @@ if ($Action -eq 'PrepareRelease') {
     }
     $metadata = Get-ReleaseMetadataPlan @metadataArgs -Snapshot $snapshot
     if ($Preview) { $metadata.Review; return }
-    Confirm-WorkflowDraft -ActualHash $metadata.Review.ApprovalHash
+    Confirm-WorkflowDraft -ActualHash $metadata.Review.ApprovalHash -ProvidedHash $ApprovalHash
     if ($PSCmdlet.ShouldProcess($snapshot.Branch, "Apply reviewed release metadata for v$Version")) {
         $current = Get-ReleaseMetadataPlan @metadataArgs -Snapshot (Get-WorkflowSnapshot)
-        Confirm-WorkflowDraft -ActualHash $current.Review.ApprovalHash
+        Confirm-WorkflowDraft -ActualHash $current.Review.ApprovalHash -ProvidedHash $ApprovalHash
         $encoding = [System.Text.UTF8Encoding]::new($false)
         $restoreFiles = [System.Collections.Generic.List[hashtable]]::new()
         try {
@@ -436,7 +440,7 @@ if ($Action -eq 'OpenIssue') {
         ApprovalHash = Get-WorkflowApprovalHash -Value @('OpenIssue', $Repository, $issueTitle, $issueBody, 'enhancement')
     }
     if ($Preview) { $previewItem; return }
-    Confirm-WorkflowDraft -ActualHash $previewItem.ApprovalHash
+    Confirm-WorkflowDraft -ActualHash $previewItem.ApprovalHash -ProvidedHash $ApprovalHash
     if ($PSCmdlet.ShouldProcess($Repository, "Post reviewed feature issue '$issueTitle'")) {
         $existing = @(Get-ExactWorkflowIssue -IssueTitle $issueTitle -IssueBody $issueBody)
         if ($existing.Count -gt 1) { throw 'Multiple exact issues found. Select one in GitHub.' }
@@ -502,7 +506,7 @@ if ($Action -eq 'OpenDraftPR') {
         ApprovalHash = Get-WorkflowApprovalHash -Value @('OpenDraftPR', $Repository, $Base, $baseHead, $snapshot.Branch, $ExpectedHead, $Title, $body)
     }
     if ($Preview) { $previewItem; return }
-    Confirm-WorkflowDraft -ActualHash $previewItem.ApprovalHash
+    Confirm-WorkflowDraft -ActualHash $previewItem.ApprovalHash -ProvidedHash $ApprovalHash
     if ($PSCmdlet.ShouldProcess("$Repository/$($snapshot.Branch)", "Create draft PR into $Base")) {
         if ((Get-RemoteBranchSha -BranchName $snapshot.Branch) -cne $ExpectedHead) { throw 'Remote branch moved before creation.' }
         if ((Get-RemoteBranchSha -BranchName $Base) -cne $baseHead) { throw 'Remote base moved before creation.' }

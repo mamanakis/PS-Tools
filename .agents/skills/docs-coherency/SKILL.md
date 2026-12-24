@@ -12,10 +12,10 @@ Synchronize user-facing and engineering documentation across every PSAwake layer
 Verify that cmdlet names, aliases, parameters, default values, error IDs, version numbers, and behavioral claims agree across all affected layers:
 
 - **Module & Native Help:** `PSAwake.psd1` (`ModuleVersion`, `FunctionsToExport`, `AliasesToExport`, `ReleaseNotes`), `PSAwake.psm1` (comment-based help), and `en-US/about_PSAwake.help.txt` (~80-column wrap).
-- **Agent Export Templates:** If `AGENTS.md`, `CLAUDE.md`, or `.agents/skills/keep-alive/SKILL.md` rules or cmdlet examples change, update the embedded templates in `PSAwake.psm1` (`Get-AwakeAgentSkillTemplate` / `Export-AwakeAgentSkills`), `Export-AwakeAgentSkills.ps1`, and `PSAwake.ps1` together.
+- **Agent Export Templates:** Keep the checked-in `AGENTS.md` and keep-alive skill text in sync with their templates in `PSAwake.psm1` (`Get-AwakeAgentSkillTemplate`). The exporter also owns the generated `CLAUDE.md`. Check wrapper help only when the wrapper contract changes; verify generated content in a disposable workspace.
 - **Root & Release Package Overviews:** `README.md`, `PACKAGE-README.md` (release module ZIP template using `__PSAWAKE_PACKAGE_VERSION__` and `__PSAWAKE_SOURCE_REF__`—local links must resolve inside the packaged module folder), `SUPPORT.md`, `SECURITY.md`, and `CONTRIBUTING.md`.
 - **Engineering Docs (`docs/`):**
-  - Indexes: `docs/README.md` and `docs/architecture/adr/README.md`
+  - Indexes: `docs/README.md` is the canonical repository file map; `docs/architecture/adr/README.md` indexes architecture decisions. Link to them rather than copying file inventories.
   - Operations: `docs/operations/user-guide.md`, `docs/operations/installation-and-deployment.md`, `docs/operations/troubleshooting.md`
   - Architecture: `docs/architecture/system-architecture.md`, `docs/architecture/detailed-design.md`, and `docs/architecture/adr/ADR-*.md`
   - Requirements & Verification: `docs/requirements/srs.md`, `docs/requirements/behavioral-spec.md`, `docs/verification/test-strategy.md`, and `docs/verification/traceability-matrix.md`

@@ -5,10 +5,10 @@ description: Route contributor, maintainer, and AI agent workflows across PSAwak
 
 # PSAwake Repository Agent Router
 
-`PSAwake` (`v2.5.0`) is a Windows-only, zero-dependency PowerShell 5.1 and 7+ module using official Win32 Power Management APIs (`SetThreadExecutionState` and `CallNtPowerInformation`) to prevent idle sleep and display timeouts.
+`PSAwake` is a Windows PowerShell module that uses Win32 requests to defer idle sleep and display timeout. See [support and verification scope](../../../docs/README.md#support-and-verification-scope) for runtime, contributor builds, and tested configurations.
 
 - **Authoritative rules:** `AGENTS.md`, `CONTRIBUTING.md`, `PSAwake.BuildSettings.psd1`, and `PSScriptAnalyzerSettings.psd1`.
-- **Source map:** See [references/source-map.md](references/source-map.md) for file roles, build gates, and documentation layers.
+- **Source map:** See the [repository file map](../../../docs/README.md#documentation-and-repository-support-files) for file roles and authoritative configuration.
 
 ## Skill Routing
 
