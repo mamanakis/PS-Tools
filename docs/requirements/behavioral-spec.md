@@ -1,7 +1,8 @@
 # PSAwake — Language-Agnostic Behavioral Specification
 
-**Spec Version:** 2.5.0<br>
-**Target OS:** Microsoft Windows (x86 / x64 / ARM64)  
+**Applicability:** This specification describes the source at this revision. For a released version, use the documentation at its release tag. The [module manifest](../../PSAwake.psd1) declares the module version.
+
+**Target OS:** Microsoft Windows (x86 / x64 / ARM64 design targets; see [support and verification scope](../README.md#support-and-verification-scope) for what the release jobs actually test).<br>
 **Privilege Level:** Standard unprivileged user (no Administrator elevation required)
 
 This specification defines the **exact runtime behavior, Win32 FFI contracts, state machine, time-parsing algorithms, CLI/stream semantics, and conformance test vectors** required to build a functionally identical implementation in **any language** (Rust, Go, C#, C++, Python, PowerShell, etc.). See [SRS](srs.md) for requirement IDs and [Traceability Matrix](../verification/traceability-matrix.md) for verification mapping.
@@ -173,11 +174,11 @@ On module unload or graceful thread teardown, inspect **only the executing threa
   2. Path MUST NOT be a directory (else error matching `directory`).
   3. Extension (case-insensitive) MUST be in `{.ps1, .cmd, .bat, .exe, .com}` (else error matching `Unsupported file extension`).
 - **Secret Redaction:** Logs and dry-run messages MUST use `name` (or the leaf filename for `file_path`, or a generic label like `"ScriptBlock"`) and MUST NEVER print inline command/script source text.
-- **Output & Exit Code Passthrough:** Forward the workload's stdout/pipeline output unmodified, preserve the child process's exit code verbatim, and propagate any workload error unchanged after restoring power state.
+- **Output & Exit Code Passthrough:** Forward the workload's stdout/pipeline output unmodified and preserve the child process's exit code verbatim. Attempt restoration as in [the release algorithm](#23-release-algorithm-exit_awake_stateframe) and propagate the original workload error even if restoration fails.
 
 ### 3.3 Status Inspection (`Get-AwakeStatus` / `status`)
 
-Returns a structured status record for the calling thread (or boolean `is_session_active` when `quiet == true`—note that `quiet` reflects only the calling session/thread lock, not external OS processes).
+Returns a structured status record for the calling thread (or boolean `is_session_active` when `quiet == true`). The boolean indicates a tracked frame, including pending restoration, not the state of external OS processes.
 
 #### Base Fields (12)
 
@@ -191,10 +192,12 @@ Returns a structured status record for the calling thread (or boolean `is_sessio
 | `operation_name` | `string?` | `null` |
 | `started_at` | `DateTime?` | `null` |
 | `target_end_time` | `DateTime?` | `null` |
-| `remaining` | `Duration?` | `null` (if active with `target_end_time`, clamped to `max(0, target_end_time - now)`) |
+| `remaining` | `Duration?` | `null` |
 | `os_system_required` | `bool?` | From `CallNtPowerInformation` (or `null` if unavailable) |
 | `os_display_required` | `bool?` | From `CallNtPowerInformation` (or `null` if unavailable) |
 | `os_away_mode` | `bool?` | From `CallNtPowerInformation` (or `null` if unavailable) |
+
+For a fixed duration, compute `remaining` from the monotonic deadline and current monotonic time. Its projected wall-clock `target_end_time` is for display and does not drive the countdown. For `until`, subtract current wall-clock UTC from the resolved deadline. Round positive remaining values up to whole seconds, report zero after expiry, and report `null` when no timed deadline is present.
 
 #### Computed Fields (5)
 
@@ -255,7 +258,7 @@ All parsing MUST be deterministic across locales/cultures (using invariant/Grego
 | `MergeExecutionStateFailed` | Fatal | `SetThreadExecutionState` returns `0` during external-flag merge (after best-effort rollback to `previous_raw_state`) |
 | `CrossThreadAwakeExit` | Fatal | `exit_awake_state` called from a thread other than `frame.thread_id` |
 | `InvalidAwakeFrameOwnership` | Fatal | `exit_awake_state` called with a frame token that is not at the top of the current thread's stack |
-| `RestoreExecutionStateFailed` | Non-Fatal | `SetThreadExecutionState` returns `0` on both release attempts |
+| `RestoreExecutionStateFailed` | Non-fatal during public command cleanup | `SetThreadExecutionState` returns `0` on both release attempts; the frame remains pending |
 
 ---
 

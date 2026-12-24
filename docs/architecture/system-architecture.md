@@ -40,8 +40,8 @@ The module ships with five runtime/help files. Importing `PSAwake.psd1` loads th
 
 | File | Architectural Role |
 |---|---|
-| `PSAwake.psd1` | Manifest declaring metadata (`v2.5.0`), `PowerShellVersion = '5.1'`, `CompatiblePSEditions = @('Desktop', 'Core')`, explicit exports (4 functions, 4 aliases), `TypesToProcess`, and `FormatsToProcess`. |
-| `PSAwake.psm1` | Single-file script module partitioned into three `#region` blocks: `Private Helpers`, `Public Functions` (4 functions), and `Aliases, Completers & Best-Effort Unload`. |
+| [`PSAwake.psd1`](../../PSAwake.psd1) | Authoritative module manifest: version, supported PowerShell editions, explicit exported commands and aliases, and type and format definitions to load. |
+| `PSAwake.psm1` | Single-file script module partitioned into three `#region` blocks: `Private Helpers`, `Public Functions` (including helpers used by agent export), and `Aliases, Completers & Best-Effort Unload`. |
 | `PSAwake.Types.ps1xml` | ETS definitions for `PSAwake.Status` and `PSAwake.AgentSkillsExport`, including aliases and computed properties. |
 | `PSAwake.Format.ps1xml` | Table and list views for `PSAwake.Status` and `PSAwake.AgentSkillsExport`. |
 | `en-US/about_PSAwake.help.txt` | Native PowerShell conceptual help topic (`Get-Help about_PSAwake`). |
@@ -173,7 +173,7 @@ If acquisition reveals additional supported flags already set on the calling thr
 
 `Start-Awake -AllowDisplayOffWhileLocked` queries the current Windows session at acquisition and about once a second while waiting. On a lock or unlock transition, it updates the effective display mask on the owner thread only if the mask has changed, without dropping inherited flags or its system request. The loop checks for expiry before reapplying display. If a session-state query temporarily fails, it retains the last known state.
 
-`Start-Awake -ProcessId` opens a handle with wait-only access before acquiring a wake request. It polls that handle rather than looking up the PID again, so an exit and subsequent PID reuse do not extend the request. On exit or cancellation, it restores the prior wake state and disposes the handle; it does not terminate the target.
+`Start-Awake -ProcessId` opens a handle with wait-only access before acquiring a wake request. It polls that handle rather than looking up the PID again, so an exit and subsequent PID reuse do not extend the request. On exit or cancellation, it attempts prior-state restoration and disposes the handle; it does not terminate the target. See [ADR-002](adr/ADR-002-thread-local-lock-stacks.md) for retry and pending recovery.
 
 ---
 
@@ -260,7 +260,7 @@ flowchart LR
 
 ## 6. Local Build & CI/CD Pipeline Architecture
 
-[`Invoke-Build.ps1`](../../Invoke-Build.ps1), [`ci.yml`](../../.github/workflows/ci.yml), and [`release.yml`](../../.github/workflows/release.yml) share verification tools but serve different purposes. The local build validates the manifest and XML and can enforce coverage with `-Coverage`; CI enforces the coverage threshold on both PowerShell editions. The release workflow builds the tagged installer and ZIP once, verifies that exact artifact on both PowerShell editions, and rechecks the hashes before signing and publishing without a rebuild. PR and release jobs call the same read-only format and test gates used locally. The pre-commit hook reads staged source and settings from the index without writing or re-staging files.
+[`Invoke-Build.ps1`](../../Invoke-Build.ps1), [`ci.yml`](../../.github/workflows/ci.yml), and [`release.yml`](../../.github/workflows/release.yml) share verification tools but serve different purposes. The local build validates the manifest and XML and can enforce coverage with `-Coverage`; CI enforces the coverage threshold on both PowerShell editions. The release workflow builds the tagged installer and ZIP once, verifies that exact artifact on both PowerShell editions, and rechecks the hashes before signing and publishing without a rebuild. PR and release jobs call the same read-only format and test gates used locally. A push to `main` may reuse a trusted exact-match Pester receipt per engine under the optional [CI evidence policy](../governance/contributor-workflow.md#pester-evidence-reuse-on-pushes-to-main); PRs, manual CI, and releases test fresh. The pre-commit hook reads staged source and settings from the index without writing or re-staging files.
 
 ```mermaid
 flowchart TB
@@ -274,7 +274,7 @@ flowchart TB
 
     subgraph CI["ci.yml: push to main or master, PRs to either, or manual"]
         Lint["lint<br/>Read-only format check, manifest, PSScriptAnalyzer"]
-        Test["test: PowerShell 7 and Windows PowerShell 5.1<br/>Pester and 85% coverage threshold<br/>Upload test and coverage artifacts"]
+        Test["test: PowerShell 7 and Windows PowerShell 5.1<br/>Pester and 85% coverage threshold<br/>Fresh: upload reports and evidence; reuse: link originating job"]
         Package["package<br/>Build and smoke-test the offline installer<br/>Upload installer and its SHA-256 hash"]
         Lint --> Test --> Package
     end

@@ -13,7 +13,7 @@ This document explains *how* `PSAwake` is structured internally, *why* each func
 
 ### PowerShell File Relationships
 
-Import `PSAwake.psd1`, not a repository wrapper, to load the module and register its Extended Type System (ETS) data and views. [`PSAwake.ps1`](../../PSAwake.ps1) shows status by default and dispatches `-ExportAgentSkills`; [`Export-AwakeAgentSkills.ps1`](../../Export-AwakeAgentSkills.ps1) is a dedicated wrapper around the same exported function. The two scripts, the tests, and the build tooling are not part of the five-file installer payload.
+For file roles and configuration authority, see the [repository file map](../README.md#documentation-and-repository-support-files). Import `PSAwake.psd1`, not a repository wrapper, to load the module and register its Extended Type System (ETS) data and views. [`PSAwake.ps1`](../../PSAwake.ps1) shows status by default and dispatches `-ExportAgentSkills`; [`Export-AwakeAgentSkills.ps1`](../../Export-AwakeAgentSkills.ps1) is a dedicated wrapper around the same exported function. The two scripts, the tests, and the build tooling are not part of the five-file installer payload.
 
 ```mermaid
 flowchart TB
@@ -47,7 +47,7 @@ flowchart TB
         Local["Invoke-Build.ps1<br/>Validate, lint, test, and package"]
         Tests["PSAwake.Tests.ps1<br/>Pester unit and integration tests"]
         Rules["PSScriptAnalyzerSettings.psd1<br/>Lint and formatting rules"]
-        Hook[".githooks/pre-commit<br/>Checks staged PowerShell without writing"]
+        Hook[".githooks/pre-commit<br/>Checks staged PowerShell and workflow YAML without writing"]
         Ci[".github/workflows/ci.yml"]
         Release[".github/workflows/release.yml"]
         Local -->|runs| Tests
@@ -78,7 +78,7 @@ flowchart TB
 
 ## 2. Module Function Allocation (`PSAwake.psm1`)
 
-`PSAwake.psm1` contains **25 functions** (**21 private helpers** and **4 public functions**). Each function has a strict, non-overlapping responsibility:
+[`PSAwake.psd1`](../../PSAwake.psd1) declares the public exports. The table describes the responsibilities of the runtime commands and private helpers:
 
 | Function | Visibility | Responsibility | Primary Reason for Extraction |
 |---|---|---|---|
@@ -141,7 +141,7 @@ Each private seam was designed specifically to unlock deterministic Pester testi
 
 ## 4. Pester Test Suite Allocation (`PSAwake.Tests.ps1`)
 
-`PSAwake.Tests.ps1` uses **17 `Describe` blocks covering numbered topics 1–18** (topics 5 and 6 share a block). The suite targets distinct behavioral contracts and risk surfaces to achieve `>= 85%` coverage across `PSAwake.psm1`, `Build-PSAwakeInstaller.ps1`, and `Invoke-Build.ps1` (see [Test Strategy](../verification/test-strategy.md) and [Traceability Matrix](../verification/traceability-matrix.md)):
+[`PSAwake.Tests.ps1`](../../PSAwake.Tests.ps1) groups tests by numbered topics and includes a separate tagged-report fixture. See [Test Strategy](../verification/test-strategy.md) for coverage policy and the [Traceability Matrix](../verification/traceability-matrix.md) for requirement mappings.
 
 | Describe Block | Focus Area | Primary Functions / Files Verified |
 |---|---|---|
@@ -158,9 +158,10 @@ Each private seam was designed specifically to unlock deterministic Pester testi
 | **12. Extended Branch Coverage** | Covers `Write-Progress`, `-Until` happy/error paths, indefinite loop interruption, external flag merge & merge-failure rollback, `Get-AwakeStatus` clamping & null/external-OS `-Quiet` semantics, `TabExpansion2` completers, `Module.OnRemove`, frame ownership errors, and concurrent non-LIFO runspaces. | All remaining branches in `PSAwake.psm1` |
 | **13. Time, Timezone, DST & Culture Edge Cases** | Matrix tests across 4 UTC offsets, cross-date UTC/MST boundary, midnight/millisecond/year-end, leap years, invalid dates/clocks, ISO-8601 `Z`/`+05:30`, MST DST spring-forward gaps & fall-back countdowns, and 4 cultures (`en-GB`, `fi-FI`, `de-DE`, `ar-SA`). | `Resolve-AwakeUntil`, `Format-AwakeDuration`, `Start-Awake`, `PSAwake.Types.ps1xml` |
 | **14. Agent Skills Export** | Verifies generated filenames and encoding, skip/overwrite behavior, `-WhatIf`, `-Clean`, and both repository wrappers. | `Export-AwakeAgentSkills`, `Get-AwakeAgentSkillTemplate`, `PSAwake.ps1`, `Export-AwakeAgentSkills.ps1` |
-| **15. `Invoke-Build.ps1` Quality Gates & Coverage** | Exercises the format, package, and coverage gate decisions in a sandbox with `Invoke-Pester` mocked. Verifies real NUnit and JaCoCo output separately in a clean same-edition PowerShell process. | `Invoke-Build.ps1` |
+| **15. `Invoke-Build.ps1` Quality Gates & Coverage** | Exercises the format, package, and coverage gate decisions in a sandbox with `Invoke-Pester` mocked. | `Invoke-Build.ps1` |
+| **Tagged report fixture** | Verifies real NUnit and JaCoCo output in a clean same-edition PowerShell process. | `Invoke-Build.ps1` |
 | **16. Verified Release Bootstrap** | Tests stable tag resolution, confirmation, checksum and signature failure handling, and `-VerifyOnly`, using substituted network and Cosign results. | `Install-PSAwakeVerified.ps1` |
-| **17. Staged Formatting** | Verifies the staged source drives the result and neither the working file nor the index changes on pass or failure. | `tools/Test-StagedFormatting.ps1` |
+| **17. Staged Formatting** | Verifies the staged source drives the result and neither the working file nor the index changes on pass or failure. | `tools/Test-PSAwakeStagedFormatting.ps1` |
 | **18. Wake Lifecycle** | Verifies monotonic timing, lock-state transitions, PID handle lifetime, pending restore recovery, and cleanup before progress. | `PSAwake.psm1` |
 
 > **Why `Describe 15` isolates Pester:** A nested `Invoke-Pester` in the outer test process can interfere with coverage collection. The in-process gate tests stub Pester results and run against a separate sandbox. The tagged-report fixture uses a minimal suite in a fresh process of the same edition to verify real reports without changing the outer collector.

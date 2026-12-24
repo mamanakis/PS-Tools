@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Interactive contributor guide and agent skill for reviewed feature issues, draft PRs, and release preparation.
+- Optional contributor helper for reviewed commits, draft PRs, and release rehearsal without changing the manual workflow.
+- CI records per-engine Pester evidence; maintainers can opt in to exact-match reuse on `main` after report-only validation. Release verification still runs fresh.
+
+### Changed
+- Standardized contributor tool names and updated the hook, CI, release workflow, and documentation. Draft PR writes through the helper now require the hash from an unchanged preview.
+- Aligned requirements and help with fixed-duration timing and pending wake-state restoration, and consolidated the repository file map. No runtime behavior changed.
+
+### Fixed
+- Check staged workflow YAML even when its working copy differs, and record reusable Pester coverage only from the current successful test step.
+
 ## [2.5.0] - 2026-12-21
 
 ### Added

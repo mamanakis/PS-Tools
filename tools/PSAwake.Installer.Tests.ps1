@@ -1,6 +1,28 @@
 #Requires -Version 5.1
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
 
+<#
+.SYNOPSIS
+    Exercises the exact generated offline installer in a Pester sandbox on Windows.
+.DESCRIPTION
+    Run with the pinned Pester version from PSAwake.BuildSettings.psd1. A Pester
+    container supplies all four inputs; release verification runs one per edition.
+    Includes real Win32 power requests and installer rollback/profile tests.
+.PARAMETER InstallerPath
+    Absolute path to the exact generated Install-PSAwake.ps1 under test.
+.PARAMETER Version
+    Module version embedded in that installer.
+.PARAMETER Edition
+    Core or Desktop, matching the Windows test session.
+.PARAMETER ModuleDirectory
+    PowerShell for Core; WindowsPowerShell for Desktop.
+.EXAMPLE
+    $data = @{ InstallerPath = (Resolve-Path -LiteralPath '.\dist\Install-PSAwake.ps1').Path; Version = (Import-PowerShellDataFile -LiteralPath '.\PSAwake.psd1').ModuleVersion; Edition = 'Core'; ModuleDirectory = 'PowerShell' }
+    Invoke-Pester -Container (New-PesterContainer -Path '.\tools\PSAwake.Installer.Tests.ps1' -Data $data)
+.LINK
+    docs/governance/repository-tools.md
+#>
+
 # These inputs and fixtures are used across Pester script blocks.
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'InstallerPath', Justification = 'Pester container data is read in nested setup and test blocks.')]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Version', Justification = 'Pester container data is read in nested setup and test blocks.')]
@@ -20,6 +42,7 @@ param (
 
 Describe 'Exact release installer acceptance' {
     BeforeAll {
+        Set-StrictMode -Version Latest
         # Parse the exact generated installer; inject approval decisions into its private worker.
         $tokens = $null
         $parseErrors = $null

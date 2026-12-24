@@ -1,31 +1,28 @@
 # PSAwake Agent Rules & Context Directory
 
-Welcome! This is **PSAwake** (v2.5.0), a lightweight, zero-dependency, pure-PowerShell utility that uses official Windows Power Management APIs (`kernel32.dll` and `powrprof.dll`) to prevent idle system sleep and display power-offs.
+**PSAwake** is a Windows keep-alive module with inline Win32 interop and no external module runtime dependencies. It requests that Windows defer idle system sleep and display timeout.
 
 ## 🛠 Tech Stack & Platform Constraints
 - **Platform:** Windows ONLY (`$env:OS -eq 'Windows_NT'`). On non-Windows OS, fail-fast with `PlatformNotSupported`.
 - **PowerShell Versions:** 100% feature parity and compatibility required for both:
-  1. **Windows PowerShell 5.1 (Desktop)** (`.NET Framework 4.x`)
-  2. **PowerShell 7+ (Core)** (`.NET 6/8+`)
-- **Syntax Compatibility Rules:** 
+  1. **Windows PowerShell 5.1 (Desktop)**
+  2. **PowerShell 7 (Core)**
+- **Contributor builds:** The pinned Pester 6 toolchain requires Windows PowerShell 5.1 or PowerShell 7.4 or later on Windows. This does not change module runtime compatibility.
+- **Syntax Compatibility Rules:**
   - Do NOT use PowerShell 7-only syntax (e.g., no ternary operators `?:`, no null-coalescing `??`, no pipeline chains `&&` / `||`).
   - Keep everything compatible with 5.1 Desktop.
 - **Dependencies:** **Zero external runtime dependencies** (no NuGet, no external binaries). Only inline C# interop loaded lazily via `Add-Type`.
 
 ## 📁 Repository Layout
-- `PSAwake.psd1` / `PSAwake.psm1`: Primary module manifest and script module.
-- `PSAwake.Types.ps1xml` / `PSAwake.Format.ps1xml`: ETS computed properties and CLI presentation views.
-- `PSAwake.Tests.ps1`: Full Pester test suite (14 `Describe` blocks).
-- `Build-PSAwakeInstaller.ps1`: Compiles the offline, self-contained `dist\Install-PSAwake.ps1` installer.
-- `Invoke-Build.ps1`: Local build gate orchestrator (Linter, Manifest check, Pester runner, Coverage check, Installer build).
-- `docs/`: Comprehensive V-model architecture, detailed design, requirements, and operations documentation.
-- `en-US/about_PSAwake.help.txt`: Native conceptual help file.
+- In a PSAwake source checkout, start with `docs/README.md` for the repository file map and documentation.
+- `PSAwake.psd1` declares the module version and public exports. `PSAwake.BuildSettings.psd1` defines contributor tool pins and the shared coverage floor.
+- In an installed module or a workspace with only these exported files, use `Get-Help about_PSAwake` for shipped help. Contributor scripts are available in the source checkout.
 
 ## 🚨 Guidelines & Rules of Engagement
 
 ### ALWAYS:
 - Run `.\Invoke-Build.ps1 -Format` to ensure files adhere to the strict formatting settings in `PSScriptAnalyzerSettings.psd1`.
-- Run Pester tests and enforce the **coverage gate (>= 85%)** using:
+- Run Pester tests and enforce the shared coverage floor from `PSAwake.BuildSettings.psd1` using:
   ```powershell
   .\Invoke-Build.ps1 -Coverage -ShowMissed
   ```

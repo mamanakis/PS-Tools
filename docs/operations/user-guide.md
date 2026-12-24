@@ -1,6 +1,6 @@
 # PSAwake — User Guide & Command Reference
 
-This guide covers **PSAwake v2.5.0**. `Start-Awake -ProcessId` and `-AllowDisplayOffWhileLocked` require v2.5.0 or later.
+This guide describes PSAwake at this source revision. For a released version, use the guide at its release tag. `Start-Awake -ProcessId` and `-AllowDisplayOffWhileLocked` were introduced in v2.5.0.
 
 - For installation, offline deployment, `AllSigned` signing, and `$PROFILE` setup, see [Installation & Deployment](installation-and-deployment.md).
 - For operational caveats and error resolution, see [Troubleshooting](troubleshooting.md).
@@ -50,13 +50,13 @@ Fixed durations use elapsed time starting at acquisition; `-Until` instead track
 
 Lock awareness is opt-in for `Start-Awake` only. It checks the current Windows session about once a second. Locking drops only this invocation’s display request, and unlocking restores it only while the invocation remains active. It does not force the monitor off, reset or pause a timer, change Windows lock policy, or override display requests held by an outer invocation or another application. If the initial lock state is unknown, the normal `-DisplayOn` behavior applies until a valid state is read; transient query failures retain the last known state.
 
-Process binding requests only permission to wait for the target. The command does not start, stop, or follow children of that process. A missing, inaccessible, or already-exited target does not acquire a wake request. `Ctrl+C` releases PSAwake’s request without stopping the target. The target is resolved only for a real run, not for `-WhatIf`.
+Process binding requests only permission to wait for the target. The command does not start, stop, or follow children of that process. A missing, inaccessible, or already-exited target does not acquire a wake request. `Ctrl+C` requests cleanup without stopping the target; see [pending restoration](troubleshooting.md#3-common-error-reference-fullyqualifiederrorid) if cleanup fails. The target is resolved only for a real run, not for `-WhatIf`.
 
 ---
 
 ### 1.2 `Invoke-WithAwake` (Alias: `iawake`)
 
-Holds a wake lock only for the lifetime of a `ScriptBlock` or validated script/executable file, then restores the exact prior power state in a `finally` block.
+Holds a wake lock while a `ScriptBlock` or validated script/executable runs. A `finally` block attempts to restore the prior state and retries once if Windows reports failure. If both attempts fail, PSAwake reports `RestoreExecutionStateFailed` without masking an original workload error. See [Troubleshooting](troubleshooting.md#3-common-error-reference-fullyqualifiederrorid).
 
 | Parameter | Type | Default | Parameter Set | Description |
 |---|---|---|---|---|
@@ -89,13 +89,13 @@ Reports active session locks on the calling thread alongside unprivileged OS-wid
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `-Quiet` (`-q`) | `switch` | `false` | Returns `[bool]` (`$true` if the current session/thread holds a wake lock, `$false` otherwise) instead of a `PSAwake.Status` object. |
+| `-Quiet` (`-q`) | `switch` | `false` | Returns `[bool]` (`$true` if this thread has a tracked wake-lock frame, including pending restoration, `$false` otherwise) instead of a `PSAwake.Status` object. |
 
 #### Key `PSAwake.Status` Properties & ETS Shortcuts
 
 | Property / Alias | Type | Example | Purpose |
 |---|---|---|---|
-| `IsSessionActive` (`Active`) | `bool` | `True` | Whether this PowerShell thread holds an active lock. |
+| `IsSessionActive` (`Active`) | `bool` | `True` | Whether this PowerShell thread has a tracked frame, including pending restoration. |
 | `SessionMode` (`Mode`) | `string` | `System + Display` | `Inactive`, `SystemOnly`, `System + Display`, or `Restore pending` if Windows did not confirm cleanup. |
 | `NestingDepth` (`Depth`) | `int` | `2` | Active depth of nested `Invoke-WithAwake` calls on this thread. |
 | `RemainingFormatted` | `string` | `1d 02:00:00` | `-`, `Indefinite`, or multi-day `Xd hh:mm:ss` countdown. |

@@ -5,6 +5,7 @@ dist/
 test-results-*.xml
 coverage-*.xml
 testResults*.xml
+__pycache__
 
 # Editor & OS metadata
 .vscode/

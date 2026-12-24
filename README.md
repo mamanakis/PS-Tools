@@ -5,16 +5,16 @@
 ![Platform Windows](https://img.shields.io/badge/Platform-Windows-0078D6?logo=windows&logoColor=white)
 ![License MIT](https://img.shields.io/badge/License-MIT-green)
 
-A lightweight, pure-PowerShell **keep-alive (`caffeinate` / PowerToys Awake alternative)** module for Windows that prevents idle-triggered system sleep and display timeout—with **zero external dependencies** and **no Administrator privileges required**.
+A PowerShell **keep-alive (`caffeinate` / PowerToys Awake alternative)** module that uses inline Win32 interop to request that Windows defer idle sleep and display timeout. Normal module use requires no external dependencies or Administrator privileges.
 
-Supports **Windows PowerShell 5.1 (`Desktop`)** and **PowerShell 7 (`Core`)** on Windows. Release jobs record the exact Windows build and PowerShell version tested; they do not certify every Windows or PowerShell 7 version. See [Release Process](docs/governance/release-process.md#3-tagging--automated-publishing-releaseyml).
+The module supports **Windows PowerShell 5.1 (`Desktop`)** and **PowerShell 7 (`Core`)** on Windows. See [Support and verification scope](docs/README.md#support-and-verification-scope) for contributor prerequisites and the configurations actually tested.
 
 ---
 
 ## Key Features
 
 - **Official Win32 Interop (`kernel32.dll` & `powrprof.dll`):** Uses `SetThreadExecutionState` and `CallNtPowerInformation`—never synthetic keystrokes (`SendKeys`) or mouse jigglers that interfere with active windows or trigger endpoint security alerts.
-- **Composable & Thread-Safe:** Tracks thread execution states on per-thread stacks (safe across concurrent runspaces), merges stronger outer flags (such as `DisplayRequired`), enforces frame ownership, and restores the exact prior Win32 state in `finally` blocks.
+- **Composable & Thread-Safe:** Tracks thread execution states on per-thread stacks (safe across concurrent runspaces), merges stronger outer flags (such as `DisplayRequired`), and enforces frame ownership. Cleanup attempts to restore the prior state and retries once. If both attempts fail, PSAwake reports [pending restoration](docs/operations/troubleshooting.md#3-common-error-reference-fullyqualifiederrorid).
 - **Transcript & Secret Safe:** Evaluates `-WhatIf` / `ShouldProcess` before loading native types and uses safe labels (`-Name`) so raw `ScriptBlock` secrets never leak into logs.
 - **Unprivileged OS-Wide Status (`Get-AwakeStatus`):** Queries `powrprof.dll` without elevation to report both active session locks and system-wide wake requests across all open terminals and apps.
 - **Extended Type System & Custom Views:** Includes `.Types.ps1xml` computed properties (`PromptBadge`, `RemainingFormatted`, `Elapsed`, `IsAnyAwake`) and `.Format.ps1xml` compact Table/List views.
@@ -120,21 +120,13 @@ Get-Help Start-Awake -Full
 
 ## Documentation Index
 
-Full systems engineering, architecture, verification, operations, and governance documentation lives under [`docs/`](docs/README.md). Start with the [PowerShell file map](docs/architecture/detailed-design.md#powershell-file-relationships), the [repository support map](docs/README.md#documentation-and-repository-support-files), or the [CI/CD and advisory security overview](docs/architecture/system-architecture.md#6-local-build--cicd-pipeline-architecture).
-
-| Section | Documents |
-|---|---|
-| **Operations & Usage** | [User Guide](docs/operations/user-guide.md) · [Installation & Deployment](docs/operations/installation-and-deployment.md) · [Troubleshooting](docs/operations/troubleshooting.md) |
-| **Requirements** | [Software Requirements (SRS)](docs/requirements/srs.md) · [Behavioral Specification](docs/requirements/behavioral-spec.md) |
-| **Architecture & Design** | [System Architecture](docs/architecture/system-architecture.md) · [Detailed Design](docs/architecture/detailed-design.md) · [Architecture Decision Records (ADRs)](docs/architecture/adr/README.md) |
-| **Verification & Quality** | [Test Strategy](docs/verification/test-strategy.md) · [Traceability Matrix (RTM)](docs/verification/traceability-matrix.md) |
-| **Governance** | [Coding Standards](docs/governance/coding-standards.md) · [Release Process](docs/governance/release-process.md) · [Changelog](CHANGELOG.md) |
+Full systems engineering, architecture, verification, operations, and governance documentation lives under [`docs/`](docs/README.md). Start with the [PowerShell file map](docs/architecture/detailed-design.md#powershell-file-relationships), the [repository file map](docs/README.md#documentation-and-repository-support-files), or the [CI/CD and advisory security overview](docs/architecture/system-architecture.md#6-local-build--cicd-pipeline-architecture).
 
 ---
 
 ## Local Development & Quality Gates
 
-Run all four validation gates locally (Manifest/XML schema, `PSScriptAnalyzer`, pinned Pester unit & sandboxed installer tests, and offline installer compilation):
+Run the four local gates: manifest validation and XML well-formedness, `PSScriptAnalyzer`, pinned Pester tests (including type and format registration and rendering), and offline installer compilation:
 
 ```powershell
 .\Invoke-Build.ps1 -InstallTools -CheckFormat
@@ -142,6 +134,8 @@ Run all four validation gates locally (Manifest/XML schema, `PSScriptAnalyzer`, 
 # Enforce the >= 85% code coverage gate and inspect any uncovered lines
 .\Invoke-Build.ps1 -Coverage -ShowMissed
 ```
+
+See [Repository Tools](docs/governance/repository-tools.md) for the optional Git hook, offline tool tests, workflow helper, and release acceptance commands.
 
 ### AI Agent Bootstrapping & Skills Export
 

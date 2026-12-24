@@ -1,16 +1,12 @@
 # PSAwake — Software Requirements Specification
 
-**Version:** 2.5.0<br>
-**Module GUID:** `a4f8c9e2-7b31-4d9a-9c15-8e2f6b4019d3`  
-**Target Platform:** Windows (`$env:OS -eq 'Windows_NT'`)  
-**Supported Engines:** Windows PowerShell 5.1 (`Desktop`) and PowerShell 7+ (`Core`)  
-**License:** MIT
+**Applicability:** This specification describes the source at this revision. For a released version, use the documentation at its release tag. See the [module manifest](../../PSAwake.psd1) for version, identity, and declared PowerShell compatibility, and the [support and verification scope](../README.md#support-and-verification-scope) for the distinction between supported and tested configurations.
 
 ---
 
 ## 1. Purpose & Scope
 
-`PSAwake` is a lightweight, pure-PowerShell keep-alive utility for Windows (analogous to macOS `caffeinate` or PowerToys Awake). It prevents idle-triggered system sleep and display timeout using official Windows Power Management APIs (`kernel32.dll` and `powrprof.dll`) with **zero external runtime dependencies** and **no Administrator privileges required**.
+`PSAwake` is a PowerShell keep-alive utility for Windows with inline C# interop and no external module runtime dependencies. It requests that Windows defer idle sleep and display timeout without requiring Administrator privileges for normal module use. Windows policies and explicit sleep requests remain in effect.
 
 This specification defines the functional, non-functional, interface, packaging, and verification requirements implemented across the repository so that an independent agent or engineer can reproduce an equivalent codebase. See also the [Behavioral Specification](behavioral-spec.md) and [Requirements Traceability Matrix](../verification/traceability-matrix.md).
 
@@ -35,7 +31,7 @@ This specification defines the functional, non-functional, interface, packaging,
   - `Until`: `-Until [string]` (Mandatory), specifying a target clock time or full timestamp.
   - `Process`: `-ProcessId [int]` (Mandatory), binding to one existing local process until exit or cancellation. It MUST wait on a retained handle and MUST NOT terminate the target.
 - **FR-02.2:** Common switches: `-DisplayOn`, `-AllowDisplayOffWhileLocked` (requires `-DisplayOn`), `-NoProgress`, `-Quiet`, plus standard `-WhatIf`/`-Confirm` via `SupportsShouldProcess = $true`.
-- **FR-02.3:** `Start-Awake` MUST acquire the Win32 execution state before entering its wait loop and MUST restore it in a `finally` block before progress cleanup. Lock-aware runs MAY change the display request on the owning thread only when the effective mask changes, preserving inherited flags and the system request.
+- **FR-02.3:** `Start-Awake` MUST acquire the Win32 execution state before entering its wait loop and MUST attempt to restore the prior state in a `finally` block before progress cleanup. If restoration fails, apply `FR-04.4`. Lock-aware runs MAY change the display request on the owning thread only when the effective mask changes, preserving inherited flags and the system request.
 - **FR-02.4:** Fixed durations MUST use elapsed time starting at acquisition; `-Until` MUST use its resolved wall-clock instant. Timed runs MUST render progress unless disabled.
 - **FR-02.5:** `Start-Awake` MUST declare `[OutputType([void])]`.
 
@@ -66,9 +62,9 @@ This specification defines the functional, non-functional, interface, packaging,
 ### FR-05: Unprivileged Status Inspection (`Get-AwakeStatus` / Aliases `awakestatus`, `gawake`)
 - **FR-05.1:** `Get-AwakeStatus` MUST return a `[PSCustomObject]` with `PSTypeName = 'PSAwake.Status'` containing 12 base properties:
   `ProcessId`, `IsSessionActive`, `NestingDepth`, `SessionMode`, `SourceCommand`, `OperationName`, `StartedAt`, `TargetEndTime`, `Remaining`, `OSSystemRequired`, `OSDisplayRequired`, `OSAwayMode`.
-- **FR-05.2:** When `-Quiet` (`-q`) is specified, `Get-AwakeStatus` MUST return `[bool]` (`$true` if a session lock is active, `$false` otherwise).
+- **FR-05.2:** When `-Quiet` (`-q`) is specified, `Get-AwakeStatus` MUST return `[bool]` (`$true` if the calling thread has a tracked frame, including pending restoration, `$false` otherwise).
 - **FR-05.3:** If `powrprof.dll` returns `$null` (unavailable/mocked), `OSSystemRequired`, `OSDisplayRequired`, and `OSAwayMode` MUST be `$null`.
-- **FR-05.4:** When an active frame has a `TargetEndTime` in the past, `Remaining` MUST clamp to `[timespan]::Zero` (never negative).
+- **FR-05.4:** For fixed durations, `Remaining` MUST use the monotonic deadline, not the projected `TargetEndTime`. For `-Until`, it MUST use the difference between the resolved deadline and current wall-clock time. Round positive values up to whole seconds and clamp expired timers to `[timespan]::Zero`. With no timed deadline, `Remaining` is `$null`.
 - **FR-05.5:** `Get-AwakeStatus` MUST declare `[OutputType('PSAwake.Status', [bool])]`.
 
 ### FR-06: Time, Timezone, DST, ISO-8601 & Culture Resilience
@@ -78,7 +74,7 @@ This specification defines the functional, non-functional, interface, packaging,
 - **FR-06.4:** Non-existent DST spring-forward gap times (e.g., `2026-03-08 02:30` in `Mountain Standard Time`) MUST throw `InvalidDstUntilTime`.
 - **FR-06.5:** Multi-day durations (`>= 24h`) MUST format as `{Days}d {hh:mm:ss}` (or `{Days}d {hh:mm:ss.ff}` with `-IncludeMilliseconds`) using `InvariantCulture`, never wrapping modulo 24 hours.
 - **FR-06.6:** Parsing and formatting MUST behave deterministically across non-US cultures and calendars (verified under `en-GB`, `fi-FI`, `de-DE`, and `ar-SA`).
-- **FR-06.7:** Timed `Start-Awake` countdowns MUST compare `[datetimeoffset]` instants so a 1-hour timer remains accurate across a DST fall-back clock jump.
+- **FR-06.7:** Fixed-duration `Start-Awake` countdowns MUST use monotonic elapsed time starting at acquisition and MUST not shorten or lengthen when the wall clock changes, including a daylight saving time fall-back. `-Until` countdowns MUST track the resolved absolute deadline using current wall-clock time compared in UTC.
 
 ### FR-07: Extended Type System & Custom Views
 - **FR-07.1:** `PSAwake.Types.ps1xml` MUST define for `PSAwake.Status`:
@@ -111,16 +107,16 @@ This specification defines the functional, non-functional, interface, packaging,
 - **FR-10.1:** `Invoke-Build.ps1` MUST support:
   - Pre-Gate A (`-FixEncoding`): Normalizes repository encodings to match `.editorconfig` and `.gitattributes` (including `docs/**/*.md` and `en-US/*.help.txt`).
   - Pre-Gate B (`-Format`): Auto-formats indentation and whitespace via `Invoke-Formatter` using `PSScriptAnalyzerSettings.psd1`.
-  - Gate 1: Manifest (`Test-ModuleManifest`) and XML schema well-formedness check.
+  - Gate 1: Manifest validation (`Test-ModuleManifest`) and XML well-formedness checking (`[xml]` parsing, not validation against a schema). Type and format registration and rendering are checked separately by Pester.
   - Gate 2: `PSScriptAnalyzer` strict static analysis (zero warnings/errors).
-  - Gate 3: Pinned Pester unit/integration suite (`-SkipTests`, `-Coverage`, `-MinCoverage` default `85`, `-ShowMissed`, `-Verbosity`). Outputs JaCoCo XML to `coverage-local.xml`.
+  - Gate 3: Pinned Pester unit/integration suite (`-SkipTests`, `-Coverage`, `-MinCoverage` defaults to the shared floor in `PSAwake.BuildSettings.psd1`, `-ShowMissed`, `-Verbosity`). Outputs JaCoCo XML to `coverage-local.xml`.
   - Gate 4: Offline installer compilation via `Build-PSAwakeInstaller.ps1` (`-SkipPackage`).
   - `-WorkspacePath` (sandbox execution) and `-PassThru` (`PSAwake.BuildResult` object).
 
 ### FR-11: CI/CD & Automated GitHub Releases
-- **FR-11.1:** `.github\workflows\ci.yml` MUST trigger on push/PR to `main`/`master` and `workflow_dispatch` with `contents: read`, pinned actions, and shared build gates sourced from `PSAwake.BuildSettings.psd1`. It runs three jobs on `windows-latest`:
+- **FR-11.1:** `.github\workflows\ci.yml` MUST trigger on push/PR to `main`/`master` and `workflow_dispatch` with read-only permissions (`contents: read`, and `actions: read` for test evidence), pinned actions, and shared build gates sourced from `PSAwake.BuildSettings.psd1`. It runs three jobs on `windows-latest`:
   1. `lint`: Non-mutating formatting check via `Invoke-Formatter`, manifest validation, and `PSScriptAnalyzer`.
-  2. `test`: Matrix across PowerShell 7 (`pwsh`) and Windows PowerShell 5.1 (`powershell`), enforcing `>= 85%` code coverage across `PSAwake.psm1`, `Build-PSAwakeInstaller.ps1`, and `Invoke-Build.ps1`, and uploading NUnit + JaCoCo artifacts (14-day retention).
+  2. `test`: Matrix across PowerShell 7 (`pwsh`) and Windows PowerShell 5.1 (`powershell`), enforcing the shared coverage floor for the configured coverage targets, and uploading NUnit + JaCoCo artifacts (14-day retention) for fresh runs. Only on a push to `main`, an opt-in policy MAY reuse a successful, fresh, trusted PR result per PowerShell leg for the exact tracked tree and runner/toolchain fingerprint. The current job MUST link the original evidence and otherwise run the test gate; see [Contributor Workflow](../governance/contributor-workflow.md#pester-evidence-reuse-on-pushes-to-main).
   3. `package`: Compile `dist\Install-PSAwake.ps1`, compute `.sha256`, smoke-test `-AddPromptBadge -WhatIf` and `-Edition Core`, and upload artifacts (30-day retention).
 - **FR-11.2:** `.github\workflows\release.yml` MUST run on `v*` tag pushes and support a verification-only manual rehearsal. It MUST use three stages:
   1. `build` (`contents: read`): Match the version in the release tag to `PSAwake.psd1`, package the installer and versioned ZIP once, and produce a checksum manifest and release notes. Preserve the build artifact ID and checksum-manifest SHA-256 as job outputs.
@@ -139,7 +135,7 @@ This specification defines the functional, non-functional, interface, packaging,
 | **NFR-02** | Zero Dependencies | Module runtime MUST NOT depend on third-party modules, external binaries, or NuGet packages. |
 | **NFR-03** | Least Privilege | All module cmdlets and `-Scope CurrentUser` installs MUST succeed as a standard unprivileged user. |
 | **NFR-04** | Security & Privacy | No raw `ScriptBlock` content in `-WhatIf`/transcripts; no `Invoke-Expression` in module/build code; SHA-256 verification on offline install. |
-| **NFR-05** | Test Coverage | Combined Pester code coverage across `PSAwake.psm1`, `Build-PSAwakeInstaller.ps1`, and `Invoke-Build.ps1` MUST be `>= 85%` on both Desktop 5.1 and Core 7+. |
+| **NFR-05** | Test Coverage | CI and release verification MUST require combined Pester command coverage to meet the shared floor for the targets defined in [`PSAwake.BuildSettings.psd1`](../../PSAwake.BuildSettings.psd1) on both Windows test legs, subject to the CI-only reuse policy in `FR-11.1`. |
 | **NFR-06** | Static Analysis | Zero `Error` or `Warning` findings across all 46 rules in `PSScriptAnalyzerSettings.psd1`. |
 | **NFR-07** | Manifest Hygiene | Explicit `FunctionsToExport` (4) and `AliasesToExport` (4); empty `CmdletsToExport`/`VariablesToExport`; zero `*` wildcards. |
 | **NFR-08** | Stream Discipline | Informational messages MUST use Stream 6 (`Write-Information`) and respect `-Quiet`; never `Write-Host` inside module/build scripts (only permitted inside the generated `$PROFILE` prompt wrapper snippet). |
@@ -158,87 +154,10 @@ This specification defines the functional, non-functional, interface, packaging,
 | `MergeExecutionStateFailed` | `Enter-AwakeState` | Terminating | Re-applying merged external thread flags returns `0` (after best-effort rollback) |
 | `CrossThreadAwakeExit` | `Exit-AwakeState` | Terminating | Exiting a wake-lock frame from a thread other than its owner |
 | `InvalidAwakeFrameOwnership` | `Exit-AwakeState` | Terminating | Exiting a wake-lock frame that is not the active top frame on the thread |
-| `RestoreExecutionStateFailed` | `Exit-AwakeState` | Non-Terminating | Restoring `PreviousRawState` is unsuccessful after two attempts |
+| `RestoreExecutionStateFailed` | `Restore-AwakeNativeState` via `Exit-AwakeState` | Non-terminating during public command cleanup | Restoring the prior state is unsuccessful after two attempts; the frame is retained for recovery |
 
 ---
 
 ## 5. Repository File Inventory
 
-```text
-PS-Tools/
-├── .agents/
-│   └── skills/
-│       └── keep-alive/
-│           └── SKILL.md
-├── .editorconfig
-├── .gitattributes
-├── .gitignore
-├── .githooks/
-│   └── pre-commit
-├── .github/
-│   ├── dependabot.yml
-│   ├── pull_request_template.md
-│   ├── ISSUE_TEMPLATE/
-│   │   ├── bug_report.md
-│   │   ├── config.yml
-│   │   └── feature_request.md
-│   └── workflows/
-│       ├── ci.yml
-│       ├── pinact.yml
-│       ├── release.yml
-│       ├── trivy.yaml
-│       └── zizmor.yml
-├── docs/
-│   ├── README.md
-│   ├── requirements/
-│   │   ├── srs.md
-│   │   └── behavioral-spec.md
-│   ├── architecture/
-│   │   ├── system-architecture.md
-│   │   ├── detailed-design.md
-│   │   └── adr/
-│   │       ├── README.md
-│   │       ├── ADR-001-win32-interop-over-synthetic-input.md
-│   │       ├── ADR-002-thread-local-lock-stacks.md
-│   │       ├── ADR-003-single-quoted-installer-packaging.md
-│   │       └── ADR-004-ets-types-and-format-split.md
-│   ├── verification/
-│   │   ├── test-strategy.md
-│   │   └── traceability-matrix.md
-│   ├── operations/
-│   │   ├── user-guide.md
-│   │   ├── installation-and-deployment.md
-│   │   └── troubleshooting.md
-│   └── governance/
-│       ├── coding-standards.md
-│       └── release-process.md
-├── en-US/
-│   └── about_PSAwake.help.txt
-├── tools/
-│   ├── check_docs_links.py
-│   ├── PSAwake.Release.Tests.ps1
-│   └── Test-StagedFormatting.ps1
-├── AGENTS.md
-├── PACKAGE-README.md
-├── Install-PSAwakeVerified.ps1
-├── PSAwake.BuildSettings.psd1
-├── PSAwake.ps1
-├── Export-AwakeAgentSkills.ps1
-├── PSAwake.psd1
-├── PSAwake.psm1
-├── PSAwake.Types.ps1xml
-├── PSAwake.Format.ps1xml
-├── PSAwake.Tests.ps1
-├── PSScriptAnalyzerSettings.psd1
-├── Build-PSAwakeInstaller.ps1
-├── Invoke-Build.ps1
-├── CHANGELOG.md
-├── CODE_OF_CONDUCT.md
-├── CONTRIBUTING.md
-├── LICENSE
-├── README.md
-├── SECURITY.md
-├── SUPPORT.md
-└── dist/                         # gitignored build output
-    └── Install-PSAwake.ps1
-```
+See the [repository file map](../README.md#documentation-and-repository-support-files) for file roles and the distinction between shipped module files, repository scripts, and generated artifacts. The inventory is not a separate product requirement; the offline installer payload is specified in `FR-09.1`.

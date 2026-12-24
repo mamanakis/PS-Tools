@@ -663,32 +663,29 @@ function Get-AwakeAgentSkillTemplate {
     $agentsContent = @'
 # PSAwake Agent Rules & Context Directory
 
-Welcome! This is **PSAwake** (v2.5.0), a lightweight, zero-dependency, pure-PowerShell utility that uses official Windows Power Management APIs (`kernel32.dll` and `powrprof.dll`) to prevent idle system sleep and display power-offs.
+**PSAwake** is a Windows keep-alive module with inline Win32 interop and no external module runtime dependencies. It requests that Windows defer idle system sleep and display timeout.
 
 ## __ICON_TOOLS__ Tech Stack & Platform Constraints
 - **Platform:** Windows ONLY (`$env:OS -eq 'Windows_NT'`). On non-Windows OS, fail-fast with `PlatformNotSupported`.
 - **PowerShell Versions:** 100% feature parity and compatibility required for both:
-  1. **Windows PowerShell 5.1 (Desktop)** (`.NET Framework 4.x`)
-  2. **PowerShell 7+ (Core)** (`.NET 6/8+`)
-- **Syntax Compatibility Rules:** 
+  1. **Windows PowerShell 5.1 (Desktop)**
+  2. **PowerShell 7 (Core)**
+- **Contributor builds:** The pinned Pester 6 toolchain requires Windows PowerShell 5.1 or PowerShell 7.4 or later on Windows. This does not change module runtime compatibility.
+- **Syntax Compatibility Rules:**
   - Do NOT use PowerShell 7-only syntax (e.g., no ternary operators `?:`, no null-coalescing `??`, no pipeline chains `&&` / `||`).
   - Keep everything compatible with 5.1 Desktop.
 - **Dependencies:** **Zero external runtime dependencies** (no NuGet, no external binaries). Only inline C# interop loaded lazily via `Add-Type`.
 
 ## __ICON_FOLDER__ Repository Layout
-- `PSAwake.psd1` / `PSAwake.psm1`: Primary module manifest and script module.
-- `PSAwake.Types.ps1xml` / `PSAwake.Format.ps1xml`: ETS computed properties and CLI presentation views.
-- `PSAwake.Tests.ps1`: Full Pester test suite (14 `Describe` blocks).
-- `Build-PSAwakeInstaller.ps1`: Compiles the offline, self-contained `dist\Install-PSAwake.ps1` installer.
-- `Invoke-Build.ps1`: Local build gate orchestrator (Linter, Manifest check, Pester runner, Coverage check, Installer build).
-- `docs/`: Comprehensive V-model architecture, detailed design, requirements, and operations documentation.
-- `en-US/about_PSAwake.help.txt`: Native conceptual help file.
+- In a PSAwake source checkout, start with `docs/README.md` for the repository file map and documentation.
+- `PSAwake.psd1` declares the module version and public exports. `PSAwake.BuildSettings.psd1` defines contributor tool pins and the shared coverage floor.
+- In an installed module or a workspace with only these exported files, use `Get-Help about_PSAwake` for shipped help. Contributor scripts are available in the source checkout.
 
 ## __ICON_SIREN__ Guidelines & Rules of Engagement
 
 ### ALWAYS:
 - Run `.\Invoke-Build.ps1 -Format` to ensure files adhere to the strict formatting settings in `PSScriptAnalyzerSettings.psd1`.
-- Run Pester tests and enforce the **coverage gate (>= 85%)** using:
+- Run Pester tests and enforce the shared coverage floor from `PSAwake.BuildSettings.psd1` using:
   ```powershell
   .\Invoke-Build.ps1 -Coverage -ShowMissed
   ```
@@ -765,7 +762,7 @@ Import-Module .\PSAwake.psd1 -Force
 ```
 
 ### Step 2: Wrap the Workload in a Wake Lock
-Use `Invoke-WithAwake` (or its alias `iawake`) to execute the long-running process safely. This merges execution flags and guarantees a clean state restore even on error or terminal cancellation.
+Use `Invoke-WithAwake` (or its alias `iawake`) to wrap the workload. It merges execution flags and attempts to restore the prior state when the workload completes or the call unwinds.
 
 #### Example A: Wrapping a Local Build/Test Script
 ```powershell
@@ -788,8 +785,9 @@ Start-Awake -Until '17:00' -DisplayOn
 ```
 
 ## __ICON_SHIELD__ Fault Tolerance & Safety
-- **Ctrl+C Handling:** If you or the parent process interrupts execution, the underlying `finally` block in the stack automatically restores the previous Win32 sleep state.
-- **Error Preservation:** If the nested script block fails, the wake lock is released immediately, and the original workload exception is propagated without being masked.
+- **Cancellation:** If `Ctrl+C` unwinds the call, cleanup attempts to restore the prior Win32 state on the owning thread and retries once if Windows reports failure.
+- **Pending restoration:** If both attempts fail, `RestoreExecutionStateFailed` is reported. On the owning thread, `Get-AwakeStatus` can show `Restore pending`; the next wake acquisition on that thread tries to recover first. If the request persists, close the PowerShell host.
+- **Workload errors:** The original terminating workload error is not masked by a cleanup failure.
 '@
 
     $agentsContent = $agentsContent.
@@ -821,12 +819,13 @@ function Get-AwakeStatus {
     Returns the current PSAwake session lock state and OS-wide idle power state.
 
 .DESCRIPTION
-    Reports active wake-lock frames (including nesting depth) held by the current PowerShell
-    session and queries powrprof.dll (CallNtPowerInformation) without Administrator rights
-    to determine whether any process on Windows is currently blocking idle sleep or display off.
+    Reports tracked wake-lock frames (including nesting depth and pending restoration) on
+    the calling thread. Queries powrprof.dll (CallNtPowerInformation) without Administrator
+    rights for Windows-wide idle sleep and display requests.
 
 .PARAMETER Quiet
-    Returns a boolean ($true if the current session holds an active wake lock, $false otherwise).
+    Returns $true if this thread has a tracked frame, including pending restoration;
+    otherwise returns $false. Does not return the Windows-wide flags.
 
 .EXAMPLE
     Get-AwakeStatus
@@ -923,8 +922,10 @@ function Start-Awake {
 
 .DESCRIPTION
     Acquires a continuous Win32 SetThreadExecutionState request indefinitely, for a fixed
-    duration, until a target time, or while a process runs, and restores the thread's prior execution
-    state when finished or interrupted with Ctrl+C.
+    duration, until a target time, or while a process runs. A fixed duration uses elapsed time
+    starting at acquisition; -Until follows a resolved wall-clock deadline. Cleanup attempts
+    to restore the prior state on the owning thread and retries once. If both attempts fail,
+    the command reports RestoreExecutionStateFailed and retains the frame for recovery.
 
 .PARAMETER Hours
     Hours to keep the session awake. Can be combined with -Minutes and -Seconds.
@@ -1151,9 +1152,10 @@ function Invoke-WithAwake {
 
 .DESCRIPTION
     Saves the calling thread's current Win32 execution state, applies a continuous wake lock
-    (merging any stronger outer lock on the same thread), runs the target workload, and
-    restores the prior execution state in a finally block without masking workload errors
-    or leaking scriptblock contents in -WhatIf logs.
+    (merging any stronger outer lock on the same thread), and runs the target workload.
+    Cleanup attempts to restore the prior state in a finally block and retries once. If both
+    attempts fail, the command reports RestoreExecutionStateFailed and retains the frame for
+    recovery without masking the original workload error. -WhatIf does not log scriptblock contents.
 
 .PARAMETER ScriptBlock
     ScriptBlock to execute while keeping the session awake.

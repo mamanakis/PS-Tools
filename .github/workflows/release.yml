@@ -83,7 +83,7 @@ jobs:
           $packageReadme = $packageReadme.Replace('__PSAWAKE_SOURCE_REF__', $commit).Replace('__PSAWAKE_PACKAGE_VERSION__', $version)
           $packageReadmePath = Join-Path $versionDir 'README.md'
           [System.IO.File]::WriteAllText($packageReadmePath, $packageReadme, [System.Text.UTF8Encoding]::new($false))
-          & python .\tools\check_docs_links.py --package-root $versionDir
+          & python .\tools\psawake_check_docs_links.py --package-root $versionDir
           if ($LASTEXITCODE -ne 0) { throw 'Staged ZIP documentation links did not pass.' }
           $zip = Join-Path $dir "PSAwake-$tag.zip"
           Compress-Archive -LiteralPath $moduleRoot -DestinationPath $zip
@@ -235,7 +235,7 @@ jobs:
               $zip = Join-Path $dir "PSAwake-$($env:RELEASE_TAG).zip"
               Expand-Archive -LiteralPath $zip -DestinationPath $expanded
               $zipManifest = Join-Path $expanded "PSAwake\$($env:MODULE_VERSION)\PSAwake.psd1"
-              & python .\tools\check_docs_links.py --package-root (Split-Path -Path $zipManifest -Parent)
+              & python .\tools\psawake_check_docs_links.py --package-root (Split-Path -Path $zipManifest -Parent)
               if ($LASTEXITCODE -ne 0) { throw 'Extracted ZIP documentation links did not pass.' }
               foreach ($manifestPath in @($installedManifest, $zipManifest)) {
                   $module = Import-Module -Name $manifestPath -PassThru -ErrorAction Stop
@@ -289,7 +289,7 @@ jobs:
           $pins = Import-PowerShellDataFile -LiteralPath .\PSAwake.BuildSettings.psd1
           Import-Module -Name Pester -RequiredVersion $pins.PesterVersion -Force
           $dir = Join-Path $env:RUNNER_TEMP 'psawake-release'
-          $container = New-PesterContainer -Path .\tools\PSAwake.Release.Tests.ps1 -Data @{
+          $container = New-PesterContainer -Path .\tools\PSAwake.Installer.Tests.ps1 -Data @{
               InstallerPath = Join-Path $dir 'Install-PSAwake.ps1'
               Version = $env:MODULE_VERSION
               Edition = $env:INSTALL_EDITION
