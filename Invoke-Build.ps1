@@ -319,7 +319,9 @@ if (-not $SkipStatic) {
         $pythonCmd = Get-Command -Name 'python' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($null -ne $pythonCmd) {
             $pythonArgs = @($workflowCheck)
-            & $pythonCmd.Source @pythonArgs | Write-Information -InformationAction Continue
+            & $pythonCmd.Source @pythonArgs | ForEach-Object -Process {
+                Write-Information -MessageData $_ -InformationAction Continue
+            }
             if ($LASTEXITCODE -ne 0) { throw 'Gate 1 Failed: Workflow expression validation failed. See checker diagnostics above.' }
         }
     }

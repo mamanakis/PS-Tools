@@ -59,7 +59,9 @@ try {
             $pythonArgs.Add($wfDest)
         }
         $checkArgs = $pythonArgs.ToArray()
-        & $pythonCmd.Source @checkArgs | Write-Information -InformationAction Continue
+        & $pythonCmd.Source @checkArgs | ForEach-Object -Process {
+            Write-Information -MessageData $_ -InformationAction Continue
+        }
         if ($LASTEXITCODE -ne 0) { throw 'Staged workflow validation failed. See checker diagnostics above.' }
     }
 
