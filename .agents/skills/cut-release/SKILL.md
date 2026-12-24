@@ -38,8 +38,8 @@ Once the target version and date are approved, apply all boilerplate updates:
    - Update bottom reference links so `[Unreleased]` compares `vX.Y.Z...HEAD` and `[X.Y.Z]` compares `vPrev...vX.Y.Z`.
 3. **Security Policy & Version Headers (for Minor/Major or contract changes):**
    - Update the Supported Versions table in [SECURITY.md](../../../SECURITY.md).
-   - Synchronize version callouts across `docs/README.md`, `docs/requirements/srs.md`, `docs/requirements/behavioral-spec.md`, `docs/architecture/system-architecture.md`, `docs/operations/user-guide.md`, and `.agents/skills/psawake-agent/SKILL.md`.
-   - **Protected Export Template Rule:** Never edit `(vX.Y.Z)` in `AGENTS.md` or `.agents/skills/keep-alive/SKILL.md` in isolation. If updating `AGENTS.md`, update `Get-AwakeAgentSkillTemplate` in `PSAwake.psm1` first and run `.\Export-AwakeAgentSkills.ps1 -Force` so SHA-256 export markers stay valid.
+   - Treat `PSAwake.psd1` as the module version authority. Update feature-introduction notes when applicable; do not add current-version banners to revision-scoped docs.
+   - **Export template parity:** If the checked-in `AGENTS.md` or keep-alive guidance changes, update the matching text in `Get-AwakeAgentSkillTemplate` in `PSAwake.psm1`. Verify exports in a disposable workspace; the exporter adds its own markers.
 4. **Documentation Coherency Pass:**
    - Execute [docs-coherency](../docs-coherency/SKILL.md) to verify cmdlet help in `PSAwake.psm1`, `en-US/about_PSAwake.help.txt`, and `PACKAGE-README.md`.
 

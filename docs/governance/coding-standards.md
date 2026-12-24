@@ -130,7 +130,7 @@ CI and `Invoke-Build.ps1` fail on any `Error` or `Warning` finding across **46 e
   - Explicit arrays for `FunctionsToExport` and `AliasesToExport`; empty `@()` for `CmdletsToExport` and `VariablesToExport`. Zero `*` wildcards.
   - `PrivateData.PSData` MUST include `Tags`, `LicenseUri`, `ProjectUri`, and `ReleaseNotes`.
 - **`PSAwake.Types.ps1xml` & `PSAwake.Format.ps1xml`:**
-  - Must parse cleanly via `[xml](Get-Content -LiteralPath ... -Raw)` with UTF-8 XML declaration.
+  - Must parse cleanly via `[xml](Get-Content -LiteralPath ... -Raw)` with a UTF-8 XML declaration. This checks well-formedness, not validation against a schema. Pester tests registration and behavior separately.
   - All `ScriptProperty` and `ScriptBlock` formatters MUST use `[System.Globalization.CultureInfo]::InvariantCulture` for numeric/duration formatting.
 
 ---

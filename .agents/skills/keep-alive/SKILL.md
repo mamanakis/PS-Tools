@@ -18,7 +18,7 @@ Import-Module .\PSAwake.psd1 -Force
 ```
 
 ### Step 2: Wrap the Workload in a Wake Lock
-Use `Invoke-WithAwake` (or its alias `iawake`) to execute the long-running process safely. This merges execution flags and guarantees a clean state restore even on error or terminal cancellation.
+Use `Invoke-WithAwake` (or its alias `iawake`) to wrap the workload. It merges execution flags and attempts to restore the prior state when the workload completes or the call unwinds.
 
 #### Example A: Wrapping a Local Build/Test Script
 ```powershell
@@ -41,5 +41,6 @@ Start-Awake -Until '17:00' -DisplayOn
 ```
 
 ## 🛡 Fault Tolerance & Safety
-- **Ctrl+C Handling:** If you or the parent process interrupts execution, the underlying `finally` block in the stack automatically restores the previous Win32 sleep state.
-- **Error Preservation:** If the nested script block fails, the wake lock is released immediately, and the original workload exception is propagated without being masked.
+- **Cancellation:** If `Ctrl+C` unwinds the call, cleanup attempts to restore the prior Win32 state on the owning thread and retries once if Windows reports failure.
+- **Pending restoration:** If both attempts fail, `RestoreExecutionStateFailed` is reported. On the owning thread, `Get-AwakeStatus` can show `Restore pending`; the next wake acquisition on that thread tries to recover first. If the request persists, close the PowerShell host.
+- **Workload errors:** The original terminating workload error is not masked by a cleanup failure.

@@ -23,22 +23,27 @@ LONG DESCRIPTION
     PSAwake tracks active wake locks on per-thread LIFO stacks keyed by
     CurrentManagedThreadId. Nested calls on the same thread merge flags with
     bitwise OR so an inner SystemOnly call never downgrades an outer
-    DisplayRequired lock, and finally blocks restore the exact prior execution
-    state. Concurrent runspaces remain isolated per thread with strict frame
-    ownership checks.
+    DisplayRequired lock. Cleanup attempts to restore the prior state on the
+    owning thread and retries once. If both attempts fail, PSAwake reports
+    RestoreExecutionStateFailed without masking an original workload error.
+    Get-AwakeStatus on that thread can report Restore pending; the next wake
+    acquisition on that thread tries to recover first. Concurrent runspaces
+    remain isolated per thread with strict frame ownership checks.
 
     Exported Commands and Aliases:
       - Start-Awake (awake)
           Keeps Windows awake indefinitely, for a fixed elapsed duration, until
           a local or ISO-8601 target time, or while a specified process runs.
-          -TimeLimit is a minutes alias; PowerToys --time-limit uses seconds.
+          Fixed durations use elapsed time; -Until follows the resolved
+          wall-clock deadline. -TimeLimit is a minutes alias; PowerToys
+          --time-limit uses seconds.
       - Invoke-WithAwake (iawake)
           Holds a wake lock for the duration of a ScriptBlock or validated
           script/executable (.ps1, .cmd, .bat, .exe, .com), preserving pipeline
           output, terminating errors, and $LASTEXITCODE.
       - Get-AwakeStatus (awakestatus, gawake)
           Returns a PSAwake.Status object (or [bool] with -Quiet) combining
-          current session lock depth with OS-wide wake flags and Extended Type
+          calling-thread lock depth with OS-wide wake flags and Extended Type
           System (ETS) properties such as PromptBadge and RemainingFormatted.
       - Export-AwakeAgentSkills
           Exports AI agent configuration files (AGENTS.md, CLAUDE.md, and

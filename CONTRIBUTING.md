@@ -10,10 +10,9 @@ Thank you for your interest in contributing to `PSAwake`! This repository is mai
 
 ## Development Prerequisites
 
-- Windows with **Windows PowerShell 5.1** or **PowerShell 7.4+** for the pinned Pester 6 build gates. This is a contributor-tool requirement, not a new minimum for the PSAwake module.
+- Windows with **Windows PowerShell 5.1** or **PowerShell 7.4+** for the pinned Pester 6 build gates. This is a contributor-tool requirement, not a new minimum for the PSAwake module; see [Support and verification scope](docs/README.md#support-and-verification-scope).
 - **Python 3.10+** on `PATH` for the Python checks and staged workflow checks; Git for index-based tooling.
-- [PSScriptAnalyzer](https://www.powershellgallery.com/packages/PSScriptAnalyzer)
-- [Pester](https://www.powershellgallery.com/packages/Pester) at the version pinned in [`PSAwake.BuildSettings.psd1`](PSAwake.BuildSettings.psd1)
+- [PSScriptAnalyzer](https://www.powershellgallery.com/packages/PSScriptAnalyzer) and [Pester](https://www.powershellgallery.com/packages/Pester) at the versions pinned in [`PSAwake.BuildSettings.psd1`](PSAwake.BuildSettings.psd1), which also defines the shared coverage floor.
 
 Install required modules if needed:
 
@@ -43,7 +42,7 @@ python -B -m unittest discover -s tools
 
 All four build gates must pass:
 
-1. **Manifest & XML Validation** (`PSAwake.psd1`, `.Types.ps1xml`, `.Format.ps1xml`)
+1. **Manifest Validation and XML Well-Formedness** (`PSAwake.psd1`, `.Types.ps1xml`, `.Format.ps1xml`)
 2. **PSScriptAnalyzer** (strict rules in `PSScriptAnalyzerSettings.psd1`, 0 warnings)
 3. **Pester Test Suite** (`PSAwake.Tests.ps1`)
 4. **Offline Installer Build** (`Build-PSAwakeInstaller.ps1`)

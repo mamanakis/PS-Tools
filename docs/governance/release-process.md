@@ -25,7 +25,7 @@ Before creating a release tag, complete and commit the following updates on `mai
 2. **Update Documentation & `CHANGELOG.md`:**
    - Move items under `## [Unreleased]` in [CHANGELOG.md](../../CHANGELOG.md) into the section for `X.Y.Z` (following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)). A rehearsal or prerelease may use `TBD`; before pushing a stable tag replace it with the actual release date (`## [X.Y.Z] - YYYY-MM-DD`). The stable tag build rejects missing, empty, or undated release entries.
    - Update the `[Unreleased]` and `[X.Y.Z]` comparison links at the bottom of `CHANGELOG.md`.
-   - Update version references in `docs/` if public contracts changed.
+   - Update affected contracts, help, and feature-introduction notes. The [module manifest](../../PSAwake.psd1) is authoritative for the current module version; use the release tag to identify the matching documentation revision.
 3. **Run Full Local Quality Gates (`Invoke-Build.ps1`):**
    ```powershell
    .\Invoke-Build.ps1 -FixEncoding -Format -Coverage -Verbosity Normal
@@ -53,7 +53,7 @@ git tag -a vX.Y.Z -m "Release vX.Y.Z"
 git push origin vX.Y.Z
 ```
 
-Pushing a `v*` tag triggers `.github/workflows/release.yml`. The workflow builds once, tests the exact package files on GitHub-hosted Windows runners, then signs and publishes those files without rebuilding them.
+Pushing a `v*` tag triggers `.github/workflows/release.yml`. The workflow builds once, tests the exact package files on GitHub-hosted Windows runners, signs their checksum manifest, and publishes without rebuilding. The Git tag and package files are not themselves signed by this workflow.
 
 ### Stage 1: `build` (`contents: read`)
 - Checks out the event commit and validates that the `vX.Y.Z` portion of the tag matches `PSAwake.psd1`.
@@ -70,7 +70,7 @@ To run the exact-installer Pester container locally in either Windows edition, s
 - Runs only on a tag push after both matrix legs pass. Configure the `release` environment's required reviewers and deployment rules in GitHub; naming the environment in YAML does not configure reviewer approval.
 - Downloads the same artifact by ID and rechecks the checksum manifest, package hashes, and release notes. It does not check out source or rebuild the installer or ZIP.
 - Uses the pinned Cosign installer action. Signs the unchanged `SHA256SUMS.txt` with GitHub Actions OpenID Connect and verifies the resulting `SHA256SUMS.txt.sigstore.json` against the exact `.github/workflows/release.yml` tag identity before publishing.
-- Checks that the remote tag still resolves to the tested commit and creates the GitHub Release with `--verify-tag`. Existing releases and drafts are not edited or overwritten. If a previous run left a draft, inspect it before retrying; for a correction to a published release, use a new version tag. Protect release tags in GitHub to prevent retagging outside this workflow.
+- Checks that the remote tag still resolves to the tested commit and creates the GitHub Release with `--verify-tag` to require an existing remote tag, not a tag signature. Existing releases and drafts are not edited or overwritten. If a previous run left a draft, inspect it before retrying; for a correction to a published release, use a new version tag. Protect release tags in GitHub to prevent retagging outside this workflow.
 
 ### Rehearse without publishing
 
