@@ -72,10 +72,13 @@ jobs:
       - name: Run Pester Suite & Enforce Coverage
         id: pester
         if: steps.evidence.outputs.reuse != 'true'
-        shell: ${{ matrix.shell }}
+        shell: pwsh
         env:
+          MATRIX_SHELL: ${{ matrix.shell }}
           MATRIX_TAG: ${{ matrix.tag }}
         run: |
+          $ErrorActionPreference = 'Stop'
+          $command = @'
           $ErrorActionPreference = 'Stop'
           $result = .\Invoke-Build.ps1 -InstallTools -SkipStatic -SkipPackage -Coverage -ReportTag $env:MATRIX_TAG -Verbosity Normal -PassThru
           if (-not $result.Succeeded) { throw 'Pester and coverage gate did not succeed.' }
@@ -84,6 +87,9 @@ jobs:
               [System.IO.File]::WriteAllText((Join-Path -Path $env:RUNNER_TEMP -ChildPath 'psawake-pester-coverage.txt'), $value)
           }
           catch { Write-Warning 'Pester passed; optional coverage receipt could not be written.' }
+          '@
+          & $env:MATRIX_SHELL -NoProfile -NonInteractive -Command $command
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload Test & Coverage Artifacts
         if: always() && steps.pester.outcome != 'skipped'
