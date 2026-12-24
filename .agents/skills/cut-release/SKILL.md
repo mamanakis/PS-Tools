@@ -56,10 +56,10 @@ Run the verification suite per [governance-process](../governance-process/SKILL.
    ```powershell
    .\dist\Install-PSAwake.ps1 -AddPromptBadge -WhatIf
    ```
-   When `Build-PSAwakeInstaller.ps1` or installer logic changed, also execute `tools/PSAwake.Release.Tests.ps1` against `.\dist\Install-PSAwake.ps1`.
+   When `Build-PSAwakeInstaller.ps1` or installer logic changed, also run the [installer acceptance container](../../../docs/governance/repository-tools.md#run-installer-acceptance-locally) against the exact offline installer.
 3. **Native `Get-Help` & Markdown link validation:**
    - Import `.\PSAwake.psd1 -Force` and verify `Get-Help` for `about_PSAwake`, `Start-Awake`, `Invoke-WithAwake`, `Get-AwakeStatus`, and `Export-AwakeAgentSkills`.
-   - Normalize UTF-8 (no BOM) + LF on any edited `.agents/**/*.md` files, stage changes, run `pwsh -NoProfile -File .\tools\Test-StagedFormatting.ps1`, and run `python tools/check_docs_links.py`.
+   - Normalize UTF-8 (no BOM) + LF on any edited `.agents/**/*.md` files, stage changes, run `pwsh -NoProfile -File .\tools\Test-PSAwakeStagedFormatting.ps1`, and run `python tools/psawake_check_docs_links.py`.
 
 ## Phase 4: Commit Message Generation & Release PR (Checkpoint 2)
 

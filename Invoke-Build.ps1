@@ -192,6 +192,12 @@ if ($FixEncoding) {
     $crlfFiles = Get-ChildItem -Path $repoRoot -File |
         Where-Object { $_.Extension -in @('.ps1', '.psm1', '.psd1', '.ps1xml') }
 
+    $toolTargets = $policy.Targets | Where-Object { $_ -like 'tools/*.ps1' }
+    $crlfFiles = @($crlfFiles) + @(
+        foreach ($rel in $toolTargets) {
+            Get-Item -LiteralPath (Join-Path -Path $repoRoot -ChildPath $rel)
+        }
+    )
     foreach ($file in $crlfFiles) {
         $raw  = [System.IO.File]::ReadAllText($file.FullName)
         $norm = ($raw -replace "\r?\n", "`r`n").TrimEnd() + "`r`n"
@@ -227,7 +233,8 @@ if ($FixEncoding) {
 
     $lfTreeSpecs = @(
         @{ Path = (Join-Path -Path $repoRoot -ChildPath 'docs'); Filter = '*.md' },
-        @{ Path = (Join-Path -Path $repoRoot -ChildPath 'en-US'); Filter = '*.help.txt' }
+        @{ Path = (Join-Path -Path $repoRoot -ChildPath 'en-US'); Filter = '*.help.txt' },
+        @{ Path = (Join-Path -Path $repoRoot -ChildPath 'tools'); Filter = '*.py' }
     )
     foreach ($spec in $lfTreeSpecs) {
         if (Test-Path -LiteralPath $spec.Path -PathType Container) {
@@ -239,7 +246,7 @@ if ($FixEncoding) {
             }
         }
     }
-    Write-Information -MessageData 'Normalized CRLF (PS/XML) and LF (YAML/Docs/Config) UTF-8 files.' -Tags 'Build' -InformationAction Continue
+    Write-Information -MessageData 'Normalized CRLF (PS/XML) and LF (YAML/Docs/Config/Python) UTF-8 files.' -Tags 'Build' -InformationAction Continue
 }
 
 # The Pester suite also exercises nested build and hook checks that require the analyzer.
@@ -307,19 +314,13 @@ if (-not $SkipStatic) {
         }
     }
 
-    $workflowCheck = Join-Path -Path $repoRoot -ChildPath 'tools\check_workflows.py'
+    $workflowCheck = Join-Path -Path $repoRoot -ChildPath 'tools\psawake_check_workflows.py'
     if (Test-Path -LiteralPath $workflowCheck -PathType Leaf) {
-        $pythonCmd = Get-Command -Name 'python' -ErrorAction SilentlyContinue | Select-Object -First 1
+        $pythonCmd = Get-Command -Name 'python' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($null -ne $pythonCmd) {
-            $wfDir = Join-Path -Path $repoRoot -ChildPath '.github\workflows'
-            $wfFiles = @(Get-ChildItem -LiteralPath $wfDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in @('.yml', '.yaml') } | ForEach-Object { $_.FullName })
-            if ($wfFiles.Count -gt 0) {
-                $wfOutput = & $pythonCmd.Source $workflowCheck @wfFiles 2>&1
-                if ($LASTEXITCODE -ne 0) {
-                    $wfDetail = ($wfOutput | Out-String).Trim()
-                    throw "Gate 1 Failed: Workflow expression validation failed:`n$wfDetail"
-                }
-            }
+            $pythonArgs = @($workflowCheck)
+            & $pythonCmd.Source @pythonArgs | Write-Information -InformationAction Continue
+            if ($LASTEXITCODE -ne 0) { throw 'Gate 1 Failed: Workflow expression validation failed. See checker diagnostics above.' }
         }
     }
 

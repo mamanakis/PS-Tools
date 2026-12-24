@@ -13,10 +13,10 @@
         'Build-PSAwakeInstaller.ps1'
         'Install-PSAwakeVerified.ps1'
         'Invoke-Build.ps1'
-        'tools/Test-StagedFormatting.ps1'
+        'tools/Test-PSAwakeStagedFormatting.ps1'
         'tools/Invoke-PSAwakeWorkflow.ps1'
         'tools/Invoke-PSAwakeWorkflowGuide.ps1'
-        'tools/PSAwake.Release.Tests.ps1'
+        'tools/PSAwake.Installer.Tests.ps1'
     )
     CoverageTargets = @(
         'PSAwake.psm1'

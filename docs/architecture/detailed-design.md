@@ -160,7 +160,7 @@ Each private seam was designed specifically to unlock deterministic Pester testi
 | **14. Agent Skills Export** | Verifies generated filenames and encoding, skip/overwrite behavior, `-WhatIf`, `-Clean`, and both repository wrappers. | `Export-AwakeAgentSkills`, `Get-AwakeAgentSkillTemplate`, `PSAwake.ps1`, `Export-AwakeAgentSkills.ps1` |
 | **15. `Invoke-Build.ps1` Quality Gates & Coverage** | Exercises the format, package, and coverage gate decisions in a sandbox with `Invoke-Pester` mocked. Verifies real NUnit and JaCoCo output separately in a clean same-edition PowerShell process. | `Invoke-Build.ps1` |
 | **16. Verified Release Bootstrap** | Tests stable tag resolution, confirmation, checksum and signature failure handling, and `-VerifyOnly`, using substituted network and Cosign results. | `Install-PSAwakeVerified.ps1` |
-| **17. Staged Formatting** | Verifies the staged source drives the result and neither the working file nor the index changes on pass or failure. | `tools/Test-StagedFormatting.ps1` |
+| **17. Staged Formatting** | Verifies the staged source drives the result and neither the working file nor the index changes on pass or failure. | `tools/Test-PSAwakeStagedFormatting.ps1` |
 | **18. Wake Lifecycle** | Verifies monotonic timing, lock-state transitions, PID handle lifetime, pending restore recovery, and cleanup before progress. | `PSAwake.psm1` |
 
 > **Why `Describe 15` isolates Pester:** A nested `Invoke-Pester` in the outer test process can interfere with coverage collection. The in-process gate tests stub Pester results and run against a separate sandbox. The tagged-report fixture uses a minimal suite in a fresh process of the same edition to verify real reports without changing the outer collector.

@@ -11,6 +11,7 @@ Thank you for your interest in contributing to `PSAwake`! This repository is mai
 ## Development Prerequisites
 
 - Windows with **Windows PowerShell 5.1** or **PowerShell 7.4+** for the pinned Pester 6 build gates. This is a contributor-tool requirement, not a new minimum for the PSAwake module.
+- **Python 3.10+** on `PATH` for the Python checks and staged workflow checks; Git for index-based tooling.
 - [PSScriptAnalyzer](https://www.powershellgallery.com/packages/PSScriptAnalyzer)
 - [Pester](https://www.powershellgallery.com/packages/Pester) at the version pinned in [`PSAwake.BuildSettings.psd1`](PSAwake.BuildSettings.psd1)
 
@@ -22,7 +23,7 @@ Install required modules if needed:
 
 ## Local Validation
 
-Run the local build script before opening a pull request. To enable the optional staged-format check, run `git config core.hooksPath .githooks` and ensure PowerShell 7 (`pwsh`) is on `PATH`. The hook only reads the index. If it finds formatting drift, run the formatter, review the diff, and stage only the intended changes. For Markdown changes, run `python tools/check_docs_links.py`.
+Run the local build script before opening a pull request. To enable the optional staged-format check, run `git config core.hooksPath .githooks` and ensure PowerShell 7 (`pwsh`) is on `PATH`. The hook validates staged PowerShell formatting and workflow expressions without changing the index or worktree. If it finds formatting drift, run the formatter, review the diff, and stage only the intended changes. See [Repository Tools](docs/governance/repository-tools.md) for the hook, Python checks, workflow helper, and release tests.
 
 ```powershell
 # Auto-format indentation/whitespace and run all 4 quality gates
@@ -32,7 +33,15 @@ Run the local build script before opening a pull request. To enable the optional
 .\Invoke-Build.ps1 -Coverage -ShowMissed
 ```
 
-All four gates must pass:
+Run the CI companion checks for tooling, documentation, or workflow changes:
+
+```powershell
+python tools/psawake_check_docs_links.py
+python tools/psawake_check_workflows.py
+python -B -m unittest discover -s tools
+```
+
+All four build gates must pass:
 
 1. **Manifest & XML Validation** (`PSAwake.psd1`, `.Types.ps1xml`, `.Format.ps1xml`)
 2. **PSScriptAnalyzer** (strict rules in `PSScriptAnalyzerSettings.psd1`, 0 warnings)

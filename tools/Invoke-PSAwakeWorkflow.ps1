@@ -3,8 +3,58 @@
 .SYNOPSIS
     Optionally assist with the PSAwake guided issue, commit, draft PR, and release workflow.
 .DESCRIPTION
-    Plan is local and read-only. Remote inspection and draft PR/rehearsal operations
-    use an authenticated gh CLI. No action replaces a governance or release gate.
+    Run from the checkout root with Git available. Plan is local and read-only.
+    GitHub actions use authenticated gh; Guide delegates to the interactive helper.
+    Issue, PR, and release metadata writes require a matching preview hash.
+    No action replaces a governance or release gate.
+.PARAMETER Action
+    Select the workflow step. Defaults to Plan; use Guide for interactive checkpoints.
+.PARAMETER Repository
+    Explicit GitHub.com OWNER/REPO for remote actions; Guide can infer it from Remote.
+.PARAMETER Base
+    Draft pull request base branch (main or master).
+.PARAMETER Remote
+    Named Git push remote, origin by default.
+.PARAMETER ExpectedHead
+    Reviewed 40-character commit ID for push, draft PR, or release rehearsal.
+.PARAMETER ExpectedBranch
+    Optional branch name from Plan; stop when the checked-out branch differs.
+.PARAMETER PlanId
+    Index and HEAD snapshot from Plan, required for Commit.
+.PARAMETER MessageFile
+    Reviewed UTF-8 commit message file for Commit.
+.PARAMETER Title
+    Reviewed single-line issue or draft PR title.
+.PARAMETER SummaryFile
+    UTF-8 draft PR summary prose or bullets, without template headings or checklist state.
+.PARAMETER IssueBodyFile
+    UTF-8 body containing the required feature issue template sections.
+.PARAMETER Query
+    Keywords for FindIssues.
+.PARAMETER Preview
+    Return the exact reviewed issue, draft PR, or release metadata without writing it.
+.PARAMETER ApprovalHash
+    Hash returned by Preview; repeat the same inputs after reviewing the result.
+.PARAMETER GuidePhase
+    Feature, ReleasePrep, or Rehearsal; used only by Guide.
+.PARAMETER Version
+    New X.Y.Z version for PrepareRelease.
+.PARAMETER ReleaseDate
+    Release date (yyyy-MM-dd) for PrepareRelease.
+.PARAMETER ReleaseNotes
+    Single-line manifest summary, without version prefix, for PrepareRelease.
+.PARAMETER IssueNumber
+    Optional issue to reference from a draft PR.
+.PARAMETER IssueRelation
+    Refs (default) or Closes for the related issue.
+.PARAMETER Tag
+    Candidate tag for a verification-only rehearsal, matching the committed manifest version.
+.EXAMPLE
+    .\tools\Invoke-PSAwakeWorkflow.ps1 -Action Plan
+.EXAMPLE
+    .\tools\Invoke-PSAwakeWorkflow.ps1 -Action Guide -GuidePhase Feature
+.LINK
+    docs/governance/contributor-workflow.md
 #>
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Medium')]
 param(
@@ -61,6 +111,8 @@ $ErrorActionPreference = 'Stop'
 Set-Variable -Name PSNativeCommandUseErrorActionPreference -Value $false -Scope Local -WhatIf:$false
 
 function Invoke-WorkflowGit {
+    [CmdletBinding()]
+    [OutputType([string])]
     param([string[]]$ArgumentList)
     $resultLines = & git --no-optional-locks @ArgumentList
     if ($LASTEXITCODE -ne 0) { throw "Git operation '$($ArgumentList[0])' failed (exit $LASTEXITCODE)." }
@@ -68,6 +120,8 @@ function Invoke-WorkflowGit {
 }
 
 function Invoke-WorkflowApi {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
     param([string]$Endpoint, [hashtable]$Payload, [switch]$Search)
     $nativeArgs = @('api', '--hostname', 'github.com', '-H', 'X-GitHub-Api-Version: 2022-11-28')
     $path = $null
@@ -89,6 +143,10 @@ function Invoke-WorkflowApi {
 }
 
 function Get-WorkflowSnapshot {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param()
+
     $branchName = Invoke-WorkflowGit -ArgumentList @('rev-parse', '--abbrev-ref', 'HEAD')
     $headSha = Invoke-WorkflowGit -ArgumentList @('rev-parse', 'HEAD')
     $index = @(Invoke-WorkflowGit -ArgumentList @('ls-files', '--stage'))
@@ -108,6 +166,8 @@ function Get-WorkflowSnapshot {
 }
 
 function Read-WorkflowText {
+    [CmdletBinding()]
+    [OutputType([string])]
     param([string]$Path)
     if ([string]::IsNullOrWhiteSpace($Path)) { throw 'Supply a reviewed text file.' }
     $item = Get-Item -LiteralPath $Path
@@ -118,12 +178,16 @@ function Read-WorkflowText {
 }
 
 function Get-RemoteBranchSha {
+    [CmdletBinding()]
+    [OutputType([string])]
     param([string]$BranchName)
     $encoded = [uri]::EscapeDataString($BranchName)
     (Invoke-WorkflowApi -Endpoint "git/ref/heads/$encoded").object.sha
 }
 
 function Get-OpenWorkflowPr {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
     param([string]$BranchName)
     $owner = ($Repository -split '/', 2)[0]
     $headQuery = [uri]::EscapeDataString("${owner}:$BranchName")
@@ -141,6 +205,8 @@ function Get-OpenWorkflowPr {
 }
 
 function Get-WorkflowApprovalHash {
+    [CmdletBinding()]
+    [OutputType([string])]
     param([object]$Value)
     $json = ConvertTo-Json -InputObject $Value -Depth 12 -Compress
     $hash = [System.Security.Cryptography.SHA256]::Create()
@@ -151,13 +217,17 @@ function Get-WorkflowApprovalHash {
 }
 
 function Confirm-WorkflowDraft {
-    param([string]$ActualHash, [switch]$Required)
-    if (($Required -or $ApprovalHash) -and $ActualHash -ine $ApprovalHash) {
+    [CmdletBinding()]
+    [OutputType([void])]
+    param([string]$ActualHash)
+    if ($ActualHash -ine $ApprovalHash) {
         throw 'Approval is absent or stale. Preview again and approve the exact destination and contents.'
     }
 }
 
 function Get-WorkflowIssueMatch {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
     param([string]$SearchText)
     $words = ($SearchText -replace '[^\p{L}\p{Nd} -]', ' ').Trim()
     if ([string]::IsNullOrWhiteSpace($words)) { throw 'Enter words to search for related issues.' }
@@ -168,6 +238,8 @@ function Get-WorkflowIssueMatch {
 }
 
 function Get-ExactWorkflowIssue {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
     param([string]$IssueTitle, [string]$IssueBody)
     $recent = Invoke-WorkflowApi -Endpoint 'issues?state=all&sort=created&direction=desc&per_page=100'
     foreach ($entry in $recent) {
@@ -179,6 +251,8 @@ function Get-ExactWorkflowIssue {
 }
 
 function Get-ReleaseMetadataPlan {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
     param(
         [object]$Snapshot,
         [string]$Version,
@@ -291,16 +365,23 @@ if ($Action -eq 'PrepareRelease') {
     }
     $metadata = Get-ReleaseMetadataPlan @metadataArgs -Snapshot $snapshot
     if ($Preview) { $metadata.Review; return }
-    Confirm-WorkflowDraft -ActualHash $metadata.Review.ApprovalHash -Required
+    Confirm-WorkflowDraft -ActualHash $metadata.Review.ApprovalHash
     if ($PSCmdlet.ShouldProcess($snapshot.Branch, "Apply reviewed release metadata for v$Version")) {
         $current = Get-ReleaseMetadataPlan @metadataArgs -Snapshot (Get-WorkflowSnapshot)
-        Confirm-WorkflowDraft -ActualHash $current.Review.ApprovalHash -Required
+        Confirm-WorkflowDraft -ActualHash $current.Review.ApprovalHash
         $encoding = [System.Text.UTF8Encoding]::new($false)
-        [System.IO.File]::WriteAllText($current.ManifestPath, $current.ManifestNew, $encoding)
-        try { [System.IO.File]::WriteAllText($current.ChangePath, $current.ChangeNew, $encoding) }
+        $restoreFiles = [System.Collections.Generic.List[hashtable]]::new()
+        try {
+            $restoreFiles.Add(@{ Path = $current.ManifestPath; Text = $current.Manifest })
+            [System.IO.File]::WriteAllText($current.ManifestPath, $current.ManifestNew, $encoding)
+            $restoreFiles.Add(@{ Path = $current.ChangePath; Text = $current.Change })
+            [System.IO.File]::WriteAllText($current.ChangePath, $current.ChangeNew, $encoding)
+        }
         catch {
-            [System.IO.File]::WriteAllText($current.ManifestPath, $current.Manifest, $encoding)
-            [System.IO.File]::WriteAllText($current.ChangePath, $current.Change, $encoding)
+            foreach ($file in $restoreFiles) {
+                try { [System.IO.File]::WriteAllText($file.Path, $file.Text, $encoding) }
+                catch { Write-Warning -Message "Could not restore '$($file.Path)'. Review the Git diff before retrying." -WarningAction Continue }
+            }
             throw
         }
         $current.Review
@@ -355,7 +436,7 @@ if ($Action -eq 'OpenIssue') {
         ApprovalHash = Get-WorkflowApprovalHash -Value @('OpenIssue', $Repository, $issueTitle, $issueBody, 'enhancement')
     }
     if ($Preview) { $previewItem; return }
-    Confirm-WorkflowDraft -ActualHash $previewItem.ApprovalHash -Required
+    Confirm-WorkflowDraft -ActualHash $previewItem.ApprovalHash
     if ($PSCmdlet.ShouldProcess($Repository, "Post reviewed feature issue '$issueTitle'")) {
         $existing = @(Get-ExactWorkflowIssue -IssueTitle $issueTitle -IssueBody $issueBody)
         if ($existing.Count -gt 1) { throw 'Multiple exact issues found. Select one in GitHub.' }
@@ -414,7 +495,7 @@ if ($Action -eq 'OpenDraftPR') {
         $related = "$IssueRelation #$IssueNumber"
     }
     $body = $template.Replace("`nCloses #`n", "`n$related`n").Replace($summaryLine, $summary)
-    $baseHead = if ($Preview -or $ApprovalHash) { Get-RemoteBranchSha -BranchName $Base } else { '' }
+    $baseHead = Get-RemoteBranchSha -BranchName $Base
     $previewItem = [PSCustomObject]@{
         Action = 'PullRequestPreview'; Repository = $Repository; Head = $ExpectedHead
         Branch = $snapshot.Branch; Base = $Base; BaseHead = $baseHead; Draft = $true; Title = $Title; Body = $body
@@ -424,7 +505,7 @@ if ($Action -eq 'OpenDraftPR') {
     Confirm-WorkflowDraft -ActualHash $previewItem.ApprovalHash
     if ($PSCmdlet.ShouldProcess("$Repository/$($snapshot.Branch)", "Create draft PR into $Base")) {
         if ((Get-RemoteBranchSha -BranchName $snapshot.Branch) -cne $ExpectedHead) { throw 'Remote branch moved before creation.' }
-        if ($ApprovalHash -and (Get-RemoteBranchSha -BranchName $Base) -cne $baseHead) { throw 'Remote base moved before creation.' }
+        if ((Get-RemoteBranchSha -BranchName $Base) -cne $baseHead) { throw 'Remote base moved before creation.' }
         try {
             $pr = Invoke-WorkflowApi -Endpoint 'pulls' -Payload @{
                 head = $snapshot.Branch; base = $Base; title = $Title; body = $body; draft = $true

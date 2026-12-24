@@ -30,13 +30,13 @@ Pinned tool versions and coverage targets live in `PSAwake.BuildSettings.psd1` (
    *(Do not combine `-Format` with `-CheckFormat`, or combine `-SkipStatic` with `-Format`/`-CheckFormat`/`-FixEncoding`. Wrap multi-minute runs in `iawake` per the `keep-alive` skill when appropriate.)*
 2. **Dual-engine check:** Validate on both `powershell.exe` (5.1) and `pwsh.exe` (7+) when modifying module, test, or installer code.
 3. **Staged formatting & docs checks before commit:**
-   - Optional Git hook: `git config core.hooksPath .githooks` (invokes `tools\Test-StagedFormatting.ps1` read-only against the Git index).
-   - Run `pwsh -NoProfile -File .\tools\Test-StagedFormatting.ps1` when PowerShell targets in `PSAwake.BuildSettings.psd1` are staged.
-   - Run `python tools/check_docs_links.py` and verify UTF-8 (no BOM) + LF on any `.md` files outside `Invoke-Build.ps1 -FixEncoding`'s explicit target list (including `.agents/**/*.md`).
+   - Optional Git hook: `git config core.hooksPath .githooks` (invokes `tools\Test-PSAwakeStagedFormatting.ps1` read-only against the Git index).
+   - Run `pwsh -NoProfile -File .\tools\Test-PSAwakeStagedFormatting.ps1` when PowerShell targets in `PSAwake.BuildSettings.psd1` are staged.
+   - Run `python tools/psawake_check_docs_links.py` and verify UTF-8 (no BOM) + LF on any `.md` files outside `Invoke-Build.ps1 -FixEncoding`'s explicit target list (including `.agents/**/*.md`).
 
 ## 3. Packaging & Release Readiness (`release-process.md`)
 
-- **Installer smoke & acceptance:** Preview `.\dist\Install-PSAwake.ps1 -AddPromptBadge -WhatIf`; when changing `Build-PSAwakeInstaller.ps1` or installer logic, also run `tools\PSAwake.Release.Tests.ps1` via Pester.
+- **Installer smoke & acceptance:** Preview `.\dist\Install-PSAwake.ps1 -AddPromptBadge -WhatIf`; when changing `Build-PSAwakeInstaller.ps1` or installer logic, also run the [installer acceptance container](../../../docs/governance/repository-tools.md#run-installer-acceptance-locally).
 - **Cutting a release:** Use [cut-release](../cut-release/SKILL.md) for interactive SemVer triage, version/changelog/`SECURITY.md` boilerplate updates, commit message generation, PR template population, and rehearsal/tag handoff:
   1. Update `ModuleVersion` and `PrivateData.PSData.ReleaseNotes` in `PSAwake.psd1`.
   2. Move `## [Unreleased]` items in `CHANGELOG.md` under `## [X.Y.Z] - YYYY-MM-DD` (stable tag builds reject `TBD` or empty sections) and update bottom comparison links.

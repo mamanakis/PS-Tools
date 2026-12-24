@@ -5,9 +5,24 @@
 .DESCRIPTION
     Collects draft prose or uses safe defaults and asks at each write checkpoint.
     Does not start a model, change GitHub settings, merge, push tags, or publish.
+    Invoke through the parent script from the checkout root with Git and gh.
+.PARAMETER Repository
+    Optional GitHub.com OWNER/REPO; must match the push URL of Remote when supplied.
+.PARAMETER Remote
+    Named push remote, origin by default.
+.PARAMETER Base
+    Draft PR base: main (default) or master.
+.PARAMETER Phase
+    Feature (default), ReleasePrep, or Rehearsal.
+.EXAMPLE
+    .\tools\Invoke-PSAwakeWorkflow.ps1 -Action Guide -GuidePhase ReleasePrep
+.LINK
+    docs/governance/contributor-workflow.md
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
+    [AllowEmptyString()]
+    [ValidatePattern('^(?:[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+)?$')]
     [string]$Repository,
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_.-]*$')]
     [string]$Remote = 'origin',
@@ -19,19 +34,23 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-Set-Variable -Name PSNativeCommandUseErrorActionPreference -Value $false -Scope Local
+Set-Variable -Name PSNativeCommandUseErrorActionPreference -Value $false -Scope Local -WhatIf:$false
 $tool = Join-Path -Path $PSScriptRoot -ChildPath 'Invoke-PSAwakeWorkflow.ps1'
 
 function Show-GuideText {
+    [CmdletBinding()]
+    [OutputType([void])]
     param([string]$Text)
     # Do not interpret terminal control characters from commits or remote text.
     Write-Information -MessageData ($Text -replace '[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', '') -InformationAction Continue
 }
 
 function Read-GuideText {
+    [CmdletBinding()]
+    [OutputType([string])]
     param([string]$Prompt, [string]$Default)
     if ($Default) { Show-GuideText -Text "Suggested: $Default" }
-    $reply = (Read-Host -Prompt $Prompt).Trim()
+    $reply = ([string](Read-Host -Prompt $Prompt)).Trim()
     if ($reply -eq '/stop') { throw 'Guide stopped by the user.' }
     if (-not $reply) { $reply = $Default }
     if ([string]::IsNullOrWhiteSpace($reply)) { throw 'No text entered. Nothing was approved.' }
@@ -40,6 +59,7 @@ function Read-GuideText {
 
 function New-GuideDraftFile {
     [CmdletBinding(SupportsShouldProcess)]
+    [OutputType([string])]
     param([string]$Text)
     $file = Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath ('psawake-guide-{0}.txt' -f [guid]::NewGuid())
     if ($PSCmdlet.ShouldProcess($file, 'Save private draft text temporarily')) {
@@ -49,6 +69,8 @@ function New-GuideDraftFile {
 }
 
 function Get-GuideGit {
+    [CmdletBinding()]
+    [OutputType([string])]
     param([string[]]$ArgumentList)
     $lines = & git --no-optional-locks @ArgumentList
     if ($LASTEXITCODE -ne 0) { throw "Git '$($ArgumentList[0])' did not complete. Inspect Git before continuing." }
@@ -210,7 +232,7 @@ if ($validation -eq 'run') {
     $build = Join-Path -Path $PSScriptRoot -ChildPath '../Invoke-Build.ps1'
     $gate = & $build -CheckFormat -Coverage -PassThru
     if (-not $gate.Succeeded) { throw 'Local gates did not report success.' }
-    & python -B tools/check_docs_links.py
+    & python -B tools/psawake_check_docs_links.py
     if ($LASTEXITCODE -ne 0) { throw 'The tracked Markdown link check did not pass.' }
 }
 elseif ($validation -ne 'validated') { throw 'Local gates not confirmed. No push or PR was attempted.' }

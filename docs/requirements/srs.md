@@ -211,13 +211,20 @@ PS-Tools/
 │   │   └── troubleshooting.md
 │   └── governance/
 │       ├── coding-standards.md
-│       └── release-process.md
+│       ├── contributor-workflow.md
+│       ├── release-process.md
+│       └── repository-tools.md
 ├── en-US/
 │   └── about_PSAwake.help.txt
 ├── tools/
-│   ├── check_docs_links.py
-│   ├── PSAwake.Release.Tests.ps1
-│   └── Test-StagedFormatting.ps1
+│   ├── Invoke-PSAwakeWorkflow.ps1
+│   ├── Invoke-PSAwakeWorkflowGuide.ps1
+│   ├── PSAwake.Installer.Tests.ps1
+│   ├── Test-PSAwakeStagedFormatting.ps1
+│   ├── psawake_check_docs_links.py
+│   ├── psawake_check_workflows.py
+│   ├── psawake_ci_evidence.py
+│   └── test_psawake_tools.py
 ├── AGENTS.md
 ├── PACKAGE-README.md
 ├── Install-PSAwakeVerified.ps1

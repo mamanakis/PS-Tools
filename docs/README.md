@@ -33,6 +33,8 @@ Welcome to the **PSAwake** engineering, operations, and governance documentation
   - [Troubleshooting](operations/troubleshooting.md) — GPO lock screens, hardware sleep triggers, `powercfg /requests`, DST spring-forward errors, and detached launchers.
 - **Governance (`docs/governance/`)**
   - [Coding Standards](governance/coding-standards.md) — Engine compatibility, file encodings, formatting, 46 PSScriptAnalyzer rules, and stream/error discipline.
+  - [Repository Tools](governance/repository-tools.md) — How to run the staged checks, contributor helpers, and CI/release tooling.
+  - [Contributor Workflow](governance/contributor-workflow.md) — Manual and guided contribution paths and CI evidence.
   - [Release Process](governance/release-process.md) — SemVer versioning, Keep a Changelog conventions, local `Invoke-Build.ps1` gates, and `release.yml` publishing.
 
 ---

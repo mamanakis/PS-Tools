@@ -1,4 +1,12 @@
-"""Match and record fresh PSAwake CI Pester evidence; no gh CLI required."""
+"""Probe or record optional Pester evidence inside the Windows Actions matrix.
+
+CI invokes ``python tools/psawake_ci_evidence.py {probe,record} {pwsh7,winps51}``
+with the Actions checkout, runner metadata and output paths. Record also needs
+EVIDENCE_ARTIFACT and COVERAGE_PERCENT from this job. Probe can write reuse=true
+only for a verified match on a main push with reuse enabled. Missing/malformed
+inputs or unavailable evidence leave the real Pester gate enabled. For local
+verification, run the offline fixtures instead of invoking these Actions commands.
+"""
 
 import argparse
 import hashlib
@@ -78,6 +86,7 @@ class GitHub:
 
 
 def decode_receipt(data, digest):
+    """Read a size-limited receipt whose archive digest and layout match."""
     if len(data) > LIMIT or digest != 'sha256:' + hashlib.sha256(data).hexdigest():
         raise ValueError('Artifact archive size or digest mismatch.')
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -89,8 +98,9 @@ def decode_receipt(data, digest):
 
 
 def fingerprint(leg):
-    tree = subprocess.check_output(['git', 'rev-parse', 'HEAD^{tree}'], text=True).strip()
-    commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+    """Identify the checked-out tree and its matrix toolchain."""
+    tree = subprocess.check_output(['git', 'rev-parse', 'HEAD^{tree}'], text=True, timeout=10).strip()
+    commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True, timeout=10).strip()
     if not SHA.fullmatch(tree) or not SHA.fullmatch(commit) or commit != os.environ['GITHUB_SHA']:
         raise ValueError('Checkout does not match the workflow event.')
     command = (
@@ -110,11 +120,13 @@ def fingerprint(leg):
 
 
 def artifact_name(identity):
+    """Return the deterministic artifact key for a toolchain/tree identity."""
     payload = json.dumps(identity, sort_keys=True, separators=(',', ':')).encode('ascii')
     return 'psawake-pester-evidence-' + hashlib.sha256(payload).hexdigest()
 
 
 def trusted_run(run, repository_id, trusted):
+    """Require a successful same-repository PR run from a trusted producer."""
     return (
         run.get('status') == 'completed' and run.get('conclusion') == 'success'
         and run.get('event') == 'pull_request' and run.get('path', '').split('@')[0] == WORKFLOW
@@ -130,6 +142,7 @@ def trusted_run(run, repository_id, trusted):
 
 
 def find_evidence(api, identity, repository_id, trusted, current_run):
+    """Return a verified run, attempt, job and coverage, or None on a miss."""
     name = artifact_name(identity)
     query = urlencode({'name': name, 'per_page': 10})
     artifacts = api.get('/actions/artifacts?' + query)['artifacts']
@@ -174,11 +187,13 @@ def find_evidence(api, identity, repository_id, trusted, current_run):
 
 
 def actions_line(env_key, line):
+    """Append metadata to an Actions output or summary file."""
     with Path(os.environ[env_key]).open('a', encoding='utf-8', newline='\n') as stream:
         print(line, file=stream)
 
 
 def probe(leg):
+    """Emit the artifact key and, only when authorized by policy, reuse=true."""
     identity, commit = fingerprint(leg)
     actions_line('GITHUB_OUTPUT', f'artifact={artifact_name(identity)}')
     actions_line('GITHUB_OUTPUT', f'tree={identity["tree"]}')
@@ -207,11 +222,11 @@ def probe(leg):
 
 
 def record(leg):
+    """Record this job's successful Pester output for a future probe."""
     identity, commit = fingerprint(leg)
     if artifact_name(identity) != os.environ['EVIDENCE_ARTIFACT']:
         raise ValueError('Test identity changed since the pre-test probe.')
-    path = Path(os.environ['RUNNER_TEMP']) / 'psawake-pester-coverage.txt'
-    coverage = float(path.read_text(encoding='ascii'))
+    coverage = float(os.environ['COVERAGE_PERCENT'])
     if not identity['min_coverage'] <= coverage <= 100:
         raise ValueError('Invalid coverage reported by the test gate.')
     data = dict(identity=identity, tested_commit=commit, fresh=True, coverage_percent=coverage,
@@ -221,11 +236,12 @@ def record(leg):
     actions_line('GITHUB_OUTPUT', 'ready=true')
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(argv=None):
+    """Run an optional evidence action without failing the actual test gate."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('action', choices=['probe', 'record'])
     parser.add_argument('leg', choices=LEGS)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
         (probe if args.action == 'probe' else record)(args.leg)
     except Exception as error:  # Optional evidence must never disrupt a real test gate.

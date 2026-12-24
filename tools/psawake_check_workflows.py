@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Validate GitHub Actions workflow expressions for unrecognized named-values."""
+"""Check common GitHub Actions expression context names (not full YAML or Actions lint).
+
+Run ``python tools/psawake_check_workflows.py [PATH ...]``. With no paths, scan
+.github/workflows/*.yml and *.yaml in this checkout. The default is read-only.
+Use ``--fix`` to rewrite close context-name typos, then review the diff.
+Exit status: 0 on pass, 1 for findings/read failure, 2 for invalid arguments.
+"""
 
 import argparse
 import difflib
@@ -22,7 +28,8 @@ VALID_CONTEXTS = (
     'inputs',
 )
 LITERALS = frozenset({'true', 'false', 'null'})
-IDENT_RE = re.compile(r'[A-Za-z_][A-Za-z0-9_-]*')
+TOKEN_RE = re.compile(r'(?P<number>0[xX][0-9A-Fa-f]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)'
+                      r'|(?P<identifier>[A-Za-z_][A-Za-z0-9_-]*)')
 KEY_RE = re.compile(r'^([A-Za-z0-9_.-]+)\s*:(?:\s+(.*))?$')
 IF_LINE_RE = re.compile(r'^(?:\s*-\s*|\s*)if\s*:\s*(.*)$')
 BLOCK_SCALAR_RE = re.compile(r'^[|>][+-]?\d*(?:\s+#.*)?$')
@@ -90,8 +97,9 @@ def _context_for_stack(stack):
 
 
 def build_line_contexts(text):
-    """Map 1-based line numbers to (location_label, allowed_contexts)."""
+    """Map line numbers to contexts and identify full-line YAML comments."""
     line_contexts = {}
+    comment_lines = set()
     stack = []
     block_indent = None
 
@@ -106,6 +114,8 @@ def build_line_contexts(text):
             block_indent = None
 
         if not stripped or stripped.startswith('#'):
+            if stripped.startswith('#'):
+                comment_lines.add(line_no)
             line_contexts[line_no] = ('workflow', ALL_CONTEXTS)
             continue
 
@@ -129,7 +139,7 @@ def build_line_contexts(text):
                     val = (match.group(2) or '').strip()
                     stack.append((rest_indent, key))
                     if BLOCK_SCALAR_RE.match(val):
-                        block_indent = indent
+                        block_indent = rest_indent
             line_contexts[line_no] = _context_for_stack(stack)
             continue
 
@@ -145,11 +155,11 @@ def build_line_contexts(text):
 
         line_contexts[line_no] = _context_for_stack(stack)
 
-    return line_contexts
+    return line_contexts, comment_lines
 
 
 def iter_expressions(text):
-    """Yield (expr_start, expr_end, masked_expr) for each ${{ ... }} span."""
+    """Yield expression spans; use None for an unterminated explicit expression."""
     pos = 0
     length = len(text)
     while pos < length:
@@ -179,6 +189,13 @@ def iter_expressions(text):
                 i += 1
                 continue
 
+            if text.startswith('${{', i):
+                # Report the incomplete span and resume at the next opener.
+                yield start + 3, i, None
+                closed = True
+                pos = i
+                break
+
             if ch == '}' and i + 1 < length and text[i + 1] == '}':
                 closed = True
                 yield start + 3, i, ''.join(chars)
@@ -189,6 +206,7 @@ def iter_expressions(text):
             i += 1
 
         if not closed:
+            yield start + 3, length, None
             break
 
 
@@ -242,14 +260,28 @@ def iter_implicit_if_expressions(text, line_contexts):
 def find_issues(text):
     """Return a list of dicts describing unrecognized named-values in text."""
     issues = []
-    line_contexts = build_line_contexts(text)
+    line_contexts, comments = build_line_contexts(text)
+    # Mask full-line YAML comments without moving source offsets. Shell block
+    # content is not a YAML comment and can still contain Actions substitutions.
+    expression_text = ''.join(
+        re.sub(r'[^\r\n]', ' ', raw) if line in comments else raw
+        for line, raw in enumerate(text.splitlines(keepends=True), 1)
+    )
     spans = sorted(
-        list(iter_expressions(text)) + list(iter_implicit_if_expressions(text, line_contexts)),
+        list(iter_expressions(expression_text)) + list(iter_implicit_if_expressions(text, line_contexts)),
         key=lambda item: item[0],
     )
     for expr_start, _expr_end, masked in spans:
-        for match in IDENT_RE.finditer(masked):
-            ident = match.group(0)
+        origin_line = text.count('\n', 0, expr_start) + 1
+        location, allowed = line_contexts.get(origin_line, ('workflow', ALL_CONTEXTS))
+        if masked is None:
+            issues.append({'line': origin_line, 'message': 'unterminated Actions expression',
+                           'suggestion': None})
+            continue
+        for match in TOKEN_RE.finditer(masked):
+            ident = match['identifier']
+            if ident is None:
+                continue
             ident_lower = ident.lower()
             if ident_lower in LITERALS:
                 continue
@@ -265,7 +297,6 @@ def find_issues(text):
             abs_start = expr_start + match.start()
             abs_end = expr_start + match.end()
             line = text.count('\n', 0, abs_start) + 1
-            location, allowed = line_contexts.get(line, ('workflow', ALL_CONTEXTS))
 
             if ident_lower in allowed:
                 continue
@@ -318,7 +349,8 @@ def collect_workflows(paths):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='Check GitHub Actions workflow expressions.')
+    """Check requested workflows and return the aggregate status."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('paths', nargs='*', help='Workflow YAML files to check.')
     parser.add_argument('--fix', action='store_true', help='Auto-fix close named-value typos.')
     args = parser.parse_args(argv)
@@ -330,17 +362,25 @@ def main(argv=None):
 
     remaining_issues = 0
     for wf in workflows:
-        text = wf.read_text(encoding='utf-8')
-        issues = find_issues(text)
-        if args.fix and issues:
-            updated, fixed_count = apply_fixes(text, issues)
-            if fixed_count > 0:
-                wf.write_text(updated, encoding='utf-8', newline='\n')
-                print(f'Fixed {fixed_count} issue(s) in {wf}')
-                issues = find_issues(updated)
+        try:
+            text = wf.read_text(encoding='utf-8-sig')
+            issues = find_issues(text)
+            if args.fix and issues and not any('message' in issue for issue in issues):
+                updated, fixed_count = apply_fixes(text, issues)
+                if fixed_count:
+                    wf.write_text(updated, encoding='utf-8', newline='\n')
+                    print(f'Fixed {fixed_count} issue(s) in {wf}')
+                    issues = find_issues(updated)
+        except (OSError, UnicodeError) as error:
+            remaining_issues += 1
+            print(f'{wf}: {error}', file=sys.stderr)
+            continue
 
         for issue in issues:
             remaining_issues += 1
+            if 'message' in issue:
+                print(f"{wf}:{issue['line']}: {issue['message']}", file=sys.stderr)
+                continue
             if issue.get('allowed') is not None:
                 allowed_list = ', '.join(issue['allowed']) if issue['allowed'] else 'none'
                 detail = f" not available in '{issue['location']}' (allowed: {allowed_list})"

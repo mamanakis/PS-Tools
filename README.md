@@ -143,6 +143,8 @@ Run all four validation gates locally (Manifest/XML schema, `PSScriptAnalyzer`, 
 .\Invoke-Build.ps1 -Coverage -ShowMissed
 ```
 
+See [Repository Tools](docs/governance/repository-tools.md) for the optional Git hook, offline tool tests, workflow helper, and release acceptance commands.
+
 ### AI Agent Bootstrapping & Skills Export
 
 Generate `AGENTS.md`, `CLAUDE.md`, and `.agents/skills/keep-alive/SKILL.md` in any workspace so AI coding assistants can bootstrap PSAwake rules and keep-alive workflows:

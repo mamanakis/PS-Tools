@@ -1783,7 +1783,7 @@ Describe '17. Staged formatting is non-mutating' {
         Copy-Item -LiteralPath $settings -Destination $repo
         [System.IO.File]::WriteAllText($policy, "@{ AnalyzerVersion = '$($rootPolicy.AnalyzerVersion)'; Targets = @('fixture.ps1') }")
         $fixture = Join-Path -Path $repo -ChildPath 'fixture.ps1'
-        $checker = Join-Path -Path $PSScriptRoot -ChildPath 'tools/Test-StagedFormatting.ps1'
+        $checker = Join-Path -Path $PSScriptRoot -ChildPath 'tools/Test-PSAwakeStagedFormatting.ps1'
         $indexPath = Join-Path -Path $repo -ChildPath '.git/index'
         # Use multiline indentation drift, which is covered by the shared formatter rules.
         $clean = "if (`$true) {`n    Write-Output 'fixture'`n}"

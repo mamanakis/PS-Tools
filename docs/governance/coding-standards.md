@@ -25,6 +25,7 @@ Enforced by `.editorconfig`, `.gitattributes`, and `Invoke-Build.ps1 -FixEncodin
 |---|---|---|---|
 | `*.ps1`, `*.psm1`, `*.psd1` | UTF-8 (no BOM) | CRLF (`\r\n`) | 4 spaces |
 | `*.ps1xml` | UTF-8 (no BOM) | CRLF (`\r\n`) | 2 spaces |
+| `*.py` | UTF-8 (no BOM) | LF (`\n`) | 4 spaces |
 | `*.yml`, `*.yaml` | UTF-8 (no BOM) | LF (`\n`) | 2 spaces |
 | `*.md` (root, `docs/**`, `.github/**`), `en-US/*.help.txt`, `LICENSE`, `.editorconfig`, `.gitattributes`, `.gitignore`, `.githooks/*` | UTF-8 (no BOM) | LF (`\n`) | 4 spaces (or natural prose; ~80-col wrap in `.help.txt`) |
 | Installed module files written by `Install-PSAwake.ps1` | **UTF-8 with BOM** (`EF BB BF`) | CRLF (`\r\n`) | 4 spaces / 2 spaces |
@@ -38,7 +39,7 @@ Enforced by `.editorconfig`, `.gitattributes`, and `Invoke-Build.ps1 -FixEncodin
 - **Formatter:** `Invoke-Formatter -ScriptDefinition ... -Settings .\PSScriptAnalyzerSettings.psd1`
 - **Indentation:** 4 spaces (`Kind = 'space'`, `IndentationSize = 4`, `PipelineIndentation = 'IncreaseIndentationForFirstPipeline'`).
 - **Whitespace:** Trim all trailing whitespace; end every file with a single final newline.
-- **Pre-Commit Hook (`.githooks/pre-commit`):** Checks staged PowerShell files and both settings files from the Git index. It never writes the worktree or stages changes. Use `Invoke-Build.ps1 -Format` separately, then review and stage the intended hunks.
+- **Pre-Commit Hook (`.githooks/pre-commit`):** Checks staged PowerShell files using both settings files from the Git index, and staged workflow YAML using the checkout's Python checker. It never writes the worktree or stages changes. Use `Invoke-Build.ps1 -Format` separately, then review and stage the intended hunks.
 - **Shared format and lint gates:** PR CI and releases call `Invoke-Build.ps1 -CheckFormat`. [`PSAwake.BuildSettings.psd1`](../../PSAwake.BuildSettings.psd1) defines the file targets, tool pins, and coverage floor. `PSScriptAnalyzerSettings.psd1` defines the analysis rules.
 
 ---
@@ -133,6 +134,19 @@ CI and `Invoke-Build.ps1` fail on any `Error` or `Warning` finding across **46 e
   - All `ScriptProperty` and `ScriptBlock` formatters MUST use `[System.Globalization.CultureInfo]::InvariantCulture` for numeric/duration formatting.
 
 ---
+
+## 7. Repository Tool Conventions
+
+- Name executable PowerShell tools `Verb-PSAwakeNoun.ps1`, using approved verbs.
+  Name Pester containers `PSAwake.<Scope>.Tests.ps1`. Keep PowerShell tools in
+  the shared analyzer/formatter target list.
+- Name Python tools `psawake_<purpose>.py` and test files `test_psawake_*.py`.
+  Use Python 3.10+, four spaces, `snake_case`, standard-library dependencies, a
+  module docstring, and `--help` on command-line checkers. Keep checker verdicts
+  deterministic and report failures with file/line information when available.
+- Document script parameters and examples in PowerShell comment-based help, and
+  keep the [Repository Tools](repository-tools.md) index current. Update internal
+  callers and add offline regression coverage when tool contracts change.
 
 ## Related Documents
 

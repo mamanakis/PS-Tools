@@ -1,4 +1,9 @@
-"""Offline CI evidence and optional workflow helper contract tests."""
+"""Offline tests for PSAwake contributor tooling.
+
+Run ``python -B -m unittest discover -s tools`` from the checkout root.
+Python-only cases use temporary fixtures and no network. Windows additionally
+runs the PowerShell integration cases on both installed PowerShell editions.
+"""
 
 import copy
 import hashlib
@@ -15,7 +20,8 @@ import unittest
 from unittest.mock import Mock, patch
 import zipfile
 
-import check_workflows as cw
+import psawake_check_docs_links as links
+import psawake_check_workflows as cw
 import psawake_ci_evidence as ev
 
 
@@ -121,6 +127,111 @@ class EvidenceTests(unittest.TestCase):
             os.environ['GITHUB_EVENT_NAME'] = 'workflow_dispatch'
             ev.probe('pwsh7')
             find.assert_not_called()
+
+
+    def test_record_requires_this_steps_coverage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # A stale receipt and coverage file are not evidence of a fresh Pester run.
+            receipt = root / 'test-evidence.json'
+            receipt.write_text('stale', encoding='ascii')
+            (root / 'psawake-pester-coverage.txt').write_text('99', encoding='ascii')
+            env = dict(EVIDENCE_ARTIFACT=self.artifact['name'], RUNNER_TEMP=tmp,
+                       GITHUB_RUN_ID='99', GITHUB_RUN_ATTEMPT='2')
+            with (patch.dict(os.environ, env, clear=True),
+                  patch.object(ev, 'fingerprint', return_value=(self.identity, self.tested)),
+                  patch.object(ev, 'actions_line') as output):
+                with self.assertRaises(KeyError):
+                    ev.record('pwsh7')
+                self.assertEqual(receipt.read_text(encoding='ascii'), 'stale')
+                output.assert_not_called()
+                os.environ['COVERAGE_PERCENT'] = 'NaN'
+                with self.assertRaises(ValueError):
+                    ev.record('pwsh7')
+                output.assert_not_called()
+                os.environ['COVERAGE_PERCENT'] = '87.4'
+                ev.record('pwsh7')
+                output.assert_called_once_with('GITHUB_OUTPUT', 'ready=true')
+                self.assertEqual(json.loads(receipt.read_text(encoding='utf-8'))['coverage_percent'], 87.4)
+
+
+class DocsLinkTests(unittest.TestCase):
+    def test_package_links_use_real_targets_and_anchors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'guide.md').write_text('# Heading # with closing marks ###\n# Heading # with closing marks\n',
+                                          encoding='utf-8')
+            (root / 'README.md').write_text(
+                '[heading](guide.md#heading--with-closing-marks)\n'
+                '[duplicate](guide.md#heading--with-closing-marks-1)\n'
+                '```md\n```not-a-closing-fence\n[example](not-real.md)\n```\n'
+                '[missing](guide.md#missing)\n[wrong case](Guide.md)\n',
+                encoding='utf-8',
+            )
+            self.assertEqual(links.check(root, package=True), [
+                'README.md:7: missing heading guide.md#missing',
+                'README.md:8: missing local target Guide.md',
+            ])
+
+    def test_missing_or_undecodable_markdown_is_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'bad.md').write_bytes(b'\xff')
+            with patch.object(links.subprocess, 'check_output', return_value=b'gone.md\0bad.md\0'):
+                errors = links.check(root)
+            self.assertEqual(len(errors), 2)
+            self.assertTrue(errors[0].startswith('bad.md: cannot read Markdown'))
+            self.assertTrue(errors[1].startswith('gone.md: cannot read Markdown'))
+
+
+@unittest.skipUnless(os.name == 'nt', 'Runs in the Windows CI lint job.')
+class StagedWorkflowTests(unittest.TestCase):
+    def test_yaml_paths_and_partial_staging_on_both_engines(self):
+        tools_source = Path(__file__).resolve().parent
+        for engine in ('pwsh', 'powershell'):
+            with self.subTest(engine=engine), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                tools = root / 'tools'
+                tools.mkdir()
+                checker = tools_source / 'Test-PSAwakeStagedFormatting.ps1'
+                shutil.copyfile(Path(cw.__file__), tools / Path(cw.__file__).name)
+                (root / 'PSAwake.BuildSettings.psd1').write_text('@{ Targets = @() }', encoding='ascii')
+                wf_dir = root / '.github' / 'workflows'
+                wf_dir.mkdir(parents=True)
+
+                def git(*args):
+                    return subprocess.check_output(['git', *args], cwd=root)
+
+                shell = shutil.which(engine)
+                self.assertIsNotNone(shell)
+                env = dict(os.environ, PATH=str(Path(sys.executable).parent) + os.pathsep + os.environ['PATH'])
+
+                def run_checker():
+                    return subprocess.run(
+                        [shell, '-NoProfile', '-NonInteractive', '-File', str(checker), '-RepositoryPath', str(root)],
+                        cwd=root, env=env, capture_output=True, timeout=30,
+                    )
+
+                git('init', '-q')
+                valid = b'jobs:\n  build:\n    env:\n      TAG: ${{ matrix.tag }}\n'
+                invalid = valid.replace(b'matrix', b'marix')
+                workflow = wf_dir / 'build.yml'
+                workflow.write_bytes(valid)
+                git('-c', 'core.autocrlf=false', 'add', '--', '.')
+                workflow.write_bytes(invalid)
+                result = run_checker()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(workflow.read_bytes(), invalid)
+                renamed = workflow.with_suffix('.yaml')
+                git('mv', '.github/workflows/build.yml', '.github/workflows/build.yaml')
+                git('-c', 'core.autocrlf=false', 'add', '--', '.github/workflows/build.yaml')
+                renamed.write_bytes(valid)
+                index = (root / '.git' / 'index').read_bytes()
+                result = run_checker()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b'marix', result.stderr)
+                self.assertEqual(renamed.read_bytes(), valid)
+                self.assertEqual((root / '.git' / 'index').read_bytes(), index)
 
 
 @unittest.skipUnless(os.name == 'nt', 'Runs in the Windows CI lint job.')
@@ -289,6 +400,8 @@ else:
                 (root / 'summary.md').write_text('Explain guided issue to PR.', encoding='ascii')
                 pr = (f'-Action OpenDraftPR -Repository owner/repo -ExpectedHead {sha} -ExpectedBranch test-branch '
                       "-IssueNumber 33 -Title 'Guide workflow' -SummaryFile ../summary.md")
+                self.assertIn('stale', call(pr, False))
+                self.assertEqual(len(posts.read_text().splitlines()), 1)
                 draft = call(pr + ' -Preview')
                 self.assertIn('Refs #33', draft['Body'])
                 self.assertTrue(draft['Draft'])
@@ -365,6 +478,37 @@ jobs:
         self.assertEqual(issues[0]['name'], 'marix')
         self.assertEqual(issues[0]['line'], 4)
         self.assertEqual(issues[0]['suggestion'], 'matrix')
+
+    def test_comments_numeric_literals_and_step_block_boundaries(self):
+        workflow = """
+jobs:
+  test:
+    # YAML comment with ${{ not_a_context }}
+    steps:
+      - run: |
+          # Script line text includes ${{ marix.tag }}
+          echo value
+        shell: ${{ matrix.shell }}
+      - if: 1.2e+3 != 0xff
+        run: echo ok
+"""
+        issues = cw.find_issues(workflow)
+        self.assertEqual([(i['name'], i['location']) for i in issues], [
+            ('marix', 'steps.run'), ('matrix', 'steps.shell'),
+        ])
+
+    def test_reports_unterminated_expression_and_missing_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wf = root / 'broken.yml'
+            workflow = 'env:\n  REF: ${{ github.ref\n'
+            wf.write_text(workflow, encoding='utf-8')
+            self.assertEqual(cw.main(['--fix', str(wf), str(root / 'missing.yml')]), 1)
+            self.assertEqual(wf.read_text(encoding='utf-8'), workflow)
+            self.assertEqual(cw.find_issues(workflow)[0]['message'], 'unterminated Actions expression')
+            continued = cw.find_issues(workflow + '  NEXT: ${{ githbu.ref }}\n')
+            self.assertEqual(continued[0]['message'], 'unterminated Actions expression')
+            self.assertEqual(continued[1]['name'], 'githbu')
 
     def test_fix_rewrites_marix_to_matrix(self):
         with tempfile.TemporaryDirectory() as tmp:

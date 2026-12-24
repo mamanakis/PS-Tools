@@ -25,9 +25,9 @@ Verify that cmdlet names, aliases, parameters, default values, error IDs, versio
 
 1. **Validate tracked Markdown links and heading anchors:**
    ```cmd
-   python tools/check_docs_links.py
+   python tools/psawake_check_docs_links.py
    ```
-   `tools/check_docs_links.py` inspects `git ls-files`, so stage newly created `.md` files (`git add <file>`) before running it. For staged or extracted release ZIP directories, also run `python tools/check_docs_links.py --package-root <dir>`.
+   `tools/psawake_check_docs_links.py` inspects `git ls-files`, so stage newly created `.md` files (`git add <file>`) before running it. For staged or extracted release ZIP directories, also run `python tools/psawake_check_docs_links.py --package-root <dir>`.
 2. **Verify native `Get-Help` rendering** when help text or parameters changed:
    ```powershell
    Import-Module .\PSAwake.psd1 -Force
