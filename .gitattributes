@@ -17,3 +17,4 @@
 .editorconfig  text eol=lf
 .githooks/*    text eol=lf
 en-US/*.help.txt text eol=lf
+LICENSE        text eol=lf
