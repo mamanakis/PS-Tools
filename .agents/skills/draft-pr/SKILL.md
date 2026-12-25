@@ -34,7 +34,7 @@ Use the exact sections from `.github/pull_request_template.md`:
 - Include a brief PowerShell input/output example when CLI behavior or formatting changed.
 
 #### `## Related Issue`
-- Use `Closes #<issue-number>` when fully resolving an issue, `Refs #<issue-number>` for partial/related work, or `N/A` when no issue exists.
+- Evaluate the full branch diff (`git diff main...HEAD`) against any linked issue before drafting. Use `Closes #<issue-number>` or `Resolves #<issue-number>` when the PR fully resolves the issue (repeating the keyword for each issue, e.g., `Closes #13, Closes #14`), `Refs #<issue-number>` for partial/related work, or `N/A` when no issue exists (including release-prep PRs).
 
 #### `## Verification`
 - Name the requirement ID or changed behavior. Give a run/job link or local command, edition if applicable, and result. List untested scope explicitly; label reused results and link the original run.

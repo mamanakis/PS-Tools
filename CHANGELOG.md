@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Updated `tools/Invoke-PSAwakeWorkflow.ps1`, `tools/Invoke-PSAwakeWorkflowGuide.ps1`, and the contributor agent skills to evaluate linked issues against the branch diff, propose `Closes` or `Resolves` during draft PR preview when fully resolved, and support multiple `-IssueNumber` values.
+
 ## [2.5.1] - 2026-12-25
 
 ### Added

@@ -44,9 +44,9 @@
 .PARAMETER ReleaseNotes
     Single-line manifest summary, without version prefix, for PrepareRelease.
 .PARAMETER IssueNumber
-    Optional issue to reference from a draft PR.
+    Optional issue number(s) to reference or close from a draft PR.
 .PARAMETER IssueRelation
-    Refs (default) or Closes for the related issue.
+    Refs (default), Closes, or Resolves for the related issue(s).
 .PARAMETER Tag
     Candidate tag for a verification-only rehearsal, matching the committed manifest version.
 .EXAMPLE
@@ -97,9 +97,9 @@ param(
     [string]$ReleaseNotes,
 
     [ValidateRange(1, 2147483647)]
-    [int]$IssueNumber,
+    [int[]]$IssueNumber,
 
-    [ValidateSet('Refs', 'Closes')]
+    [ValidateSet('Refs', 'Closes', 'Resolves')]
     [string]$IssueRelation = 'Refs',
 
     [ValidatePattern('^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$')]
@@ -494,9 +494,15 @@ if ($Action -eq 'OpenDraftPR') {
     }
     $related = 'N/A'
     if ($IssueNumber) {
-        $issue = Invoke-WorkflowApi -Endpoint "issues/$IssueNumber"
-        if ($issue.PSObject.Properties['pull_request']) { throw 'The related number is a PR, not an issue.' }
-        $related = "$IssueRelation #$IssueNumber"
+        $seenIssues = [System.Collections.Generic.HashSet[int]]::new()
+        $relatedItems = [System.Collections.Generic.List[string]]::new()
+        foreach ($num in $IssueNumber) {
+            if (-not $seenIssues.Add($num)) { continue }
+            $issue = Invoke-WorkflowApi -Endpoint "issues/$num"
+            if ($issue.PSObject.Properties['pull_request']) { throw "The related number #$num is a PR, not an issue." }
+            $relatedItems.Add("$IssueRelation #$num")
+        }
+        $related = $relatedItems -join ', '
     }
     $body = $template.Replace("`nCloses #`n", "`n$related`n").Replace($summaryLine, $summary)
     $baseHead = Get-RemoteBranchSha -BranchName $Base
