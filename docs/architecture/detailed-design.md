@@ -45,7 +45,7 @@ flowchart TB
 
     subgraph Verification["Local and GitHub verification"]
         Local["Invoke-Build.ps1<br/>Validate, lint, test, and package"]
-        Tests["PSAwake.Tests.ps1<br/>Pester unit and integration tests"]
+        Tests["tests/powershell/PSAwake.Tests.ps1<br/>Pester unit and integration tests"]
         Rules["PSScriptAnalyzerSettings.psd1<br/>Lint and formatting rules"]
         Hook[".githooks/pre-commit<br/>Checks staged PowerShell and workflow YAML without writing"]
         Ci[".github/workflows/ci.yml"]
@@ -139,9 +139,9 @@ Each private seam was designed specifically to unlock deterministic Pester testi
 
 ---
 
-## 4. Pester Test Suite Allocation (`PSAwake.Tests.ps1`)
+## 4. Pester Test Suite Allocation
 
-[`PSAwake.Tests.ps1`](../../PSAwake.Tests.ps1) groups tests by numbered topics and includes a separate tagged-report fixture. See [Test Strategy](../verification/test-strategy.md) for coverage policy and the [Traceability Matrix](../verification/traceability-matrix.md) for requirement mappings.
+[`PSAwake.Tests.ps1`](../../tests/powershell/PSAwake.Tests.ps1) groups tests by numbered topics and includes a separate tagged-report fixture. See [Test Strategy](../verification/test-strategy.md) for coverage policy and the [Traceability Matrix](../verification/traceability-matrix.md) for requirement mappings.
 
 | Describe Block | Focus Area | Primary Functions / Files Verified |
 |---|---|---|

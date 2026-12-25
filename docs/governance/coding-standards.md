@@ -6,7 +6,7 @@ This document codifies the exact formatting, static analysis, encoding, error-ha
 
 ## 1. Engine Compatibility & Strictness
 
-- **Minimum Version:** Every script and module file MUST begin with `#Requires -Version 5.1` (or `#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }` for `PSAwake.Tests.ps1`).
+- **Minimum Version:** Every script and module file MUST begin with `#Requires -Version 5.1` (or `#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }` for the Pester suites).
 - **Strict Mode:** All executable scripts and modules MUST enable `Set-StrictMode -Version Latest`.
 - **Error Preference:** Build and orchestration scripts MUST set `$ErrorActionPreference = 'Stop'`. Module functions MUST avoid mutating the caller's global `$ErrorActionPreference`.
 - **Dual-Edition Parity (Desktop 5.1 + Core 7+):**

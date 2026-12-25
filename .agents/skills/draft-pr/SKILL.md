@@ -36,11 +36,14 @@ Use the exact sections from `.github/pull_request_template.md`:
 #### `## Related Issue`
 - Use `Closes #<issue-number>` when fully resolving an issue, `Refs #<issue-number>` for partial/related work, or `N/A` when no issue exists.
 
+#### `## Verification`
+- Name the requirement ID or changed behavior. Give a run/job link or local command, edition if applicable, and result. List untested scope explicitly; label reused results and link the original run.
+
 #### `## Checklist`
 Mark `[x]` **only** for gates and PowerShell editions actually executed and verified on the final diff:
 - `- [ ] Ran .\Invoke-Build.ps1 locally and all gates passed`
 - `- [ ] Tested on Windows PowerShell 5.1 and/or PowerShell 7+`
-- `- [ ] Added or updated Pester tests in PSAwake.Tests.ps1 (if applicable)`
+- `- [ ] Added or updated tests under `tests/` (if applicable)`
 - `- [ ] Updated documentation (docs/, README.md, en-US/about_PSAwake.help.txt, comment-based help) and CHANGELOG.md (if applicable)`
 
 ## Guardrails

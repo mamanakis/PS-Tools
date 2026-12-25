@@ -192,9 +192,9 @@ if ($FixEncoding) {
     $crlfFiles = Get-ChildItem -Path $repoRoot -File |
         Where-Object { $_.Extension -in @('.ps1', '.psm1', '.psd1', '.ps1xml') }
 
-    $toolTargets = $policy.Targets | Where-Object { $_ -like 'tools/*.ps1' }
+    $nestedTargets = $policy.Targets | Where-Object { $_ -like '*/*.ps1' }
     $crlfFiles = @($crlfFiles) + @(
-        foreach ($rel in $toolTargets) {
+        foreach ($rel in $nestedTargets) {
             Get-Item -LiteralPath (Join-Path -Path $repoRoot -ChildPath $rel)
         }
     )
@@ -234,7 +234,8 @@ if ($FixEncoding) {
     $lfTreeSpecs = @(
         @{ Path = (Join-Path -Path $repoRoot -ChildPath 'docs'); Filter = '*.md' },
         @{ Path = (Join-Path -Path $repoRoot -ChildPath 'en-US'); Filter = '*.help.txt' },
-        @{ Path = (Join-Path -Path $repoRoot -ChildPath 'tools'); Filter = '*.py' }
+        @{ Path = (Join-Path -Path $repoRoot -ChildPath 'tools'); Filter = '*.py' },
+        @{ Path = (Join-Path -Path $repoRoot -ChildPath 'tests/python'); Filter = '*.py' }
     )
     foreach ($spec in $lfTreeSpecs) {
         if (Test-Path -LiteralPath $spec.Path -PathType Container) {
@@ -421,8 +422,9 @@ else {
     }
     if (-not $loadedPester) { Import-Module -Name $pesterAvailable.Path -Force }
 
+    # Select only the contributor suite; exact-installer acceptance has its own container.
     $pesterConfig                  = New-PesterConfiguration
-    $pesterConfig.Run.Path         = (Join-Path $repoRoot 'PSAwake.Tests.ps1')
+    $pesterConfig.Run.Path         = (Join-Path $repoRoot 'tests/powershell/PSAwake.Tests.ps1')
     $pesterConfig.Run.PassThru     = $true
     $pesterConfig.Output.Verbosity = $Verbosity
 

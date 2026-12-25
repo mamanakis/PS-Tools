@@ -36,7 +36,7 @@ jobs:
 
       - name: Test repository tools with offline fixtures
         shell: bash
-        run: python -B -m unittest discover -s tools
+        run: python -B -m unittest discover -s tests/python
 
   test:
     name: Pester & Coverage (${{ matrix.name }})

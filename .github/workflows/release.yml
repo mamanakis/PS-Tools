@@ -171,13 +171,25 @@ jobs:
         shell: pwsh
         env: &release_pester_env
           EXPECTED_EDITION: ${{ matrix.edition }}
+          EXPECTED_COMMIT: ${{ needs.build.outputs.commit_sha }}
         run: &release_pester_run |
+          $ErrorActionPreference = 'Stop'
           if ($PSVersionTable.PSEdition -cne $env:EXPECTED_EDITION -or
               ($env:EXPECTED_EDITION -eq 'Desktop' -and $PSVersionTable.PSVersion.ToString() -notmatch '^5\.1(\.|$)') -or
               ($env:EXPECTED_EDITION -eq 'Core' -and $PSVersionTable.PSVersion.Major -ne 7)) {
               throw "Unexpected PowerShell engine: $($PSVersionTable.PSVersion) ($($PSVersionTable.PSEdition))."
           }
-          .\Invoke-Build.ps1 -InstallTools -SkipStatic -SkipPackage -Coverage -Verbosity Normal
+          $testedCommit = & git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $testedCommit -cne $env:EXPECTED_COMMIT) {
+              throw 'The verification checkout differs from the packaged commit.'
+          }
+          $build = .\Invoke-Build.ps1 -InstallTools -SkipStatic -SkipPackage -Coverage -Verbosity Normal -PassThru
+          @(
+              "### Fresh Pester and coverage: $($PSVersionTable.PSEdition) $($PSVersionTable.PSVersion)"
+              ''
+              "Tested commit: $testedCommit"
+              "Result: passed the shared Pester and coverage gate ($($build.CoveragePercent)% coverage)."
+          ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
 
       - name: Run the shared Pester and coverage gate (Desktop)
         if: matrix.shell == 'powershell'
@@ -197,6 +209,7 @@ jobs:
         if: matrix.shell == 'pwsh'
         shell: pwsh
         env: &release_smoke_env
+          TESTED_COMMIT: ${{ needs.build.outputs.commit_sha }}
           EXPECTED_SUMS_SHA256: ${{ needs.build.outputs.sums_sha256 }}
           RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
           MODULE_VERSION: ${{ needs.build.outputs.module_version }}
@@ -264,7 +277,8 @@ jobs:
           @(
               "### Release assets verified on $($PSVersionTable.PSEdition) $($PSVersionTable.PSVersion)"
               ''
-              'Installer and ZIP passed the SHA-256 and smoke tests.'
+              "Tested commit: $env:TESTED_COMMIT"
+              'Result: installer and ZIP passed fresh SHA-256 and smoke tests.'
               ''
               '```text'
               $actualLines
@@ -289,7 +303,7 @@ jobs:
           $pins = Import-PowerShellDataFile -LiteralPath .\PSAwake.BuildSettings.psd1
           Import-Module -Name Pester -RequiredVersion $pins.PesterVersion -Force
           $dir = Join-Path $env:RUNNER_TEMP 'psawake-release'
-          $container = New-PesterContainer -Path .\tools\PSAwake.Installer.Tests.ps1 -Data @{
+          $container = New-PesterContainer -Path .\tests\acceptance\PSAwake.Installer.Tests.ps1 -Data @{
               InstallerPath = Join-Path $dir 'Install-PSAwake.ps1'
               Version = $env:MODULE_VERSION
               Edition = $env:INSTALL_EDITION
@@ -308,11 +322,12 @@ jobs:
               '### Exact installer lifecycle and native acceptance'
               ''
               "Windows build: $($os.BuildNumber); PowerShell: $($PSVersionTable.PSEdition) $($PSVersionTable.PSVersion)."
-              "Passed: $($result.PassedCount) / $($result.TotalCount)."
+              "Fresh acceptance result: $($result.Result); $($result.PassedCount) / $($result.TotalCount) passed, $($result.SkippedCount) skipped."
               'Native Win32 flags: real acquire and restore in the runner PowerShell process.'
               'Rollback: injected activation and restoration failures; backup, successful restoration, and retained recovery files checked on disk.'
               'Profile: UTF-8 and UTF-16 byte preservation, backups, and idempotence checked in sandboxed Documents folders.'
               'Confirmation: injected decisions exercise decline-all and approve-one-edition behavior; they do not test the interactive prompt UI.'
+              'Manual results are tracked separately by the maintainer; this job does not exercise interactive checks.'
           ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
 
       - name: Test installer lifecycle and native wake-lock restoration (Desktop)

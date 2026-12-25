@@ -18,7 +18,7 @@
     PowerShell for Core; WindowsPowerShell for Desktop.
 .EXAMPLE
     $data = @{ InstallerPath = (Resolve-Path -LiteralPath '.\dist\Install-PSAwake.ps1').Path; Version = (Import-PowerShellDataFile -LiteralPath '.\PSAwake.psd1').ModuleVersion; Edition = 'Core'; ModuleDirectory = 'PowerShell' }
-    Invoke-Pester -Container (New-PesterContainer -Path '.\tools\PSAwake.Installer.Tests.ps1' -Data $data)
+    Invoke-Pester -Container (New-PesterContainer -Path '.\tests\acceptance\PSAwake.Installer.Tests.ps1' -Data $data)
 .LINK
     docs/governance/repository-tools.md
 #>
@@ -82,7 +82,8 @@ Describe 'Exact release installer acceptance' {
         @(Get-ChildItem -LiteralPath $moduleRoot -Force | Where-Object { $_.Name -match '^\.(staging|backup)-' }).Count | Should -Be 0
     }
 
-    It 'Restores the original version when activation fails after the backup move' {
+    # INS-01: FR-09.3
+    It 'INS-01 Restores the original version when activation fails after the backup move' {
         & $InstallerPath @install
         $oldFile = Join-Path -Path $versionRoot -ChildPath 'restore.txt'
         [System.IO.File]::WriteAllText($oldFile, 'original installation')
@@ -103,7 +104,8 @@ Describe 'Exact release installer acceptance' {
         @(Get-ChildItem -LiteralPath $moduleRoot -Force | Where-Object { $_.Name -match '^\.(staging|backup)-' }).Count | Should -Be 0
     }
 
-    It 'Reports activation and rollback errors and preserves the recovery backup' {
+    # INS-02: FR-09.3
+    It 'INS-02 Reports activation and rollback errors and preserves the recovery backup' {
         & $InstallerPath @install
         [System.IO.File]::WriteAllText((Join-Path -Path $versionRoot -ChildPath 'restore.txt'), 'original installation')
         Mock -CommandName Rename-Item -MockWith {
@@ -234,7 +236,8 @@ Not a PSAwake block.
         (Get-FileHash -LiteralPath $profilePath -Algorithm SHA256).Hash | Should -BeExactly $before
     }
 
-    It 'Acquires and restores actual Win32 thread flags without mocks' {
+    # WIN-01: FR-02.4, FR-06.7 (unadjusted timeout only)
+    It 'WIN-01 Acquires and restores actual Win32 thread flags without mocks' {
         & $InstallerPath @install
         $manifest = Join-Path -Path $versionRoot -ChildPath 'PSAwake.psd1'
         $module = Import-Module -Name $manifest -PassThru -ErrorAction Stop
