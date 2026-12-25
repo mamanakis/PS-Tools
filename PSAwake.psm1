@@ -678,6 +678,7 @@ function Get-AwakeAgentSkillTemplate {
 
 ## __ICON_FOLDER__ Repository Layout
 - In a PSAwake source checkout, start with `docs/README.md` for the repository file map and documentation.
+- Ordinary Pester tests, exact-installer acceptance, and Python tooling fixtures are separate under `tests/`. Use the build for ordinary Pester tests and the explicit container for acceptance.
 - `PSAwake.psd1` declares the module version and public exports. `PSAwake.BuildSettings.psd1` defines contributor tool pins and the shared coverage floor.
 - In an installed module or a workspace with only these exported files, use `Get-Help about_PSAwake` for shipped help. Contributor scripts are available in the source checkout.
 
