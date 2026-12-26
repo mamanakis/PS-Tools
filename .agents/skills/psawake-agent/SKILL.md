@@ -14,7 +14,7 @@ description: Route contributor, maintainer, and AI agent workflows across PSAwak
 
 | User intent | Skill | Use when | Do not use when |
 | --- | --- | --- | --- |
-| Issue-to-PR and release checkpoints | [contributor-workflow](../contributor-workflow/SKILL.md) | Coordinating issue, commit, PR, and rehearsal with explicit approvals | Standalone drafting or merging/tagging |
+| Issue-to-PR and release checkpoints | [contributor-workflow](../contributor-workflow/SKILL.md) | Coordinating issue, commit, PR, and rehearsal with explicit approvals; merging and tagging only in the maintainer-approved `--through-tag` mode | Standalone drafting, deployment approval, or direct publication |
 | Guided release | [cut-release](../cut-release/SKILL.md) | Cutting a `vX.Y.Z` release, updating version/changelog boilerplate, or rehearsing a release | Making routine code edits without commit or release prep |
 | Staged commit prose | [draft-commit](../draft-commit/SKILL.md) | Drafting a reviewed message from the staged index | Staging, committing, or pushing |
 | GitHub CLI reference | [gh-reference](../gh-reference/SKILL.md) | Read-only GitHub inspection for drafting or status | Remote changes or authorizing actions |

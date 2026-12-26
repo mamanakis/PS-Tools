@@ -27,6 +27,10 @@ Use the same entry point for the next release phases:
 
 Ask: **“Use the contributor-workflow skill to take this branch from feature issue to draft PR. Show me each draft and wait for approval before posting.”** The [repo-local skill](../../.agents/skills/contributor-workflow/SKILL.md) sequences the existing drafting and governance skills, then uses the same helper actions with exact-preview approval. Provide your own approved prose instead if you do not want AI assistance. GitHub writes require a repo-enabled terminal with `gh`; GitHub in the browser remains the manual alternative.
 
+#### Opt in to merge, rehearse, and push one release tag
+
+In a repo-enabled agent session, ask: **“Use `contributor-workflow --through-tag` for `OWNER/PS-Tools`, remote `origin`, from `<branch>` into `main`, releasing `vX.Y.Z`. Leave the `release` environment approval to me.”** Approve the resulting single plan after reviewing the refs, PR content, verification gates, and exact tag. The [through-tag skill mode](../../.agents/skills/contributor-workflow/SKILL.md#through-tag-opt-in) can write the approved PR, merge after required reviews and checks, run and verify the rehearsal, and push the one annotated tag at the verified SHA. It stops at the separate tag run's `release` environment approval. Use it only when GitHub's required reviewers and tag rules have been verified and the intended human reviewer is eligible. Human-only PR reviews or interactive tests remain mandatory where applicable. This is a skill option, not a switch on the PowerShell helper; the helper's capabilities and default checkpoints are unchanged.
+
 ## Manual or assisted workflow
 
 | Step | Manual | Optional helper |

@@ -7,7 +7,7 @@ description: Walk through cutting a PSAwake release, automating SemVer diff anal
 
 Guide the maintainer step-by-step through analyzing repository changes, updating all release boilerplate, verifying build gates, generating commit messages, populating the PR template, and rehearsing/tagging a GitHub Release per [docs/governance/release-process.md](../../../docs/governance/release-process.md).
 
-For routine commit prose use [draft-commit](../draft-commit/SKILL.md). The maintainer owns all Git/GitHub writes.
+For routine commit prose use [draft-commit](../draft-commit/SKILL.md). In this skill, hand off Git/GitHub writes to the maintainer. If called from an approved [contributor-workflow through-tag plan](../contributor-workflow/SKILL.md#through-tag-opt-in), return the version and validation inputs to that workflow; this skill does not execute its writes or request duplicate approvals for actions already in its approved plan.
 
 ## Phase 1: Diff Analysis & SemVer Triage (Checkpoint 1)
 
@@ -74,7 +74,7 @@ Follow [draft-pr](../draft-pr/SKILL.md) to fill out [.github/pull_request_templa
 
 ## Phase 5: Rehearsal, Manual Checks & Tag Handoff (Checkpoint 3)
 
-Never auto-push a `v*` release tag without explicit maintainer execution. Walk the user through the final release gates:
+By default, hand off `v*` tag creation and push to the maintainer. Only the [contributor-workflow through-tag opt-in](../contributor-workflow/SKILL.md#through-tag-opt-in) can execute these actions under an approved plan. Keep the release environment approval with the maintainer in either mode. Walk the user through the final release gates:
 
 1. **Advisory workflow review:** Confirm recent Actions runs for Trivy (`trivy.yaml`), zizmor (`zizmor.yml`), and Pinact (`pinact.yml`), plus the 14-day Dependabot cooldown status.
 2. **Required human-interactive checks:**
