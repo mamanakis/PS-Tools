@@ -301,6 +301,17 @@ function Resolve-AwakeUntil {
         $targetZoneNow = [System.TimeZoneInfo]::ConvertTime($Now, $effectiveTz)
         $localCandidate = [datetime]::SpecifyKind($targetZoneNow.Date.Add($timeOfDay), [System.DateTimeKind]::Unspecified)
 
+        # Compare valid candidates by instant (including a repeated fall-back hour).
+        # An invalid clock time has no instant, so only roll past it once the local clock has passed it.
+        if ($effectiveTz.IsInvalidTime($localCandidate)) {
+            if ($localCandidate -le $targetZoneNow.DateTime) { $localCandidate = $localCandidate.AddDays(1) }
+        }
+        else {
+            $candidateDto = [datetimeoffset]::new($localCandidate, $effectiveTz.GetUtcOffset($localCandidate))
+            if ($candidateDto -gt $Now) { return $candidateDto }
+            $localCandidate = $localCandidate.AddDays(1)
+        }
+
         if ($effectiveTz.IsInvalidTime($localCandidate)) {
             $ex = [System.ArgumentException]::new(
                 "-Until time '$Until' falls inside a Daylight Saving Time spring-forward gap in '$($effectiveTz.Id)'."
@@ -309,23 +320,7 @@ function Resolve-AwakeUntil {
                 $ex, 'InvalidDstUntilTime', [System.Management.Automation.ErrorCategory]::InvalidArgument, $Until
             )
         }
-
-        $candidateDto = [datetimeoffset]::new($localCandidate, $effectiveTz.GetUtcOffset($localCandidate))
-
-        if ($candidateDto -le $Now) {
-            $nextLocal = [datetime]::SpecifyKind($targetZoneNow.Date.AddDays(1).Add($timeOfDay), [System.DateTimeKind]::Unspecified)
-            if ($effectiveTz.IsInvalidTime($nextLocal)) {
-                $ex = [System.ArgumentException]::new(
-                    "-Until time '$Until' falls inside a Daylight Saving Time spring-forward gap in '$($effectiveTz.Id)'."
-                )
-                throw [System.Management.Automation.ErrorRecord]::new(
-                    $ex, 'InvalidDstUntilTime', [System.Management.Automation.ErrorCategory]::InvalidArgument, $Until
-                )
-            }
-            $candidateDto = [datetimeoffset]::new($nextLocal, $effectiveTz.GetUtcOffset($nextLocal))
-        }
-
-        return $candidateDto
+        return [datetimeoffset]::new($localCandidate, $effectiveTz.GetUtcOffset($localCandidate))
     }
 
     # Full date/time with explicit UTC ('Z') or numeric offset (+/-HH:mm)
@@ -1051,6 +1046,7 @@ function Start-Awake {
 
     $frame = $null
     $processHandle = $null
+    $waitCompleted = $false
     $isTimed = $null -ne $endTime -or $totalSeconds -gt 0
     $hasInfoPref = $PSBoundParameters.ContainsKey('InformationAction')
     $operationName = if ($ProcessId -ne 0) { "Process $ProcessId" } else { 'Interactive Timer' }
@@ -1124,6 +1120,7 @@ function Start-Awake {
             }
             Start-Sleep -Seconds $waitSeconds
         }
+        $waitCompleted = $true
     }
     finally {
         try {
@@ -1140,7 +1137,14 @@ function Start-Awake {
         finally {
             if ($null -ne $processHandle) { $processHandle.Dispose() }
             if ($null -ne $frame -and $isTimed -and -not $NoProgress) {
-                Write-Progress -Activity 'Awake' -Completed
+                try {
+                    Write-Progress -Activity 'Awake' -Completed
+                }
+                catch {
+                    if ($waitCompleted) { throw }
+                    # Report this as secondary; the wait loop's error must still reach the caller.
+                    Write-Error -ErrorRecord $_ -ErrorAction Continue
+                }
             }
         }
     }
@@ -1174,7 +1178,7 @@ function Invoke-WithAwake {
     Also prevents idle display/monitor timeout during execution.
 
 .PARAMETER Quiet
-    Suppresses informational start/completion messages on stream 6.
+    Suppresses informational start/restoration messages on stream 6.
 
 .EXAMPLE
     iawake -Name 'Nightly Backup' { .\Backup.ps1 } -DisplayOn
@@ -1273,7 +1277,7 @@ function Invoke-WithAwake {
                 if ($null -ne $stopwatch) {
                     $stopwatch.Stop()
                     $elapsed = Format-AwakeDuration -Duration $stopwatch.Elapsed -IncludeMilliseconds
-                    Write-AwakeInfo -Message "[Awake] Completed '$operationLabel' in $elapsed. Prior sleep state restored." -Quiet $Quiet.IsPresent -RespectCallerPreference $hasInfoPref
+                    Write-AwakeInfo -Message "[Awake] Prior sleep state restored for '$operationLabel' after $elapsed." -Quiet $Quiet.IsPresent -RespectCallerPreference $hasInfoPref
                 }
             }
             catch {

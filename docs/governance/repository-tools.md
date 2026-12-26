@@ -18,7 +18,7 @@ Python checks, and the PowerShell tool versions pinned in
 
 | Suite | How to run it | Purpose |
 | --- | --- | --- |
-| [`PSAwake.Tests.ps1`](../../tests/powershell/PSAwake.Tests.ps1) | `./Invoke-Build.ps1` selects only this Pester suite. | Ordinary unit and integration tests for contributors, CI, and release verification. |
+| [`tests/powershell/`](../../tests/powershell/) | `./Invoke-Build.ps1` selects the runtime, status, and tooling suites listed in `PSAwake.BuildSettings.psd1`. | Ordinary unit and integration tests for contributors, CI, and release verification. |
 | [`PSAwake.Installer.Tests.ps1`](../../tests/acceptance/PSAwake.Installer.Tests.ps1) | Run a Pester container as shown below, not the file directly. | Release verification runs it on Windows against the exact built installer in both PowerShell editions. It uses a sandbox and exercises real Win32 power requests in the test process. |
 | [`test_psawake_tools.py`](../../tests/python/test_psawake_tools.py) | `python -B -m unittest discover -s tests/python` | CI runs offline evidence, link, workflow, and Git/PowerShell fixtures. PowerShell fixtures run on Windows and require both `pwsh` and `powershell`. |
 

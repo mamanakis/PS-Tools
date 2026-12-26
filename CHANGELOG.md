@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Checkout wrappers no longer force-reload PSAwake while a wake request is active.
+- Time-only `-Until` rolls past an elapsed spring-forward gap. A gap on the selected date still produces `InvalidDstUntilTime`.
+- A final progress error no longer replaces an earlier wait failure. `Invoke-WithAwake` reports restoration without implying workload success.
+- Status summaries include the operation name, and away-mode-only requests count as an active OS wake request.
+
+### Changed
+- Split contributor Pester tests by behavior and added a native process-exit case to exact-installer acceptance on both PowerShell editions on Windows.
+
 ## [2.5.2] - 2026-12-25
 
 ### Changed

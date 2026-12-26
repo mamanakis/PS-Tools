@@ -22,7 +22,7 @@
       <ScriptProperty>
         <Name>IsAnyAwake</Name>
         <GetScriptBlock>
-          [bool]($this.IsSessionActive -or $this.OSSystemRequired -or $this.OSDisplayRequired)
+          [bool]($this.IsSessionActive -or $this.OSSystemRequired -or $this.OSDisplayRequired -or $this.OSAwayMode)
         </GetScriptBlock>
       </ScriptProperty>
 
@@ -74,7 +74,7 @@
           elseif ($this.OSDisplayRequired) {
               '[OS:AWAKE+DISP]'
           }
-          elseif ($this.OSSystemRequired) {
+          elseif ($this.OSSystemRequired -or $this.OSAwayMode) {
               '[OS:AWAKE]'
           }
           else {
@@ -93,6 +93,7 @@
           <Name>RemainingFormatted</Name>
           <Name>OSSystemRequired</Name>
           <Name>OSDisplayRequired</Name>
+          <Name>OperationName</Name>
         </ReferencedProperties>
       </PropertySet>
 

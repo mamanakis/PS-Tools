@@ -56,7 +56,7 @@ Process binding requests only permission to wait for the target. The command doe
 
 ### 1.2 `Invoke-WithAwake` (Alias: `iawake`)
 
-Holds a wake lock while a `ScriptBlock` or validated script/executable runs. A `finally` block attempts to restore the prior state and retries once if Windows reports failure. If both attempts fail, PSAwake reports `RestoreExecutionStateFailed` without masking an original workload error. See [Troubleshooting](troubleshooting.md#3-common-error-reference-fullyqualifiederrorid).
+Holds a wake lock while a `ScriptBlock` or validated script/executable runs. A `finally` block attempts to restore the prior state and retries once if Windows reports failure. If both attempts fail, PSAwake reports `RestoreExecutionStateFailed` without masking an original workload error. A restoration message confirms cleanup, not workload success. See [Troubleshooting](troubleshooting.md#3-common-error-reference-fullyqualifiederrorid).
 
 | Parameter | Type | Default | Parameter Set | Description |
 |---|---|---|---|---|
@@ -100,7 +100,7 @@ Reports active session locks on the calling thread alongside unprivileged OS-wid
 | `NestingDepth` (`Depth`) | `int` | `2` | Active depth of nested `Invoke-WithAwake` calls on this thread. |
 | `RemainingFormatted` | `string` | `1d 02:00:00` | `-`, `Indefinite`, or multi-day `Xd hh:mm:ss` countdown. |
 | `Elapsed` | `timespan?` | `00:14:22` | Elapsed runtime of the top-most session lock. |
-| `IsAnyAwake` | `bool` | `True` | `$true` if either this session *or* any other Windows process holds a wake request. |
+| `IsAnyAwake` | `bool` | `True` | `$true` if this thread is active or Windows reports a system, display, or away-mode request. |
 | `PromptBadge` | `string` | `[AWAKE+DISP]` | Ready-to-render prompt tag (`[AWAKE]`, `[AWAKE+DISP]`, `[OS:AWAKE]`, `[OS:AWAKE+DISP]`, or empty). |
 | `Summary` (`PropertySet`) | `PropertySet` | `awakestatus \| Select-Object Summary` | Projects the 7 compact summary fields. |
 
