@@ -54,7 +54,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $manifestPath = Join-Path -Path $PSScriptRoot -ChildPath 'PSAwake.psd1'
-Import-Module -Name $manifestPath -Force
+# Do not reload the module: its unload handler can release an active wake request.
+Import-Module -Name $manifestPath
 
 if ($ExportAgentSkills) {
     $forwardParams = @{

@@ -279,4 +279,86 @@ Not a PSAwake block.
             }
         }
     }
+
+    # WIN-02: FR-02.1, FR-02.3
+    It 'WIN-02 Keeps a native wake request until a disposable child exits and restores prior flags' {
+        & $InstallerPath @install
+        $manifest = Join-Path -Path $versionRoot -ChildPath 'PSAwake.psd1'
+        $eventName = 'PSAwake.Acceptance.' + [guid]::NewGuid().ToString('N')
+        $exitSignal = [System.Threading.EventWaitHandle]::new($false, [System.Threading.EventResetMode]::ManualReset, $eventName)
+        $module = $null
+        $fixtureProcess = $null
+        try {
+            $module = Import-Module -Name $manifest -PassThru -ErrorAction Stop
+            $fixtureCommand = @'
+$signal = [System.Threading.EventWaitHandle]::OpenExisting('__EVENT_NAME__')
+try {
+    if (-not $signal.WaitOne(30000)) { exit 17 }
+    Start-Sleep -Milliseconds 500
+}
+finally { $signal.Dispose() }
+exit 0
+'@
+            $fixtureCommand = $fixtureCommand.Replace('__EVENT_NAME__', $eventName)
+            $encoded = [System.Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($fixtureCommand))
+            $engineName = if ($PSVersionTable.PSEdition -eq 'Desktop') { 'powershell.exe' } else { 'pwsh.exe' }
+            $engine = Join-Path -Path $PSHOME -ChildPath $engineName
+            $fixtureProcess = Start-Process -FilePath $engine -ArgumentList @('-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded) -PassThru
+
+            & $module {
+                param($Child, $Signal)
+                Initialize-AwakeInterop
+                $continuous = [uint32]2147483648
+                $system = [uint32]2147483649
+                $systemAndDisplay = [uint32]2147483651
+                $prior = Invoke-Win32SetExecutionState -RawFlags $system
+                if ($prior -eq 0) { throw 'Could not seed real Win32 execution state.' }
+                try {
+                    # Release the child only after Start-Awake has acquired the native request.
+                    Start-Awake -ProcessId $Child.Id -DisplayOn -NoProgress -InformationAction Continue -ErrorAction Stop 6>&1 |
+                        ForEach-Object -Process {
+                            if ($_ -is [System.Management.Automation.InformationRecord] -and
+                                ([string]$_.MessageData).StartsWith('Awake [', [System.StringComparison]::Ordinal)) {
+                                if ($Child.HasExited -or -not (Get-AwakeStatus -Quiet)) {
+                                    throw 'Expected a live process and an active wake request before signaling exit.'
+                                }
+                                $during = Invoke-Win32SetExecutionState -RawFlags $systemAndDisplay
+                                if ($during -ne $systemAndDisplay) { throw "Unexpected Win32 flags while the child was live: $during" }
+                                [void]$Signal.Set()
+                            }
+                        }
+                    if (-not $Child.HasExited -or $Child.ExitCode -ne 0) {
+                        throw 'Process binding returned before the child exited normally in response to the signal.'
+                    }
+                    if (Get-AwakeStatus -Quiet) { throw 'Process binding left an active or pending wake request.' }
+                    $after = Invoke-Win32SetExecutionState -RawFlags $system
+                    if ($after -ne $system) { throw "Process binding did not restore the seeded system-only state: $after" }
+                }
+                finally {
+                    $restored = Invoke-Win32SetExecutionState -RawFlags ($prior -bor $continuous)
+                    if ($restored -eq 0) { throw 'Could not restore the original Win32 execution state.' }
+                }
+            } $fixtureProcess $exitSignal
+        }
+        finally {
+            [void]$exitSignal.Set()
+            try {
+                if ($null -ne $fixtureProcess) {
+                    try {
+                        if (-not $fixtureProcess.WaitForExit(2000)) { $fixtureProcess.Kill() }
+                    }
+                    finally { $fixtureProcess.Dispose() }
+                }
+            }
+            finally {
+                $exitSignal.Dispose()
+                if ($null -ne $module) {
+                    Remove-Module -ModuleInfo $module -Force
+                    if (Get-TypeData -TypeName 'PSAwake.Status') {
+                        Remove-TypeData -TypeName 'PSAwake.Status'
+                    }
+                }
+            }
+        }
+    }
 }

@@ -18,11 +18,11 @@ This document defines the verification architecture, mock isolation model, stati
 | Level | Target Artifacts | Mechanism | Gate Owner |
 |---|---|---|---|
 | **Static Verification** | Manifest, type and format XML, and configured PowerShell targets | `Invoke-Formatter`, `Test-ModuleManifest`, `[xml]` parsing for well-formedness (not schema validation), and `PSScriptAnalyzer`. Pester separately verifies type and format registration and rendering. | `Invoke-Build.ps1` Gates 1–2, `ci.yml` (`lint`), `release.yml` (`verify`) |
-| **Unit & Mocked Behavioral Tests** | `PSAwake.psm1` (runtime and agent export), ETS `.Types.ps1xml`, `.Format.ps1xml` | Pinned Pester ([`PSAwake.Tests.ps1`](../../tests/powershell/PSAwake.Tests.ps1) `Describe` 1–10, 12–14, 18) using module mock seams and `InModuleScope` | `Invoke-Build.ps1` Gate 3, `ci.yml` (`test`), `release.yml` (`verify`) |
+| **Unit & Mocked Behavioral Tests** | `PSAwake.psm1` (runtime and agent export), ETS `.Types.ps1xml`, `.Format.ps1xml` | Pinned Pester ([runtime](../../tests/powershell/PSAwake.Runtime.Tests.ps1), [status](../../tests/powershell/PSAwake.Status.Tests.ps1), and [tooling](../../tests/powershell/PSAwake.Tooling.Tests.ps1) suites; `Describe` 1–10, 12–14, 18) using module mock seams and `InModuleScope` | `Invoke-Build.ps1` Gate 3, `ci.yml` (`test`), `release.yml` (`verify`) |
 | **Sandboxed Packaging & Build Integration** | `Build-PSAwakeInstaller.ps1`, generated `Install-PSAwake.ps1`, `Invoke-Build.ps1` | Pester `$TestDrive` sandboxes (`Describe` 11 and 15, and the separate tagged-report fixture) testing compilation, SHA-256/BOM checks, `-WhatIf`, `-AddPromptBadge`, `-NoImport`, `-Uninstall`, local dot-sourced scriptblock scope isolation, relative build output paths, and build-gate orchestration including tagged NUnit/JaCoCo reports | `Invoke-Build.ps1` Gates 3–4, `ci.yml` (`test`, `package`) |
 | **Bootstrap & Staged-Formatting Integration** | `Install-PSAwakeVerified.ps1`, `tools/Test-PSAwakeStagedFormatting.ps1` | `Describe` 16 substitutes network and Cosign results to test fail-closed verification; `Describe` 17 checks that the Git index and worktree are unchanged. | `Invoke-Build.ps1` Gate 3, `ci.yml` (`test`), `release.yml` (`verify`) |
 | **Repository Tool Fixtures** | [`test_psawake_tools.py`](../../tests/python/test_psawake_tools.py) | Python `unittest` exercises Markdown and workflow checks, Pester evidence behavior, staged workflow validation, and reviewed contributor actions with offline fixtures. Git/PowerShell integration requires Windows and both PowerShell editions. | `ci.yml` (`lint`); see [Repository Tools](../governance/repository-tools.md) |
-| **Release & Artifact Smoke Tests** | `Install-PSAwake.ps1`, `PSAwake-<tag>.zip`, `SHA256SUMS.txt` | Download by build artifact ID and hard-fail on hash mismatch. On each Windows engine, preview, stage and import the installer payload, and separately import the module from the ZIP. The separate [`PSAwake.Installer.Tests.ps1`](../../tests/acceptance/PSAwake.Installer.Tests.ps1) container also runs lifecycle tests (with injected activation and rollback failures and consent decisions), byte-exact profile round trips and backups on both engines, and a real Win32 acquire-and-restore test. Actual console `-Confirm` prompts still need manual coverage. Publish rechecks the same bytes before signing. | `release.yml` (`build` → `verify` → `publish`) |
+| **Release & Artifact Smoke Tests** | `Install-PSAwake.ps1`, `PSAwake-<tag>.zip`, `SHA256SUMS.txt` | Download by build artifact ID and hard-fail on hash mismatch. On each Windows engine, preview, stage and import the installer payload, and separately import the module from the ZIP. The separate [`PSAwake.Installer.Tests.ps1`](../../tests/acceptance/PSAwake.Installer.Tests.ps1) container also runs lifecycle tests (with injected activation and rollback failures and consent decisions), byte-exact profile round trips and backups on both engines, and native Win32 acquisition and restoration tests for timed and process-bound runs. Actual console `-Confirm` prompts still need manual coverage. Publish rechecks the same bytes before signing. | `release.yml` (`build` → `verify` → `publish`) |
 
 
 The [priority verification cases](traceability-matrix.md#priority-verification-cases)
@@ -72,8 +72,9 @@ Because Pester cannot mock static .NET methods (`[AwakeInteropV2.PowerManagement
 
 ## 5. Running Verification Locally
 
-The build selects only the ordinary Pester suite. Do not run Pester discovery
-across `tests/`: the release acceptance suite requires an explicit container
+The build selects only the contributor suites listed in `TestTargets` in
+`PSAwake.BuildSettings.psd1`. Do not run Pester discovery across `tests/`: the
+release acceptance suite requires an explicit container
 with the exact installer and its metadata. See [local acceptance instructions](../governance/repository-tools.md#run-installer-acceptance-locally).
 Run the repository tool fixtures with `python -B -m unittest discover -s tests/python`.
 
@@ -109,7 +110,7 @@ When validating a change to these workflows, review a pull-request run and, once
 
 ## Interactive Windows wake lifecycle check
 
-Run on a disposable Windows workstation or interactive VM in **Windows PowerShell 5.1** and **PowerShell 7** (`-NoProfile`). The release test already exercises real Win32 acquisition and prior-state restoration after a one-second timeout without requiring an interactive desktop. Use a real console for the cancellation check below; exiting the entire owner process is not equivalent to releasing the request in a live shell.
+Run on a disposable Windows workstation or interactive VM in **Windows PowerShell 5.1** and **PowerShell 7** (`-NoProfile`). The release test already exercises real Win32 acquisition and prior-state restoration after a one-second timeout without requiring an interactive desktop. It also checks restoration after a disposable child exits. Use a real console for the cancellation check below; exiting the entire owner process is not equivalent to releasing the request in a live shell.
 
 1. Open an **owner** console and a separate **observer** console. Import the same patched manifest in both (`Import-Module .\PSAwake.psd1`). Close other apps holding wake requests or use a clean VM. From the observer, capture `powercfg /query` and the baseline display/system request flags with `Get-AwakeStatus | Select-Object OSSystemRequired, OSDisplayRequired`. Expect both flags to be false before testing. If they are not, isolate the environment or use `powercfg /requests` from an elevated observer to identify the requester.
 2. On the owner, run `Start-Awake -Seconds 20 -DisplayOn`. Check the observer sees both flags become true, then both return to baseline after expiry. Confirm `Get-AwakeStatus -Quiet` on the same owner returns false.

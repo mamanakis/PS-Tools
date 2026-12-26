@@ -225,7 +225,7 @@ All parsing MUST be deterministic across locales/cultures (using invariant/Grego
 2. **Time-Only String** (e.g., `"17:00"`, `"21:30"`, `"17:00:00"`, `"5:30 PM"`, `"00:00"`):
    - Extract wall-clock `(hour, minute, second)`. Reject out-of-range values (`hour > 23`, `"13:30 PM"`, etc.) with `InvalidUntilFormat`.
    - Convert `now` into `tz` (`now_in_tz = convert_time(now, tz)`) and anchor to `now_in_tz.date` (NOT raw `now.date`, which could differ across UTC/local midnight boundaries).
-   - If the resulting wall-clock instant in `tz` is `<= now`, add **1 calendar day** (preserving the wall-clock hour across DST transitions, leap years, and Dec 31 -> Jan 1).
+   - If a valid local candidate resolves to an instant `<= now`, add **1 calendar day** (preserving the wall-clock hour across DST transitions, leap years, and Dec 31 -> Jan 1). If today's candidate is nonexistent, roll forward only if the local clock has already passed it.
    - If `tz.is_invalid_time(candidate)` (spring-forward DST gap), throw `InvalidDstUntilTime`.
    - Return `DateTimeOffset` with the timezone offset valid for that candidate date.
 3. **Full Local Date/Time** (no explicit offset, e.g., `"2027-02-01 17:00"`):

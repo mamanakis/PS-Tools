@@ -422,9 +422,19 @@ else {
     }
     if (-not $loadedPester) { Import-Module -Name $pesterAvailable.Path -Force }
 
-    # Select only the contributor suite; exact-installer acceptance has its own container.
+    # Select only the configured contributor suites; exact-installer acceptance has its own container.
+    if (-not $policy.ContainsKey('TestTargets') -or -not $policy.TestTargets) {
+        throw 'PSAwake.BuildSettings.psd1 must list at least one contributor suite in TestTargets.'
+    }
+    $testPaths = @(
+        foreach ($relative in $policy.TestTargets) {
+            $testFile = Join-Path -Path $repoRoot -ChildPath $relative
+            if (-not (Test-Path -LiteralPath $testFile -PathType Leaf)) { throw "Missing Pester test target: $relative" }
+            $testFile
+        }
+    )
     $pesterConfig                  = New-PesterConfiguration
-    $pesterConfig.Run.Path         = (Join-Path $repoRoot 'tests/powershell/PSAwake.Tests.ps1')
+    $pesterConfig.Run.Path         = $testPaths
     $pesterConfig.Run.PassThru     = $true
     $pesterConfig.Output.Verbosity = $Verbosity
 

@@ -44,7 +44,7 @@ All four build gates must pass:
 
 1. **Manifest Validation and XML Well-Formedness** (`PSAwake.psd1`, `.Types.ps1xml`, `.Format.ps1xml`)
 2. **PSScriptAnalyzer** (strict rules in `PSScriptAnalyzerSettings.psd1`, 0 warnings)
-3. **Pester Test Suite** (`tests/powershell/PSAwake.Tests.ps1`)
+3. **Pester Test Suites** (explicit `TestTargets` in `PSAwake.BuildSettings.psd1`)
 4. **Offline Installer Build** (`Build-PSAwakeInstaller.ps1`)
 
 ## Advisory GitHub Checks
@@ -57,7 +57,7 @@ Review Trivy, zizmor, and Pinact results in Actions when relevant to your pull r
 - Follow the formatting and encoding rules in `.editorconfig` and `.gitattributes` (or run `.\Invoke-Build.ps1 -FixEncoding -Format`):
   - UTF-8 without BOM, **CRLF** for `.ps1`, `.psm1`, `.psd1`, and `.ps1xml`
   - UTF-8 without BOM, **LF** for Markdown (`*.md`), conceptual help (`en-US/*.help.txt`), YAML, and dotfiles
-- Add or update Pester tests in `tests/powershell/PSAwake.Tests.ps1` for behavioral changes and bug fixes (see [Test Strategy](docs/verification/test-strategy.md) and [Release Process](docs/governance/release-process.md)).
+- Add or update Pester tests in the relevant suite under `tests/powershell/` for behavioral changes and bug fixes (see [Test Strategy](docs/verification/test-strategy.md) and [Release Process](docs/governance/release-process.md)).
 - Update relevant documentation (`README.md`, `docs/`, `en-US/about_PSAwake.help.txt`, `CHANGELOG.md`, or comment-based help) when changing user-facing behavior.
 
 ## Submitting a Pull Request

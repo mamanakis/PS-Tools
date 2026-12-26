@@ -1,6 +1,6 @@
 # PSAwake — Requirements Traceability Matrix (RTM)
 
-This matrix provides bidirectional V-Model traceability across the [Software Requirements Specification (SRS)](../requirements/srs.md), [Behavioral Specification](../requirements/behavioral-spec.md), [Detailed Design](../architecture/detailed-design.md), and automated verification gates in `tests/powershell/PSAwake.Tests.ps1`, `Invoke-Build.ps1`, and `.github/workflows/`.
+This matrix provides bidirectional V-Model traceability across the [Software Requirements Specification (SRS)](../requirements/srs.md), [Behavioral Specification](../requirements/behavioral-spec.md), [Detailed Design](../architecture/detailed-design.md), and automated verification gates in `tests/powershell/`, `Invoke-Build.ps1`, and `.github/workflows/`.
 
 ---
 
@@ -11,7 +11,7 @@ This matrix provides bidirectional V-Model traceability across the [Software Req
 | **FR-01.1 – FR-01.2** | Official `kernel32.dll!SetThreadExecutionState` bitmasks (`0x80000000`, `0x01`, `0x02`, `0x40`); no synthetic HID input | §1.1 | `Initialize-AwakeInterop`, `Invoke-Win32SetExecutionState`, `Enter-AwakeState`, `Exit-AwakeState` | `Describe 2` (*Acquires state once*), `Describe 4` (*Keeps outer DisplayOn lock active*), `Describe 12` (*Executes indefinite loop*) |
 | **FR-01.3** | Unprivileged `powrprof.dll!CallNtPowerInformation` (`SystemExecutionState = 16`) | §1.2 | `Initialize-AwakeInterop`, `Invoke-Win32GetSystemExecutionState`, `Get-AwakeStatus` | `Describe 10` (*Evaluates ScriptProperties and AliasProperties*), `Describe 12` (*Returns $false for Get-AwakeStatus -Quiet*) |
 | **FR-01.4 – FR-01.5** | Non-Windows `PlatformNotSupported` guard & lazy `Add-Type` (never loaded during `-WhatIf`) | §1.4, §3.1, §3.2 | `Initialize-AwakeInterop`, `Start-Awake`, `Invoke-WithAwake` | `Describe 1` (*Does not load Win32 interop or alter power state under -WhatIf*) |
-| **FR-02.1 – FR-02.3, FR-02.5** | `Duration`, `Until`, and `Process` parameter sets; lock-aware display; cancellation and restoration; output type | §3.1 | `Start-Awake`, `Invoke-AwakeDisplayUpdate`, `Open-AwakeProcessHandle` | `Describe 2`, `Describe 12`, `Describe 18`; [interactive Windows checks](test-strategy.md#interactive-windows-wake-lifecycle-check) |
+| **FR-02.1 – FR-02.3, FR-02.5** | `Duration`, `Until`, and `Process` parameter sets; lock-aware display; cancellation and restoration; output type | §3.1 | `Start-Awake`, `Invoke-AwakeDisplayUpdate`, `Open-AwakeProcessHandle` | `Describe 2`, `Describe 12`, `Describe 18`; [WIN-02](#priority-verification-cases); [interactive Windows checks](test-strategy.md#interactive-windows-wake-lifecycle-check) |
 | **FR-02.4** | Acquisition-based elapsed timer vs. resolved wall-clock timer; progress | §3.1 | `Start-Awake`, `Get-AwakeMonotonicTime` | [TIM-01, TIM-02, TIM-05, TIM-06, WIN-01](#priority-verification-cases) |
 | **FR-03.1 – FR-03.5** | `Invoke-WithAwake` (`iawake`) `ScriptBlock` & strict `FilePath` (`.ps1`, `.cmd`, `.bat`, `.exe`, `.com`), `-ArgumentList`, pipeline & `$LASTEXITCODE` passthrough | §3.2 | `Invoke-WithAwake`, `Resolve-AwakeFilePath` | `Describe 8` (*Rejects missing files...*, *Executes a valid .ps1*, *Accepts .com files*), `Describe 9` (*Preserves native executable $LASTEXITCODE*) |
 | **FR-03.6** | Workload exception propagation isolated from cleanup errors under `ErrorActionPreference = 'Stop'` | §2.3, §6.1 | `Invoke-WithAwake`, `Exit-AwakeState` | [RST-04, RST-05](#priority-verification-cases) |
@@ -34,8 +34,8 @@ This matrix provides bidirectional V-Model traceability across the [Software Req
 
 ### Priority verification cases
 
-For timing, restore recovery, and installer rollback, search for the case ID
-at the start of a Pester `It` title. The adjacent source comment lists the SRS IDs
+For timing, restore recovery, installer rollback, and native lifecycle checks,
+search for the case ID at the start of a Pester `It` title. The adjacent source comment lists the SRS IDs
 verified by that case. Keep each ID stable if the title or file changes. This is
 lightweight guidance informed by ISO/IEC/IEEE 29148 (testable requirements) and
 29119-3 (test results distinct from test definitions), not a conformance claim.
@@ -43,20 +43,21 @@ The table specifies expected results; it does not record a test run.
 
 | Requirement(s) | Case ID and test file | Check type | Condition and expected result |
 |---|---|---|---|
-| FR-02.4 | `TIM-01` [Pester suite](../../tests/powershell/PSAwake.Tests.ps1) | Mocked | With progress enabled, a two-second fixed timer emits a progress update and completion (two `Write-Progress` calls). |
-| FR-02.4, FR-06.7 | `TIM-02` [Pester suite](../../tests/powershell/PSAwake.Tests.ps1) | Mocked | Step the wall clock backward and then forward. The timer expires after three elapsed seconds and makes exactly one acquire and one restore call. |
-| FR-06.7 | `TIM-03` [Pester suite](../../tests/powershell/PSAwake.Tests.ps1) | Mocked | Advance elapsed time through a simulated DST fall-back. The one-hour timer completes after two 30-minute ticks. |
-| FR-05.4 | `TIM-04` [Pester suite](../../tests/powershell/PSAwake.Tests.ps1) | Mocked | With backward and forward wall-clock steps during a three-second fixed timer, `Remaining` is 2, 1, then 0 seconds at the three elapsed ticks. |
-| FR-02.4, FR-05.4, FR-06.7 | `TIM-05` [Pester suite](../../tests/powershell/PSAwake.Tests.ps1) | Mocked | Resolve an offset-bearing `-Until` to five seconds after the initial UTC time. After fractional, backward, and past-deadline wall-clock steps, `Remaining` rounds up to 5 and 7, then clamps to 0; acquire and restore occur once each. |
-| FR-02.4, FR-06.7 | `TIM-06` [Pester suite](../../tests/powershell/PSAwake.Tests.ps1) | Mocked | An unlock query crosses the absolute deadline. Restore prior flags without acquiring display. |
-| FR-04.4 | `RST-01` [Pester suite](../../tests/powershell/PSAwake.Tests.ps1) | Mocked | The first native restore returns 0. Retry exactly once with the same flags; on success no frame remains active. |
-| FR-04.4, FR-05.2 | `RST-02` [Pester suite](../../tests/powershell/PSAwake.Tests.ps1) | Mocked | Both restores return 0. Report `RestoreExecutionStateFailed`, show `Restore pending`, and return true for `-Quiet`. The next same-thread invocation restores the prior flags before acquiring new ones and leaves no tracked state when done. |
-| FR-04.4 | `RST-03` [Pester suite](../../tests/powershell/PSAwake.Tests.ps1) | Mocked | Inner cleanup fails twice. Status shows `Restore pending` until the outer unwind; the outer restore leaves no active frame. |
-| FR-03.6 | `RST-04` [Pester suite](../../tests/powershell/PSAwake.Tests.ps1) | Mocked | The workload throws while both cleanup attempts fail under `ErrorActionPreference = 'Stop'`. The caller receives the original terminating message, not the cleanup error. |
-| FR-03.6 | `RST-05` [Pester suite](../../tests/powershell/PSAwake.Tests.ps1) | Mocked | A terminating workload error with successful cleanup reaches the caller, prior flags are restored, and the frame is inactive. |
+| FR-02.4 | `TIM-01` [Pester suite](../../tests/powershell/PSAwake.Runtime.Tests.ps1) | Mocked | With progress enabled, a two-second fixed timer emits a progress update and completion (two `Write-Progress` calls). |
+| FR-02.4, FR-06.7 | `TIM-02` [Pester suite](../../tests/powershell/PSAwake.Runtime.Tests.ps1) | Mocked | Step the wall clock backward and then forward. The timer expires after three elapsed seconds and makes exactly one acquire and one restore call. |
+| FR-06.7 | `TIM-03` [Pester suite](../../tests/powershell/PSAwake.Runtime.Tests.ps1) | Mocked | Advance elapsed time through a simulated DST fall-back. The one-hour timer completes after two 30-minute ticks. |
+| FR-05.4 | `TIM-04` [Pester suite](../../tests/powershell/PSAwake.Runtime.Tests.ps1) | Mocked | With backward and forward wall-clock steps during a three-second fixed timer, `Remaining` is 2, 1, then 0 seconds at the three elapsed ticks. |
+| FR-02.4, FR-05.4, FR-06.7 | `TIM-05` [Pester suite](../../tests/powershell/PSAwake.Runtime.Tests.ps1) | Mocked | Resolve an offset-bearing `-Until` to five seconds after the initial UTC time. After fractional, backward, and past-deadline wall-clock steps, `Remaining` rounds up to 5 and 7, then clamps to 0; acquire and restore occur once each. |
+| FR-02.4, FR-06.7 | `TIM-06` [Pester suite](../../tests/powershell/PSAwake.Runtime.Tests.ps1) | Mocked | An unlock query crosses the absolute deadline. Restore prior flags without acquiring display. |
+| FR-04.4 | `RST-01` [Pester suite](../../tests/powershell/PSAwake.Runtime.Tests.ps1) | Mocked | The first native restore returns 0. Retry exactly once with the same flags; on success no frame remains active. |
+| FR-04.4, FR-05.2 | `RST-02` [Pester suite](../../tests/powershell/PSAwake.Runtime.Tests.ps1) | Mocked | Both restores return 0. Report `RestoreExecutionStateFailed`, show `Restore pending`, and return true for `-Quiet`. The next same-thread invocation restores the prior flags before acquiring new ones and leaves no tracked state when done. |
+| FR-04.4 | `RST-03` [Pester suite](../../tests/powershell/PSAwake.Runtime.Tests.ps1) | Mocked | Inner cleanup fails twice. Status shows `Restore pending` until the outer unwind; the outer restore leaves no active frame. |
+| FR-03.6 | `RST-04` [Pester suite](../../tests/powershell/PSAwake.Runtime.Tests.ps1) | Mocked | The workload throws while both cleanup attempts fail under `ErrorActionPreference = 'Stop'`. The caller receives the original terminating message, not the cleanup error. |
+| FR-03.6 | `RST-05` [Pester suite](../../tests/powershell/PSAwake.Runtime.Tests.ps1) | Mocked | A terminating workload error with successful cleanup reaches the caller, prior flags are restored, and the frame is inactive. |
 | FR-09.3 | `INS-01` [installer acceptance](../../tests/acceptance/PSAwake.Installer.Tests.ps1) | Injected failure; Windows filesystem | Activation rename fails after backup. Report activation failure, restore the prior sentinel and manifest hash at the version path, and leave neither staging nor backup directories. |
 | FR-09.3 | `INS-02` [installer acceptance](../../tests/acceptance/PSAwake.Installer.Tests.ps1) | Injected failures; Windows filesystem | Activation and backup restoration renames fail. Report both errors and the retained backup path; preserve the original sentinel in that backup, with no activated version or staging directory. |
 | FR-02.4, FR-06.7 (unadjusted timeout only) | `WIN-01` [installer acceptance](../../tests/acceptance/PSAwake.Installer.Tests.ps1) | Native Windows | From the exact installed payload, probe real Win32 thread flags: scoped work restores the seeded flags; a one-second timer does not return before 900 ms, restores the flags, and leaves no tracked state. |
+| FR-02.1, FR-02.3 | `WIN-02` [installer acceptance](../../tests/acceptance/PSAwake.Installer.Tests.ps1) | Native Windows | A disposable child is signaled only after the exact installed module acquires real wake flags. Its exit ends the request, restores the seeded flags, and leaves no tracked state. |
 
 **Limits:** Fixed-duration clock-step cases simulate the clocks; they do not
 change a real Windows system clock. `TIM-04` checks whole-second samples, not
