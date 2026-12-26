@@ -35,7 +35,9 @@ LONG DESCRIPTION
           Keeps Windows awake indefinitely, for a fixed elapsed duration, until
           a local or ISO-8601 target time, or while a specified process runs.
           Fixed durations use elapsed time; -Until follows the resolved
-          wall-clock deadline. -TimeLimit is a minutes alias; PowerToys
+          wall-clock deadline. In a repeated hour, a time-only input selects
+          the first future occurrence. A dated local input uses standard time;
+          specify an offset to select an occurrence. -TimeLimit is a minutes alias; PowerToys
           --time-limit uses seconds.
       - Invoke-WithAwake (iawake)
           Holds a wake lock for the duration of a ScriptBlock or validated
@@ -45,6 +47,8 @@ LONG DESCRIPTION
           Returns a PSAwake.Status object (or [bool] with -Quiet) combining
           calling-thread lock depth with OS-wide wake flags and Extended Type
           System (ETS) properties such as PromptBadge and RemainingFormatted.
+          -Quiet does not query Windows. Elapsed and Remaining are snapshots.
+          OSAwayMode is retained but unavailable from the documented OS query.
       - Export-AwakeAgentSkills
           Exports AI agent configuration files (AGENTS.md, CLAUDE.md, and
           .agents/skills/keep-alive/SKILL.md) using UTF-8 (no BOM) and LF

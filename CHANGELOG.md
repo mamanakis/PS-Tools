@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.5.4] - 2026-12-26
+
+### Fixed
+- Forward a single `0`, `$false`, or empty string to wrapped workloads; validate and complete literal filesystem paths.
+- Resolve `-Until` using the local time zone's rules at the deadline, including both occurrences of a repeated clock time.
+- Keep failed acquisitions out of the wake-state stack unless restoration is pending. Sample elapsed time with remaining time; keep quiet status thread-only and report unsupported OS away-mode status as unavailable.
+- Install approved module editions before optional profile edits, warn on profile failures, and defer automatic import while the loaded module owns a wake request.
+- Distinguish YAML comments from script content in the workflow expression checker, including anchored run blocks.
+
+### Changed
+- Run exact-installer acceptance on both Windows PowerShell editions in CI as well as release verification. Share the runtime payload list between the offline installer and release ZIP.
+
 ## [2.5.3] - 2026-12-25
 
 ### Fixed
@@ -134,7 +146,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial `PSAwake` module release featuring `Start-Awake` (`awake`), `Invoke-WithAwake` (`iawake`), strongly typed C# `[Flags] uint` `ExecutionState` interop, and argument tab-completers.
 
-[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.5.3...HEAD
+[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.5.4...HEAD
+[2.5.4]: https://github.com/mamanakis/PS-Tools/compare/v2.5.3...v2.5.4
 [2.5.3]: https://github.com/mamanakis/PS-Tools/compare/v2.5.2...v2.5.3
 [2.5.2]: https://github.com/mamanakis/PS-Tools/compare/v2.5.1...v2.5.2
 [2.5.1]: https://github.com/mamanakis/PS-Tools/compare/v2.5.0...v2.5.1

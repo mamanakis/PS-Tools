@@ -207,6 +207,26 @@ Describe '8. Strict -FilePath Validation' {
         $res | Should -Be 'Result:99'
     }
 
+    It 'Preserves omitted, single false-valued, and multiple arguments' {
+        $body = 'param($first = "default", $second) [pscustomobject]@{ First = $first; Second = $second }'
+        $worker = Join-Path -Path $TestDrive -ChildPath 'argument-worker.ps1'
+        Set-Content -LiteralPath $worker -Value $body
+        foreach ($target in @(@{ FilePath = $worker }, @{ ScriptBlock = [scriptblock]::Create($body) })) {
+            (Invoke-WithAwake @target -Quiet).First | Should -BeExactly 'default'
+            foreach ($value in @(0, $false, '')) {
+                $received = (Invoke-WithAwake @target -Quiet -ArgumentList @($value)).First
+                [object]::Equals($received, $value) | Should -BeTrue
+            }
+            $pair = Invoke-WithAwake @target -Quiet -ArgumentList @($false, 'second')
+            $pair.First | Should -BeFalse
+            $pair.Second | Should -BeExactly 'second'
+        }
+    }
+
+    It 'Rejects a non-filesystem item with the documented path error' {
+        { Invoke-WithAwake -FilePath 'Variable:PID' -WhatIf } | Should -Throw -ErrorId 'AwakePathNotFile*'
+    }
+
     It 'Accepts .com files in Resolve-AwakeFilePath' {
         $comFile = Join-Path $TestDrive 'legacy.com'
         Set-Content -LiteralPath $comFile -Value 'dummy'
@@ -282,6 +302,7 @@ Describe '12. Extended Branch Coverage: Start-Awake, Merge Flags, Status, Comple
         It 'Runs happy-path -Until countdown and rejects unparseable -Until strings' {
             $script:untilNow = [datetimeoffset]'2026-12-13T16:59:58+00:00'
             Mock -ModuleName PSAwake Get-AwakeNow { return $script:untilNow }
+            Mock -ModuleName PSAwake Get-AwakeLocalTimeZone { return [System.TimeZoneInfo]::Utc }
             Mock -ModuleName PSAwake Start-Sleep {
                 $script:untilNow = $script:untilNow.AddSeconds(5)
             }
@@ -316,6 +337,9 @@ Describe '12. Extended Branch Coverage: Start-Awake, Merge Flags, Status, Comple
         It 'Throws terminating error when Enter-AwakeState fails and logs non-terminating error when Exit-AwakeState fails' {
             Mock -ModuleName PSAwake Invoke-Win32SetExecutionState { return [uint32]0 }
             { Start-Awake -Seconds 1 -NoProgress -Quiet } | Should -Throw '*Failed to set Windows thread execution state*'
+            InModuleScope PSAwake {
+                $script:AwakeStacks.ContainsKey([System.Environment]::CurrentManagedThreadId) | Should -BeFalse
+            }
 
             $script:seq = 0
             $script:clock = [datetimeoffset]'2026-12-13T10:00:00+00:00'
@@ -375,6 +399,9 @@ Describe '12. Extended Branch Coverage: Start-Awake, Merge Flags, Status, Comple
             $script:mergeFailCalls[0] | Should -Be ([uint32]2147483649)
             $script:mergeFailCalls[1] | Should -Be ([uint32]2147483651)
             $script:mergeFailCalls[2] | Should -Be ([uint32]2147483650)
+            InModuleScope PSAwake {
+                $script:AwakeStacks.ContainsKey([System.Environment]::CurrentManagedThreadId) | Should -BeFalse
+            }
         }
     }
 
@@ -457,6 +484,8 @@ Describe '12. Extended Branch Coverage: Start-Awake, Merge Flags, Status, Comple
             Set-Content -LiteralPath (Join-Path $compDir 'run.ps1') -Value "'ok'"
             Set-Content -LiteralPath (Join-Path $compDir 'my batch.cmd') -Value '@echo off'
             Set-Content -LiteralPath (Join-Path $compDir 'ignore.txt') -Value 'skip'
+            Set-Content -LiteralPath (Join-Path -Path $compDir -ChildPath "job[1] O'Brien.ps1") -Value "'completed literal path'"
+            Mock -ModuleName PSAwake Invoke-Win32SetExecutionState { return [uint32]2147483648 }
 
             Push-Location -LiteralPath $compDir
             try {
@@ -464,7 +493,13 @@ Describe '12. Extended Branch Coverage: Start-Awake, Merge Flags, Status, Comple
                 $texts = $fpComp.CompletionMatches.CompletionText
                 $texts | Should -Contain '.\run.ps1'
                 $texts | Should -Contain "'.\my batch.cmd'"
-                $texts | Should -Contain "'sub folder\'"
+                $texts | Should -Contain "'.\sub folder\'"
+                $inputText = "iawake -FilePath '.\job["
+                $literal = (TabExpansion2 -inputScript $inputText -cursorColumn $inputText.Length).CompletionMatches
+                $match = $literal | Where-Object -Property ListItemText -EQ "job[1] O'Brien.ps1"
+                $match.CompletionText | Should -BeExactly "'.\job[1] O''Brien.ps1'"
+                $command = [scriptblock]::Create('iawake -Quiet -FilePath ' + $match.CompletionText)
+                & $command | Should -BeExactly 'completed literal path'
                 $texts | Should -Not -Contain '.\ignore.txt'
             }
             finally {
@@ -820,6 +855,45 @@ Describe '13. Time, Timezone, DST, and Culture Edge Cases' {
             }
         }
 
+        It 'Uses the deadline offset on the public path during fall-back (<UntilValue>)' -TestCases @(
+            @{ UntilValue = '17:00' }
+            @{ UntilValue = '2026-11-02T00:00:00Z' }
+        ) {
+            param($UntilValue)
+            Mock -ModuleName PSAwake Get-AwakeNow { return [datetimeoffset]'2026-11-01T01:30:00-06:00' }
+            Mock -ModuleName PSAwake Get-AwakeLocalTimeZone { return [System.TimeZoneInfo]::FindSystemTimeZoneById('Mountain Standard Time') }
+            Mock -ModuleName PSAwake Initialize-AwakeInterop {}
+            Mock -ModuleName PSAwake Invoke-Win32SetExecutionState { return [uint32]2147483648 }
+            Mock -ModuleName PSAwake Write-AwakeInfo {}
+            Mock -ModuleName PSAwake Start-Sleep { throw 'End test after deadline banner' }
+            $waitError = $null
+            try {
+                Start-Awake -Until $UntilValue -NoProgress
+            }
+            catch {
+                $waitError = $_
+            }
+            $waitError | Should -Not -BeNullOrEmpty
+            $waitError.Exception.Message | Should -BeLike '*End test after deadline banner*'
+            Should -Invoke -ModuleName PSAwake Write-AwakeInfo -Times 1 -Exactly -ParameterFilter {
+                $Message -like 'Awake*' -and $Message -match '2026-11-01 17:00:00 -07:00'
+            }
+        }
+
+        It 'Chooses the first future occurrence for a repeated clock time and standard time for a full local timestamp' {
+            InModuleScope PSAwake {
+                $zone = [System.TimeZoneInfo]::FindSystemTimeZoneById('Mountain Standard Time')
+                $first = Resolve-AwakeUntil -Until '01:45' -Now ([datetimeoffset]'2026-11-01T01:30:00-06:00') -TimeZone $zone
+                $second = Resolve-AwakeUntil -Until '01:45' -Now ([datetimeoffset]'2026-11-01T01:50:00-06:00') -TimeZone $zone
+                $tomorrow = Resolve-AwakeUntil -Until '01:45' -Now ([datetimeoffset]'2026-11-01T01:50:00-07:00') -TimeZone $zone
+                $full = Resolve-AwakeUntil -Until '2026-11-01 01:45' -Now ([datetimeoffset]'2026-11-01T01:30:00-06:00') -TimeZone $zone
+                $first.UtcDateTime | Should -Be ([datetimeoffset]'2026-11-01T07:45:00Z').UtcDateTime
+                $second.UtcDateTime | Should -Be ([datetimeoffset]'2026-11-01T08:45:00Z').UtcDateTime
+                $tomorrow.UtcDateTime | Should -Be ([datetimeoffset]'2026-11-02T08:45:00Z').UtcDateTime
+                $full.UtcDateTime | Should -Be $second.UtcDateTime
+            }
+        }
+
         # TIM-03: FR-06.7
         It 'TIM-03 Keeps a 1-hour Start-Awake countdown accurate across a DST fall-back clock jump' {
             # Sequence: 01:30 MDT (-06:00) -> 01:00 MST (-07:00, +30 real min) -> 01:30 MST (-07:00, +60 real min)
@@ -883,12 +957,13 @@ Describe '13. Time, Timezone, DST, and Culture Edge Cases' {
                 Mock -ModuleName PSAwake Invoke-Win32SetExecutionState { return [uint32]2147483648 }
                 $script:elapsedSeconds = 0
                 Mock -ModuleName PSAwake Get-AwakeNow { return $script:cultureClock }
+                Mock -ModuleName PSAwake Get-AwakeLocalTimeZone { return [System.TimeZoneInfo]::Utc }
                 Mock -ModuleName PSAwake Get-AwakeMonotonicTime { return $script:elapsedSeconds }
                 Mock -ModuleName PSAwake Start-Sleep { $script:elapsedSeconds += 5 }
 
                 $cultureInfo = $null
                 Start-Awake -Seconds 2 -NoProgress -InformationAction SilentlyContinue -InformationVariable cultureInfo
-                $cultureInfo[0].MessageData | Should -Match '2026-12-13 12:00:02'
+                $cultureInfo[0].MessageData | Should -Match '\(estimated end 2026-12-13 12:00:02 \+00:00\)'
 
                 $statusObj = [PSCustomObject]@{
                     PSTypeName        = 'PSAwake.Status'
@@ -958,6 +1033,19 @@ Describe '18. Wake lifecycle: monotonic timing, lock-aware display and process b
         }
         Start-Awake -Seconds 3 -Quiet -NoProgress
         ($script:remainingSamples -join ',') | Should -Be '2,1,0'
+    }
+
+    It 'Samples elapsed and remaining together and keeps saved status unchanged' {
+        $script:savedAwakeStatus = $null
+        Mock -ModuleName PSAwake Start-Sleep {
+            $script:awakeElapsed++
+            if ($script:awakeElapsed -eq 1) { $script:savedAwakeStatus = Get-AwakeStatus }
+            if ($script:awakeElapsed -gt 3) { throw 'Fixed duration did not expire on schedule.' }
+        }
+        Start-Awake -Seconds 3 -Quiet -NoProgress
+        $script:savedAwakeStatus.Elapsed.TotalSeconds | Should -Be 1
+        $script:savedAwakeStatus.Remaining.TotalSeconds | Should -Be 2
+        (Get-AwakeStatus).Elapsed | Should -BeNullOrEmpty
     }
 
     # TIM-05: FR-02.4, FR-05.4, FR-06.7

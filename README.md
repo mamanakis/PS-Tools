@@ -17,7 +17,7 @@ The module supports **Windows PowerShell 5.1 (`Desktop`)** and **PowerShell 7 (`
 - **Composable & Thread-Safe:** Tracks thread execution states on per-thread stacks (safe across concurrent runspaces), merges stronger outer flags (such as `DisplayRequired`), and enforces frame ownership. Cleanup attempts to restore the prior state and retries once. If both attempts fail, PSAwake reports [pending restoration](docs/operations/troubleshooting.md#3-common-error-reference-fullyqualifiederrorid).
 - **Transcript & Secret Safe:** Evaluates `-WhatIf` / `ShouldProcess` before loading native types and uses safe labels (`-Name`) so raw `ScriptBlock` secrets never leak into logs.
 - **Unprivileged OS-Wide Status (`Get-AwakeStatus`):** Queries `powrprof.dll` without elevation to report both active session locks and system-wide wake requests across all open terminals and apps.
-- **Extended Type System & Custom Views:** Includes `.Types.ps1xml` computed properties (`PromptBadge`, `RemainingFormatted`, `Elapsed`, `IsAnyAwake`) and `.Format.ps1xml` compact Table/List views.
+- **Extended Type System & Custom Views:** Includes `.Types.ps1xml` computed properties (`PromptBadge`, `RemainingFormatted`, `IsAnyAwake`), sampled elapsed time, and `.Format.ps1xml` compact Table/List views.
 - **Air-Gapped Ready:** Ships with `Build-PSAwakeInstaller.ps1` to compile a single-file, SHA-256-verified offline installer (`dist\Install-PSAwake.ps1`).
 
 ---

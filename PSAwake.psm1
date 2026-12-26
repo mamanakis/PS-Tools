@@ -183,6 +183,13 @@ function Get-AwakeNow {
     return [datetimeoffset]::Now
 }
 
+function Get-AwakeLocalTimeZone {
+    [CmdletBinding()]
+    [OutputType([System.TimeZoneInfo])]
+    param()
+    return [System.TimeZoneInfo]::Local
+}
+
 function Get-AwakeMonotonicTime {
     [CmdletBinding()]
     [OutputType([double])]
@@ -262,7 +269,7 @@ function Resolve-AwakeUntil {
     # Use explicit -TimeZone when supplied; otherwise align with $Now.Offset if it differs from host Local
     $effectiveTz = $TimeZone
     if (-not $PSBoundParameters.ContainsKey('TimeZone')) {
-        $localOffsetAtNow = [System.TimeZoneInfo]::Local.GetUtcOffset($Now.DateTime)
+        $localOffsetAtNow = $TimeZone.GetUtcOffset($Now)
         if ($Now.Offset -ne $localOffsetAtNow) {
             $effectiveTz = [System.TimeZoneInfo]::CreateCustomTimeZone(
                 'PSAwakeOffset', $Now.Offset, 'PSAwakeOffset', 'PSAwakeOffset'
@@ -301,26 +308,35 @@ function Resolve-AwakeUntil {
         $targetZoneNow = [System.TimeZoneInfo]::ConvertTime($Now, $effectiveTz)
         $localCandidate = [datetime]::SpecifyKind($targetZoneNow.Date.Add($timeOfDay), [System.DateTimeKind]::Unspecified)
 
-        # Compare valid candidates by instant (including a repeated fall-back hour).
-        # An invalid clock time has no instant, so only roll past it once the local clock has passed it.
-        if ($effectiveTz.IsInvalidTime($localCandidate)) {
-            if ($localCandidate -le $targetZoneNow.DateTime) { $localCandidate = $localCandidate.AddDays(1) }
-        }
-        else {
-            $candidateDto = [datetimeoffset]::new($localCandidate, $effectiveTz.GetUtcOffset($localCandidate))
-            if ($candidateDto -gt $Now) { return $candidateDto }
+        # A time-only input selects the first occurrence still in the future.
+        # If today's gap is already behind the local clock, try tomorrow instead.
+        for ($day = 0; $day -lt 2; $day++) {
+            if ($effectiveTz.IsInvalidTime($localCandidate)) {
+                if ($day -eq 0 -and $localCandidate -le $targetZoneNow.DateTime) {
+                    $localCandidate = $localCandidate.AddDays(1)
+                    continue
+                }
+                $ex = [System.ArgumentException]::new(
+                    "-Until time '$Until' falls inside a Daylight Saving Time spring-forward gap in '$($effectiveTz.Id)'."
+                )
+                throw [System.Management.Automation.ErrorRecord]::new(
+                    $ex, 'InvalidDstUntilTime', [System.Management.Automation.ErrorCategory]::InvalidArgument, $Until
+                )
+            }
+
+            $offset = $effectiveTz.GetUtcOffset($localCandidate)
+            if ($effectiveTz.IsAmbiguousTime($localCandidate)) {
+                # The larger offset gives the earlier UTC occurrence.
+                $offsets = $effectiveTz.GetAmbiguousTimeOffsets($localCandidate)
+                $offset = if ($offsets[0] -gt $offsets[1]) { $offsets[0] } else { $offsets[1] }
+                $first = [datetimeoffset]::new($localCandidate, $offset)
+                if ($first -gt $Now) { return $first }
+                $offset = if ($offsets[0] -lt $offsets[1]) { $offsets[0] } else { $offsets[1] }
+            }
+            $candidateDto = [datetimeoffset]::new($localCandidate, $offset)
+            if ($candidateDto -gt $Now -or $day -eq 1) { return $candidateDto }
             $localCandidate = $localCandidate.AddDays(1)
         }
-
-        if ($effectiveTz.IsInvalidTime($localCandidate)) {
-            $ex = [System.ArgumentException]::new(
-                "-Until time '$Until' falls inside a Daylight Saving Time spring-forward gap in '$($effectiveTz.Id)'."
-            )
-            throw [System.Management.Automation.ErrorRecord]::new(
-                $ex, 'InvalidDstUntilTime', [System.Management.Automation.ErrorCategory]::InvalidArgument, $Until
-            )
-        }
-        return [datetimeoffset]::new($localCandidate, $effectiveTz.GetUtcOffset($localCandidate))
     }
 
     # Full date/time with explicit UTC ('Z') or numeric offset (+/-HH:mm)
@@ -345,10 +361,11 @@ function Resolve-AwakeUntil {
             )
         }
 
-        return $parsedDto.ToOffset($Now.Offset)
+        return [System.TimeZoneInfo]::ConvertTime($parsedDto, $effectiveTz)
     }
 
-    # Full date/time without explicit offset: prefer InvariantCulture for ISO YYYY-MM-DD prefixes
+    # Local full timestamps use the standard-time offset if the clock repeats.
+    # Prefer InvariantCulture for ISO YYYY-MM-DD prefixes.
     $parsedDt = [datetime]::MinValue
     $dtStyles = [System.Globalization.DateTimeStyles]::None
     if ($trimmed -match '^\d{4}-\d{2}-\d{2}') {
@@ -410,10 +427,17 @@ function Resolve-AwakeFilePath {
     }
 
     $item = Get-Item -LiteralPath $FilePath -ErrorAction Stop
-    if ($item.PSIsContainer) {
+    if ($item -is [System.IO.DirectoryInfo]) {
         $ex = [System.ArgumentException]::new("Path '$FilePath' is a directory. Specify a .ps1, .cmd, .bat, .exe, or .com file.")
         throw [System.Management.Automation.ErrorRecord]::new(
             $ex, 'AwakePathIsDirectory', [System.Management.Automation.ErrorCategory]::InvalidArgument, $FilePath
+        )
+    }
+
+    if ($item -isnot [System.IO.FileInfo]) {
+        $ex = [System.ArgumentException]::new("Path '$FilePath' is not a filesystem file.")
+        throw [System.Management.Automation.ErrorRecord]::new(
+            $ex, 'AwakePathNotFile', [System.Management.Automation.ErrorCategory]::InvalidArgument, $FilePath
         )
     }
 
@@ -481,8 +505,8 @@ function Enter-AwakeState {
         $threadStack.Peek().PSObject.Properties['RestorePending'] -and $threadStack.Peek().RestorePending) {
         Exit-AwakeState -Frame ($threadStack.Peek())
     }
-    $threadStack = Get-AwakeThreadStack -Create
     $nowDto = Get-AwakeNow
+    $startedAtSeconds = Get-AwakeMonotonicTime
     $targetLocal = if ($null -ne $TargetEndTime) { $TargetEndTime.LocalDateTime } else { $null }
     $targetUtc = if ($null -ne $TargetEndTime) { $TargetEndTime.UtcDateTime } else { $null }
     $frame = [PSCustomObject]@{
@@ -498,12 +522,13 @@ function Enter-AwakeState {
         OperationName     = $OperationName
         StartedAt         = $nowDto.LocalDateTime
         StartedAtUtc      = $nowDto.UtcDateTime
+        StartedAtSeconds  = $startedAtSeconds
         TargetEndTime     = $targetLocal
         TargetEndTimeUtc  = $targetUtc
         DeadlineSeconds   = $null
     }
 
-    if ($threadStack.Count -gt 0) {
+    if ($null -ne $threadStack -and $threadStack.Count -gt 0) {
         $frame.InheritedRawState = $threadStack.Peek().EffectiveRawState
     }
     $effectiveFlags = $requestedFlags -bor $frame.InheritedRawState
@@ -537,7 +562,7 @@ function Enter-AwakeState {
             if ($rollbackResult -eq 0) {
                 # The first call succeeded; keep a recovery record even though acquisition failed.
                 $frame.RestorePending = $true
-                $threadStack.Push($frame)
+                (Get-AwakeThreadStack -Create).Push($frame)
                 $errMessage = "$errMessage Rollback to 0x$($rollbackFlags.ToString('X8')) also failed. Cleanup is pending on this thread."
             }
             $winEx = [System.ComponentModel.Win32Exception]::new($mergeErrCode, $errMessage)
@@ -551,7 +576,7 @@ function Enter-AwakeState {
     $frame.DisplayOn = [bool]($effectiveFlags -band 2)
     $frame.Mode = if ($frame.DisplayOn) { 'System + Display' } else { 'SystemOnly' }
 
-    $threadStack.Push($frame)
+    (Get-AwakeThreadStack -Create).Push($frame)
     return $frame
 }
 
@@ -821,7 +846,7 @@ function Get-AwakeStatus {
 
 .PARAMETER Quiet
     Returns $true if this thread has a tracked frame, including pending restoration;
-    otherwise returns $false. Does not return the Windows-wide flags.
+    otherwise returns $false. Does not query Windows-wide flags.
 
 .EXAMPLE
     Get-AwakeStatus
@@ -852,6 +877,13 @@ function Get-AwakeStatus {
         [switch]$Quiet
     )
 
+    $threadStack = Get-AwakeThreadStack
+    $stackCount = if ($null -ne $threadStack) { $threadStack.Count } else { 0 }
+    $isActive = ($stackCount -gt 0)
+    if ($Quiet) {
+        return [bool]$isActive
+    }
+
     try {
         Initialize-AwakeInterop
     }
@@ -862,18 +894,15 @@ function Get-AwakeStatus {
     $sysRaw = Invoke-Win32GetSystemExecutionState
     $osSystemAwake = if ($null -ne $sysRaw) { [bool]($sysRaw -band 0x00000001) } else { $null }
     $osDisplayAwake = if ($null -ne $sysRaw) { [bool]($sysRaw -band 0x00000002) } else { $null }
-    $osAwayMode = if ($null -ne $sysRaw) { [bool]($sysRaw -band 0x00000040) } else { $null }
-
-    $threadStack = Get-AwakeThreadStack
-    $stackCount = if ($null -ne $threadStack) { $threadStack.Count } else { 0 }
-    $isActive = ($stackCount -gt 0)
-    if ($Quiet) {
-        return [bool]$isActive
-    }
 
     $topFrame = if ($isActive) { $threadStack.Peek() } else { $null }
+    $sampleSeconds = if ($isActive) { Get-AwakeMonotonicTime } else { $null }
+    $elapsed = if ($isActive -and $topFrame.PSObject.Properties['StartedAtSeconds']) {
+        [timespan]::FromSeconds([math]::Max(0, $sampleSeconds - $topFrame.StartedAtSeconds))
+    }
+    else { $null }
     $remaining = if ($isActive -and $topFrame.PSObject.Properties['DeadlineSeconds'] -and $null -ne $topFrame.DeadlineSeconds) {
-        $secondsLeft = $topFrame.DeadlineSeconds - (Get-AwakeMonotonicTime)
+        $secondsLeft = $topFrame.DeadlineSeconds - $sampleSeconds
         [timespan]::FromSeconds([math]::Max(0, [math]::Ceiling($secondsLeft)))
     }
     elseif ($isActive -and $null -ne $topFrame.TargetEndTime) {
@@ -905,9 +934,10 @@ function Get-AwakeStatus {
         StartedAt         = if ($isActive) { $topFrame.StartedAt } else { $null }
         TargetEndTime     = if ($isActive) { $topFrame.TargetEndTime } else { $null }
         Remaining         = $remaining
+        Elapsed           = $elapsed
         OSSystemRequired  = $osSystemAwake
         OSDisplayRequired = $osDisplayAwake
-        OSAwayMode        = $osAwayMode
+        OSAwayMode        = $null # SystemExecutionState does not document an away-mode bit.
     }
 }
 
@@ -935,7 +965,9 @@ function Start-Awake {
 
 .PARAMETER Until
     Local target time string. Time-only strings (e.g., '17:00') roll forward to tomorrow if
-    already past; explicit date/time strings must be in the future.
+    already past; during a repeated hour they select the first future occurrence.
+    Explicit date/time strings must be in the future. An ambiguous full local timestamp
+    uses standard time; give an explicit offset to select a particular occurrence.
 
 .PARAMETER ProcessId
     Keeps the system awake while the specified local process is running. Does not start or stop it.
@@ -1021,11 +1053,12 @@ function Start-Awake {
     }
 
     $now = Get-AwakeNow
+    $timeZone = Get-AwakeLocalTimeZone
     $endTime = $null
     $totalSeconds = ([long]$Hours * 3600L) + ([long]$Minutes * 60L) + [long]$Seconds
     if ($PSCmdlet.ParameterSetName -eq 'Until') {
         try {
-            $endTime = Resolve-AwakeUntil -Until $Until -Now $now
+            $endTime = Resolve-AwakeUntil -Until $Until -Now $now -TimeZone $timeZone
         }
         catch {
             $PSCmdlet.ThrowTerminatingError($_)
@@ -1035,7 +1068,7 @@ function Start-Awake {
     $inv = [System.Globalization.CultureInfo]::InvariantCulture
     $modeText = if ($DisplayOn) { 'System + Display' } else { 'System only (screen can sleep)' }
     if ($AllowDisplayOffWhileLocked) { $modeText = "$modeText; allow display off while locked" }
-    $targetDesc = if ($null -ne $endTime) { "until $($endTime.ToString('yyyy-MM-dd HH:mm:ss', $inv))" }
+    $targetDesc = if ($null -ne $endTime) { "until $($endTime.ToString('yyyy-MM-dd HH:mm:ss zzz', $inv))" }
     elseif ($totalSeconds -gt 0) { "for $totalSeconds seconds" }
     elseif ($ProcessId -ne 0) { "until process $ProcessId exits" }
     else { 'indefinitely' }
@@ -1071,14 +1104,15 @@ function Start-Awake {
         $frame = Enter-AwakeState -DisplayOn:($DisplayOn -and -not $isLocked) -SourceCommand 'Start-Awake' `
             -OperationName $operationName -TargetEndTime $endTime
         if ($isTimed -and $null -eq $endTime) {
-            $frame.DeadlineSeconds = (Get-AwakeMonotonicTime) + $totalSeconds
-            $endTime = (Get-AwakeNow).AddSeconds($totalSeconds)
+            $frame.StartedAtSeconds = Get-AwakeMonotonicTime
+            $frame.DeadlineSeconds = $frame.StartedAtSeconds + $totalSeconds
+            $endTime = [System.TimeZoneInfo]::ConvertTime((Get-AwakeNow).AddSeconds($totalSeconds), $timeZone)
             $frame.TargetEndTime = $endTime.LocalDateTime
             $frame.TargetEndTimeUtc = $endTime.UtcDateTime
         }
 
         $activeDesc = if ($null -ne $frame.DeadlineSeconds) {
-            "for $totalSeconds seconds (estimated end $($endTime.ToString('yyyy-MM-dd HH:mm:ss', $inv)))"
+            "for $totalSeconds seconds (estimated end $($endTime.ToString('yyyy-MM-dd HH:mm:ss zzz', $inv)))"
         }
         else { $targetDesc }
         Write-AwakeInfo -Message "Awake [$($frame.Mode)] $activeDesc. Press Ctrl+C to stop..." -Quiet $Quiet.IsPresent -RespectCallerPreference $hasInfoPref
@@ -1264,10 +1298,10 @@ function Invoke-WithAwake {
         Write-AwakeInfo -Message "[Awake: $($frame.Mode)] Running '$operationLabel'..." -Quiet $Quiet.IsPresent -RespectCallerPreference $hasInfoPref
 
         if ($PSCmdlet.ParameterSetName -eq 'ScriptBlock') {
-            if ($ArgumentList) { & $ScriptBlock @ArgumentList } else { & $ScriptBlock }
+            if ($null -ne $ArgumentList -and $ArgumentList.Count -gt 0) { & $ScriptBlock @ArgumentList } else { & $ScriptBlock }
         }
         else {
-            if ($ArgumentList) { & $resolvedFilePath @ArgumentList } else { & $resolvedFilePath }
+            if ($null -ne $ArgumentList -and $ArgumentList.Count -gt 0) { & $resolvedFilePath @ArgumentList } else { & $resolvedFilePath }
         }
     }
     finally {
@@ -1607,21 +1641,29 @@ Register-ArgumentCompleter -CommandName @('Start-Awake', 'awake') -ParameterName
 Register-ArgumentCompleter -CommandName @('Invoke-WithAwake', 'iawake') -ParameterName 'FilePath' -ScriptBlock {
     param($commandName, $parameterName, $wordToComplete)
     $null = $commandName, $parameterName
-    $cleanWord = if ($wordToComplete) { $wordToComplete.Trim('"', "'") } else { '' }
-    $search = if ($cleanWord) { "$cleanWord*" } else { '*' }
-    Get-ChildItem -Path $search -ErrorAction SilentlyContinue |
-        Where-Object { $_.PSIsContainer -or $_.Extension -in '.ps1', '.exe', '.bat', '.cmd', '.com' } |
+    $cleanWord = if ($wordToComplete) { $wordToComplete } else { '' }
+    if ($cleanWord.StartsWith("'")) {
+        $cleanWord = ($cleanWord.Substring(1) -replace "'$", '').Replace("''", "'")
+    }
+    elseif ($cleanWord.StartsWith('"')) {
+        $cleanWord = $cleanWord.Substring(1) -replace '"$', ''
+    }
+    $split = $cleanWord.LastIndexOfAny([char[]]'\/') + 1
+    $prefix = if ($split -gt 0) { $cleanWord.Substring(0, $split) } else { '.\' }
+    $leaf = $cleanWord.Substring($split)
+    Get-ChildItem -LiteralPath $prefix -ErrorAction SilentlyContinue |
+        Where-Object {
+            ($_ -is [System.IO.DirectoryInfo] -or
+            ($_ -is [System.IO.FileInfo] -and $_.Extension -in '.ps1', '.exe', '.bat', '.cmd', '.com')) -and
+            $_.Name.StartsWith($leaf, [System.StringComparison]::OrdinalIgnoreCase)
+        } |
         ForEach-Object {
-            $rel = Resolve-Path -LiteralPath $_.FullName -Relative -ErrorAction SilentlyContinue
-            if (-not $rel) { $rel = ".\$($_.Name)" }
-            $path = if ($_.PSIsContainer) {
-                ($rel -replace '^\.\\', '') + '\'
-            }
-            else {
-                $rel
-            }
-            $quoted = if ($path -match '\s') { "'$path'" } else { $path }
-            [System.Management.Automation.CompletionResult]::new($quoted, $_.Name, 'ProviderItem', $_.FullName)
+            $isDirectory = $_ -is [System.IO.DirectoryInfo]
+            $path = $prefix + $_.Name
+            if ($isDirectory) { $path += '\' }
+            $quoted = if ($path -match '[^a-zA-Z0-9_.:\\/-]') { "'" + $path.Replace("'", "''") + "'" } else { $path }
+            $kind = if ($isDirectory) { 'ProviderContainer' } else { 'ProviderItem' }
+            [System.Management.Automation.CompletionResult]::new($quoted, $_.Name, $kind, $_.FullName)
         }
 }
 

@@ -124,6 +124,10 @@
                 <PropertyName>Remaining</PropertyName>
               </ListItem>
               <ListItem>
+                <Label>Elapsed</Label>
+                <PropertyName>Elapsed</PropertyName>
+              </ListItem>
+              <ListItem>
                 <Label>OSSystemRequired</Label>
                 <PropertyName>OSSystemRequired</PropertyName>
               </ListItem>

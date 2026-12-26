@@ -29,7 +29,7 @@ Get-AwakeStatus | Format-List
 (Get-AwakeStatus).IsAnyAwake
 ```
 
-- `IsSessionActive` reflects the calling PowerShell thread's lock stack.
+- `IsSessionActive` reflects the calling PowerShell thread's lock stack. `-Quiet` inspects only this stack and does not query Windows.
 - `OSSystemRequired` and `OSDisplayRequired` query `powrprof.dll!CallNtPowerInformation` across **all** running processes and terminals without requiring Administrator rights.
 
 ### Using Windows `powercfg` (Elevated Administrator Prompt)
@@ -53,7 +53,8 @@ Look for your `pwsh.exe` or `powershell.exe` under `SYSTEM:` and under `DISPLAY:
 | `InvalidDstUntilTime` | Requested local `-Until` clock time falls inside a non-existent Daylight Saving Time spring-forward gap on the selected date. An already elapsed gap rolls forward for time-only input, not for a dated timestamp. | Choose a valid local wall-clock time (such as `'03:00'`) or pass an unambiguous ISO-8601 UTC/offset timestamp (`'2026-03-08T09:30:00Z'`). |
 | `InvalidUntilFormat` | `-Until` string could not be parsed, contained an invalid calendar date (e.g., `2026-02-29`), or used an out-of-range clock (`25:00`, `13:30 PM`). | Use `HH:mm`, `HH:mm:ss`, `h:mm tt`, `yyyy-MM-dd HH:mm[:ss]`, or ISO-8601 (`yyyy-MM-ddTHH:mm:ssZ` / `±HH:mm`). |
 | `PlatformNotSupported` | Command was invoked on Linux or macOS (`$env:OS -ne 'Windows_NT'`). | `PSAwake` targets Windows Win32 APIs; on macOS use built-in `caffeinate`, and on Linux use `systemd-inhibit`. |
-| `Unsupported file extension` (`Invoke-WithAwake -FilePath`) | `-FilePath` pointed to a non-executable document (e.g., `.txt`, `.md`) or directory. | Pass an existing `.ps1`, `.cmd`, `.bat`, `.exe`, or `.com` file, or invoke arbitrary PowerShell commands inside a `{ ScriptBlock }`. |
+| `AwakePathNotFile` / `AwakePathIsDirectory` | `-FilePath` resolved to a non-filesystem item or directory. | Supply a literal path to an existing file. |
+| `UnsupportedFileExtension` (`Invoke-WithAwake -FilePath`) | `-FilePath` pointed to an unsupported file (e.g., `.txt`, `.md`). | Pass an existing `.ps1`, `.cmd`, `.bat`, `.exe`, or `.com` file, or invoke arbitrary PowerShell commands inside a `{ ScriptBlock }`. |
 
 ---
 

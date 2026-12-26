@@ -48,6 +48,8 @@ Start-Awake -ProcessId 1234
 
 Fixed durations use elapsed time starting at acquisition; `-Until` instead tracks the specified wall-clock instant. `TargetEndTime` for a fixed duration is an estimate made at acquisition, while `Remaining` uses the elapsed timer.
 
+When the local clock repeats an hour, a time-only `-Until` selects the first occurrence still in the future. A full local timestamp in the repeated hour uses standard time; specify an ISO 8601 offset to select the other occurrence. Banners display the local UTC offset at the deadline, not the offset at launch.
+
 Lock awareness is opt-in for `Start-Awake` only. It checks the current Windows session about once a second. Locking drops only this invocation’s display request, and unlocking restores it only while the invocation remains active. It does not force the monitor off, reset or pause a timer, change Windows lock policy, or override display requests held by an outer invocation or another application. If the initial lock state is unknown, the normal `-DisplayOn` behavior applies until a valid state is read; transient query failures retain the last known state.
 
 Process binding requests only permission to wait for the target. The command does not start, stop, or follow children of that process. A missing, inaccessible, or already-exited target does not acquire a wake request. `Ctrl+C` requests cleanup without stopping the target; see [pending restoration](troubleshooting.md#3-common-error-reference-fullyqualifiederrorid) if cleanup fails. The target is resolved only for a real run, not for `-WhatIf`.
@@ -89,7 +91,7 @@ Reports active session locks on the calling thread alongside unprivileged OS-wid
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `-Quiet` (`-q`) | `switch` | `false` | Returns `[bool]` (`$true` if this thread has a tracked wake-lock frame, including pending restoration, `$false` otherwise) instead of a `PSAwake.Status` object. |
+| `-Quiet` (`-q`) | `switch` | `false` | Returns `[bool]` (`$true` if this thread has a tracked wake-lock frame, including pending restoration, `$false` otherwise) without querying Windows-wide flags. |
 
 #### Key `PSAwake.Status` Properties & ETS Shortcuts
 
@@ -99,8 +101,9 @@ Reports active session locks on the calling thread alongside unprivileged OS-wid
 | `SessionMode` (`Mode`) | `string` | `System + Display` | `Inactive`, `SystemOnly`, `System + Display`, or `Restore pending` if Windows did not confirm cleanup. |
 | `NestingDepth` (`Depth`) | `int` | `2` | Active depth of nested `Invoke-WithAwake` calls on this thread. |
 | `RemainingFormatted` | `string` | `1d 02:00:00` | `-`, `Indefinite`, or multi-day `Xd hh:mm:ss` countdown. |
-| `Elapsed` | `timespan?` | `00:14:22` | Elapsed runtime of the top-most session lock. |
-| `IsAnyAwake` | `bool` | `True` | `$true` if this thread is active or Windows reports a system, display, or away-mode request. |
+| `Elapsed` | `timespan?` | `00:14:22` | Monotonic elapsed time for the top-most lock, sampled with `Remaining`. Query again for refreshed values. |
+| `IsAnyAwake` | `bool` | `True` | `$true` if this thread is active or Windows reports a system or display request. |
+| `OSAwayMode` | `bool?` | `$null` | Retained for compatibility; the documented Windows status query does not provide an away-mode value. |
 | `PromptBadge` | `string` | `[AWAKE+DISP]` | Ready-to-render prompt tag (`[AWAKE]`, `[AWAKE+DISP]`, `[OS:AWAKE]`, `[OS:AWAKE+DISP]`, or empty). |
 | `Summary` (`PropertySet`) | `PropertySet` | `awakestatus \| Select-Object Summary` | Projects the 7 compact summary fields. |
 
@@ -108,7 +111,7 @@ Reports active session locks on the calling thread alongside unprivileged OS-wid
 # Compact 7-column status table (default view)
 awakestatus
 
-# Full 12-property list view
+# Full 13-property list view
 awakestatus | Format-List
 
 # Project the built-in Summary PropertySet

@@ -3,7 +3,7 @@
     RootModule           = 'PSAwake.psm1'
 
     # Version number of this module
-    ModuleVersion        = '2.5.3'
+    ModuleVersion        = '2.5.4'
 
     # Supported PSEditions (Windows PowerShell 5.1 Desktop & PowerShell 7+ Core)
     CompatiblePSEditions = @('Desktop', 'Core')
@@ -30,6 +30,15 @@
         'PSAwake.Format.ps1xml'
     )
 
+
+    # Runtime payload shared by the offline installer and the release ZIP.
+    FileList             = @(
+        'PSAwake.psd1'
+        'PSAwake.Types.ps1xml'
+        'PSAwake.Format.ps1xml'
+        'PSAwake.psm1'
+        'en-US/about_PSAwake.help.txt'
+    )
 
     # Functions to export from this module (explicit list for fast auto-discovery)
     FunctionsToExport    = @(
@@ -73,7 +82,7 @@
             )
             LicenseUri   = 'https://github.com/mamanakis/PS-Tools/blob/main/LICENSE'
             ProjectUri   = 'https://github.com/mamanakis/PS-Tools'
-            ReleaseNotes = 'v2.5.3: Fix wake lifecycle cleanup, DST rollover, and status reporting; split contributor tests and add native process-exit acceptance'
+            ReleaseNotes = 'v2.5.4: Fix deadline resolution, wrapped workload arguments, wake-state recovery, and installer/CI checks'
         }
     }
 }

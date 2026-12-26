@@ -44,7 +44,7 @@ This specification defines the functional, non-functional, interface, packaging,
   1. The path exists (throws `*Cannot find*` otherwise).
   2. The path is not a directory (throws `*directory*` otherwise).
   3. The file extension is an allowed executable/script type (`.ps1`, `.cmd`, `.bat`, `.exe`, `.com`; throws `*Unsupported file extension*` otherwise).
-- **FR-03.4:** `Invoke-WithAwake` MUST pass `-ArgumentList` to the invoked `ScriptBlock` or script/executable and return all pipeline output unmodified (`[OutputType([psobject])]`).
+- **FR-03.4:** `Invoke-WithAwake` MUST pass `-ArgumentList` (including a single false-valued argument) to the invoked `ScriptBlock` or script/executable and return all pipeline output unmodified (`[OutputType([psobject])]`).
 - **FR-03.5:** Native executable exit codes (`$LASTEXITCODE`) MUST be preserved without assigning to automatic variables.
 - **FR-03.6:** Terminating exceptions thrown by the workload MUST propagate unchanged to the caller. Even if state restoration fails under `$ErrorActionPreference = 'Stop'`, the cleanup failure MUST NOT mask the primary workload exception.
 - **FR-03.7:** During `-WhatIf` and stream-6 logging, `Invoke-WithAwake` MUST use `-Name` (or filename for `-FilePath`, or a generic label) and MUST NEVER echo raw `ScriptBlock` source text into host output or PowerShell transcripts.
@@ -60,16 +60,16 @@ This specification defines the functional, non-functional, interface, packaging,
 - **FR-04.5:** Module unload (`$MyInvocation.MyCommand.ScriptBlock.Module.OnRemove`) MUST perform best-effort restoration of the executing thread's baseline state and remove only that thread’s stack entry after successful restoration.
 
 ### FR-05: Unprivileged Status Inspection (`Get-AwakeStatus` / Aliases `awakestatus`, `gawake`)
-- **FR-05.1:** `Get-AwakeStatus` MUST return a `[PSCustomObject]` with `PSTypeName = 'PSAwake.Status'` containing 12 base properties:
-  `ProcessId`, `IsSessionActive`, `NestingDepth`, `SessionMode`, `SourceCommand`, `OperationName`, `StartedAt`, `TargetEndTime`, `Remaining`, `OSSystemRequired`, `OSDisplayRequired`, `OSAwayMode`.
-- **FR-05.2:** When `-Quiet` (`-q`) is specified, `Get-AwakeStatus` MUST return `[bool]` (`$true` if the calling thread has a tracked frame, including pending restoration, `$false` otherwise).
-- **FR-05.3:** If `powrprof.dll` returns `$null` (unavailable/mocked), `OSSystemRequired`, `OSDisplayRequired`, and `OSAwayMode` MUST be `$null`.
-- **FR-05.4:** For fixed durations, `Remaining` MUST use the monotonic deadline, not the projected `TargetEndTime`. For `-Until`, it MUST use the difference between the resolved deadline and current wall-clock time. Round positive values up to whole seconds and clamp expired timers to `[timespan]::Zero`. With no timed deadline, `Remaining` is `$null`.
+- **FR-05.1:** `Get-AwakeStatus` MUST return a `[PSCustomObject]` with `PSTypeName = 'PSAwake.Status'` containing 13 base properties:
+  `ProcessId`, `IsSessionActive`, `NestingDepth`, `SessionMode`, `SourceCommand`, `OperationName`, `StartedAt`, `TargetEndTime`, `Remaining`, `Elapsed`, `OSSystemRequired`, `OSDisplayRequired`, `OSAwayMode`.
+- **FR-05.2:** When `-Quiet` (`-q`) is specified, `Get-AwakeStatus` MUST return `[bool]` (`$true` if the calling thread has a tracked frame, including pending restoration, `$false` otherwise) without initializing or querying native status interop.
+- **FR-05.3:** If `powrprof.dll` returns `$null` (unavailable/mocked), `OSSystemRequired` and `OSDisplayRequired` MUST be `$null`. `OSAwayMode` MUST be retained as `$null`: the documented query does not supply it.
+- **FR-05.4:** For fixed durations, `Remaining` MUST use the monotonic deadline, not the projected `TargetEndTime`. For `-Until`, it MUST use the difference between the resolved deadline and current wall-clock time. Round positive values up to whole seconds and clamp expired timers to `[timespan]::Zero`. With no timed deadline, `Remaining` is `$null`. `Elapsed` MUST be a monotonic snapshot, sampled with `Remaining`, or `$null` when inactive.
 - **FR-05.5:** `Get-AwakeStatus` MUST declare `[OutputType('PSAwake.Status', [bool])]`.
 
 ### FR-06: Time, Timezone, DST, ISO-8601 & Culture Resilience
-- **FR-06.1:** Time-only `-Until` inputs (e.g., `17:00`, `21:30`, `5:30 PM`, `00:00`) MUST anchor to the calendar date of `[System.TimeZoneInfo]::ConvertTime($Now, $effectiveTz)` in the effective timezone/offset. If the resulting instant is `<= $Now`, it MUST roll forward by 1 calendar day (preserving wall-clock hour across DST fall-back and handling leap years and Dec 31 -> Jan 1 rollovers).
-- **FR-06.2:** Full date/time `-Until` inputs (e.g., `2020-01-01 17:00`, `2026-12-14T02:00:00Z`, `2026-12-14T07:30:00+05:30`) MUST NOT roll forward; if `<= $Now`, they MUST throw `PastUntilTimestamp`.
+- **FR-06.1:** Time-only `-Until` inputs (e.g., `17:00`, `21:30`, `5:30 PM`, `00:00`) MUST anchor to the calendar date of `[System.TimeZoneInfo]::ConvertTime($Now, $effectiveTz)` in the effective timezone/offset. A repeated local time MUST select the first occurrence later than `$Now`; if no occurrence remains, roll forward by one calendar day without changing its wall-clock hour.
+- **FR-06.2:** Full date/time `-Until` inputs (e.g., `2020-01-01 17:00`, `2026-12-14T02:00:00Z`, `2026-12-14T07:30:00+05:30`) MUST NOT roll forward; if `<= $Now`, they MUST throw `PastUntilTimestamp`. An ambiguous local timestamp without an explicit offset uses standard time. Display the local offset in effect at the deadline.
 - **FR-06.3:** Unparseable strings, invalid calendar dates (e.g., `2026-02-29`), or out-of-range clocks (`25:00`, `13:30 PM`) MUST throw `InvalidUntilFormat`.
 - **FR-06.4:** Non-existent DST spring-forward gap times (e.g., `2026-03-08 02:30` in `Mountain Standard Time`) MUST throw `InvalidDstUntilTime`.
 - **FR-06.5:** Multi-day durations (`>= 24h`) MUST format as `{Days}d {hh:mm:ss}` (or `{Days}d {hh:mm:ss.ff}` with `-IncludeMilliseconds`) using `InvariantCulture`, never wrapping modulo 24 hours.
@@ -79,11 +79,11 @@ This specification defines the functional, non-functional, interface, packaging,
 ### FR-07: Extended Type System & Custom Views
 - **FR-07.1:** `PSAwake.Types.ps1xml` MUST define for `PSAwake.Status`:
   - `AliasProperty`: `Active` (`IsSessionActive`), `Mode` (`SessionMode`), `Depth` (`NestingDepth`).
-  - `ScriptProperty`: `IsAnyAwake`, `IsIndefinite`, `Elapsed`, `RemainingFormatted` (`-` when inactive, `Indefinite` when active without `TargetEndTime`, multi-day formatted otherwise), `PromptBadge` (`[AWAKE+DISP]`, `[AWAKE]`, `[OS:AWAKE]`, `[OS:AWAKE+DISP]`, or empty).
+  - `ScriptProperty`: `IsAnyAwake`, `IsIndefinite`, `RemainingFormatted` (`-` when inactive, `Indefinite` when active without `TargetEndTime`, multi-day formatted otherwise), `PromptBadge` (`[AWAKE+DISP]`, `[AWAKE]`, `[OS:AWAKE]`, `[OS:AWAKE+DISP]`, or empty).
   - `PropertySet`: `Summary` (`IsSessionActive`, `SessionMode`, `NestingDepth`, `RemainingFormatted`, `OSSystemRequired`, `OSDisplayRequired`, `OperationName`).
 - **FR-07.2:** `PSAwake.Format.ps1xml` MUST define:
   - `PSAwake.Status.TableView`: Compact 7-column default table (`Active`, `SessionMode`, `Depth`, `Remaining`, `OSSystem`, `OSDisplay`, `Operation`).
-  - `PSAwake.Status.ListView`: Full 12-property list view for `Format-List`.
+  - `PSAwake.Status.ListView`: Full 13-property list view for `Format-List`.
 
 ### FR-08: Interactive Tab Completion
 - **FR-08.1:** `Register-ArgumentCompleter` MUST provide dynamic tab-completion for:
@@ -91,7 +91,7 @@ This specification defines the functional, non-functional, interface, packaging,
   - `Invoke-WithAwake` / `iawake`: `-FilePath` (filtering to directories and supported executable/script extensions, quoting paths containing spaces).
 
 ### FR-09: Self-Contained Offline Installer (`Build-PSAwakeInstaller.ps1` -> `dist\Install-PSAwake.ps1`)
-- **FR-09.1:** `Build-PSAwakeInstaller.ps1` MUST validate all 5 required source files (`PSAwake.psd1`, `PSAwake.Types.ps1xml`, `PSAwake.Format.ps1xml`, `PSAwake.psm1`, and `en-US\about_PSAwake.help.txt`), verify manifest/XML/AST syntax, compute UTF-8 BOM SHA-256 hashes, embed payloads as single-quoted escaped PowerShell strings (immune to here-string collisions), AST-validate the generated output, and write `dist\Install-PSAwake.ps1` as UTF-8 without BOM.
+- **FR-09.1:** `Build-PSAwakeInstaller.ps1` MUST validate the five runtime files listed in `PSAwake.psd1` `FileList` (`PSAwake.psd1`, `PSAwake.Types.ps1xml`, `PSAwake.Format.ps1xml`, `PSAwake.psm1`, and `en-US\about_PSAwake.help.txt`), verify manifest/XML/AST syntax, compute UTF-8 BOM SHA-256 hashes, embed payloads as single-quoted escaped PowerShell strings (immune to here-string collisions), AST-validate the generated output, and write `dist\Install-PSAwake.ps1` as UTF-8 without BOM.
 - **FR-09.2:** The generated `Install-PSAwake.ps1` MUST support:
   - `-Edition` (`All`, `Desktop`, `Core`)
   - `-Scope` (`CurrentUser`, `AllUsers` with elevation check)
@@ -100,7 +100,7 @@ This specification defines the functional, non-functional, interface, packaging,
   - `-NoImport` (installs files without importing or calling `Get-AwakeStatus`)
   - `-Uninstall` (removes module directories and cleans only the managed `$PROFILE` block)
   - `-WhatIf` / `-Confirm` (`SupportsShouldProcess = $true`)
-- **FR-09.3:** Installed module files MUST be staged transactionally in a unique `.staging-*` directory as UTF-8 with BOM (CRLF), verified against their embedded SHA-256 hashes and `Test-ModuleManifest`, and then activated with same-parent renames. On activation failure, restore any prior version from `.backup-*`; if restoration fails, report both errors and the backup path without deleting the backup.
+- **FR-09.3:** Installed module files MUST be staged transactionally in a unique `.staging-*` directory as UTF-8 with BOM (CRLF), verified against their embedded SHA-256 hashes and `Test-ModuleManifest`, and then activated with same-parent renames. On activation failure, restore any prior version from `.backup-*`; if restoration fails, report both errors and the backup path without deleting the backup. Each approved edition activates independently. Profile edits occur after activation and failures warn without rolling back modules. Automatic import MUST be deferred when a loaded module has an active or restore-pending frame on the calling thread or its status cannot be determined.
 - **FR-09.4:** `Install-PSAwake.ps1` MUST execute its body inside an isolated `& { ... }` scriptblock so dot-sourcing does not leak internal variables (`$files`, `$targets`, `$moduleVersion`) or modifies caller `$ErrorActionPreference`.
 
 ### FR-10: Local Build & Quality Gate Orchestrator (`Invoke-Build.ps1`)
@@ -114,10 +114,11 @@ This specification defines the functional, non-functional, interface, packaging,
   - `-WorkspacePath` (sandbox execution) and `-PassThru` (`PSAwake.BuildResult` object).
 
 ### FR-11: CI/CD & Automated GitHub Releases
-- **FR-11.1:** `.github\workflows\ci.yml` MUST trigger on push/PR to `main`/`master` and `workflow_dispatch` with read-only permissions (`contents: read`, and `actions: read` for test evidence), pinned actions, and shared build gates sourced from `PSAwake.BuildSettings.psd1`. It runs three jobs on `windows-latest`:
+- **FR-11.1:** `.github\workflows\ci.yml` MUST trigger on push/PR to `main`/`master` and `workflow_dispatch` with read-only permissions (`contents: read`, and `actions: read` for test evidence), pinned actions, and shared build gates sourced from `PSAwake.BuildSettings.psd1`. It runs four jobs on `windows-latest`:
   1. `lint`: Non-mutating formatting check via `Invoke-Formatter`, manifest validation, and `PSScriptAnalyzer`.
   2. `test`: Matrix across PowerShell 7 (`pwsh`) and Windows PowerShell 5.1 (`powershell`), enforcing the shared coverage floor for the configured coverage targets, and uploading NUnit + JaCoCo artifacts (14-day retention) for fresh runs. Only on a push to `main`, an opt-in policy MAY reuse a successful, fresh, trusted PR result per PowerShell leg for the exact tracked tree and runner/toolchain fingerprint. The current job MUST link the original evidence and otherwise run the test gate; see [Contributor Workflow](../governance/contributor-workflow.md#pester-evidence-reuse-on-pushes-to-main).
   3. `package`: Compile `dist\Install-PSAwake.ps1`, compute `.sha256`, smoke-test `-AddPromptBadge -WhatIf` and `-Edition Core`, and upload artifacts (30-day retention).
+  4. `installer-acceptance`: Download the exact CI installer by artifact ID, check its SHA-256, run lifecycle and native cases in both editions, and retain test reports.
 - **FR-11.2:** `.github\workflows\release.yml` MUST run on `v*` tag pushes and support a verification-only manual rehearsal. It MUST use three stages:
   1. `build` (`contents: read`): Match the version in the release tag to `PSAwake.psd1`, package the installer and versioned ZIP once, and produce a checksum manifest and release notes. Preserve the build artifact ID and checksum-manifest SHA-256 as job outputs.
   2. `verify` (`contents: read`): Run pinned PSScriptAnalyzer on Core and pinned Pester on both PowerShell 7 and Windows PowerShell 5.1. Both legs MUST apply the shared coverage floor, verify the hashes and smoke-test the installer and ZIP downloaded by the build artifact ID, and run package lifecycle and real Win32 restoration checks.
@@ -148,6 +149,7 @@ This specification defines the functional, non-functional, interface, packaging,
 |---|---|---|---|
 | `PlatformNotSupported` | `Initialize-AwakeInterop` | Terminating | Running on non-Windows OS |
 | `InvalidUntilFormat` | `Resolve-AwakeUntil` | Terminating | Unparseable `-Until`, invalid calendar date, or out-of-range clock |
+| `AwakePathNotFile` | `Resolve-AwakeFilePath` | Terminating | Literal path refers to a non-filesystem item |
 | `PastUntilTimestamp` | `Resolve-AwakeUntil` | Terminating | Full date/time `-Until` is `<= $Now` |
 | `InvalidDstUntilTime` | `Resolve-AwakeUntil` | Terminating | `-Until` falls inside a DST spring-forward invalid gap |
 | `SetExecutionStateFailed` | `Enter-AwakeState` | Terminating | Initial `SetThreadExecutionState` returns `0` |

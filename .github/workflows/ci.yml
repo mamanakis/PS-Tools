@@ -131,6 +131,8 @@ jobs:
 
   package:
     name: Build Offline Installer
+    outputs:
+      installer_id: ${{ steps.upload_installer.outputs.artifact-id }}
     needs: [ lint, test ]
     runs-on: windows-latest
     steps:
@@ -148,10 +150,18 @@ jobs:
               Select-Object -ExpandProperty Hash |
               Out-File -FilePath .\dist\Install-PSAwake.ps1.sha256 -Encoding ascii
 
-          .\dist\Install-PSAwake.ps1 -AddPromptBadge -WhatIf
-          .\dist\Install-PSAwake.ps1 -Edition Core
+          $documents = Join-Path $env:RUNNER_TEMP ('psawake-ci-' + [guid]::NewGuid().ToString('N'))
+          try {
+              .\dist\Install-PSAwake.ps1 -DocumentsRoot $documents -AddPromptBadge -WhatIf
+              if (Test-Path -LiteralPath $documents) { throw 'Installer preview wrote to disk.' }
+              .\dist\Install-PSAwake.ps1 -DocumentsRoot $documents -Edition Core
+          }
+          finally {
+              if (Test-Path -LiteralPath $documents) { Remove-Item -LiteralPath $documents -Recurse -Force }
+          }
 
       - name: Upload Offline Installer Artifact
+        id: upload_installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: PSAwake-Offline-Installer
@@ -159,3 +169,89 @@ jobs:
             dist/Install-PSAwake.ps1
             dist/Install-PSAwake.ps1.sha256
           retention-days: 30
+          if-no-files-found: error
+
+  installer-acceptance:
+    name: Exact Installer Acceptance (${{ matrix.edition }})
+    needs: package
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - edition: Core
+            shell: pwsh
+            module_dir: PowerShell
+          - edition: Desktop
+            shell: powershell
+            module_dir: WindowsPowerShell
+    steps:
+      - name: Check out acceptance tests
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the exact CI installer
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.installer_id }}
+          path: ${{ runner.temp }}/psawake-ci-installer
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Run installer lifecycle and native Win32 tests (Core)
+        timeout-minutes: 15
+        if: matrix.shell == 'pwsh'
+        shell: pwsh
+        env: &ci_acceptance_env
+          INSTALL_EDITION: ${{ matrix.edition }}
+          MODULE_DIR: ${{ matrix.module_dir }}
+        run: &ci_acceptance_run |
+          $ErrorActionPreference = 'Stop'
+          if ($PSVersionTable.PSEdition -cne $env:INSTALL_EDITION) { throw 'Unexpected test engine.' }
+          $pins = Import-PowerShellDataFile -LiteralPath .\PSAwake.BuildSettings.psd1
+          if (-not (Get-Module -Name Pester -ListAvailable | Where-Object -Property Version -EQ ([version]$pins.PesterVersion))) {
+              if ($PSVersionTable.PSEdition -eq 'Desktop') {
+                  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+                  Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Scope CurrentUser -Force | Out-Null
+              }
+              Install-Module -Name Pester -RequiredVersion $pins.PesterVersion -Repository PSGallery -Scope CurrentUser -Force
+          }
+          Import-Module -Name Pester -RequiredVersion $pins.PesterVersion -Force
+          $manifest = Import-PowerShellDataFile -LiteralPath .\PSAwake.psd1
+          $dir = Join-Path $env:RUNNER_TEMP 'psawake-ci-installer'
+          $installer = Join-Path $dir 'Install-PSAwake.ps1'
+          $hash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
+          if ($hash -cne (Get-Content -LiteralPath "$installer.sha256" -Raw).Trim()) { throw 'CI installer checksum mismatch.' }
+          $container = New-PesterContainer -Path .\tests\acceptance\PSAwake.Installer.Tests.ps1 -Data @{
+              InstallerPath = $installer
+              Version = $manifest.ModuleVersion
+              Edition = $env:INSTALL_EDITION
+              ModuleDirectory = $env:MODULE_DIR
+          }
+          $config = New-PesterConfiguration
+          $config.Run.Container = @($container)
+          $config.Run.PassThru = $true
+          $config.TestResult.Enabled = $true
+          $config.TestResult.OutputFormat = 'NUnitXml'
+          $config.TestResult.OutputPath = Join-Path $env:RUNNER_TEMP "installer-acceptance-$env:INSTALL_EDITION.xml"
+          $result = Invoke-Pester -Configuration $config
+          $os = Get-CimInstance -ClassName Win32_OperatingSystem
+          $commit = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $commit -cne $env:GITHUB_SHA) { throw 'Acceptance checkout does not match the CI commit.' }
+          "Commit: $commit; installer SHA-256: $hash; Windows build: $($os.BuildNumber); PowerShell: $($PSVersionTable.PSVersion); passed $($result.PassedCount)/$($result.TotalCount)." |
+              Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
+          if ($result.Result -ne 'Passed' -or $result.TotalCount -lt 13 -or $result.PassedCount -ne $result.TotalCount) {
+              throw 'Exact CI installer acceptance tests did not all pass.'
+          }
+      - name: Run installer lifecycle and native Win32 tests (Desktop)
+        timeout-minutes: 15
+        if: matrix.shell == 'powershell'
+        shell: powershell
+        env: *ci_acceptance_env
+        run: *ci_acceptance_run
+      - name: Retain installer acceptance report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-installer-acceptance-${{ matrix.edition }}
+          path: ${{ runner.temp }}/installer-acceptance-${{ matrix.edition }}.xml
+          retention-days: 14

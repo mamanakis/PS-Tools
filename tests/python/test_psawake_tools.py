@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from unittest.mock import Mock, patch
 import zipfile
@@ -511,6 +512,26 @@ jobs:
         self.assertEqual([(i['name'], i['location']) for i in issues], [
             ('marix', 'steps.run'), ('matrix', 'steps.shell'),
         ])
+
+    def test_yaml_comments_and_anchored_run_scalar(self):
+        data = textwrap.dedent("""\
+            jobs:
+              build:
+                runs-on: windows-latest # ignore ${{ marix.runner }}
+                steps:
+                  - name: "Check # ${{ marix.name }}" # ignore ${{ unknown.example }}
+                    run: &shared |2- # ignore ${{ marix.after_anchor }}
+                      # still interpolated: ${{ marix.in_script }}
+                      echo hello
+                  - run: *shared
+            """)
+        findings = cw.find_issues(data)
+        self.assertEqual([(item['line'], item['name']) for item in findings], [(5, 'marix'), (7, 'marix')])
+        fixed, count = cw.apply_fixes(data, findings)
+        self.assertEqual(count, 2)
+        self.assertEqual(cw.find_issues(fixed), [])
+        self.assertIn('ignore ${{ marix.after_anchor }}', fixed)
+        self.assertIn('still interpolated: ${{ matrix.in_script }}', fixed)
 
     def test_reports_unterminated_expression_and_missing_file(self):
         with tempfile.TemporaryDirectory() as tmp:

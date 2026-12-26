@@ -25,6 +25,8 @@ Describe '10. Module Manifest & Format.ps1xml Validation' {
             $rawData.CmdletsToExport   | Should -BeNullOrEmpty
             $rawData.VariablesToExport | Should -BeNullOrEmpty
             $rawData.FormatsToProcess  | Should -Contain 'PSAwake.Format.ps1xml'
+            $expectedPayload = 'en-US/about_PSAwake.help.txt|PSAwake.Format.ps1xml|PSAwake.psd1|PSAwake.psm1|PSAwake.Types.ps1xml'
+            (($rawData.FileList | Sort-Object) -join '|') | Should -BeExactly $expectedPayload
         }
     }
 
@@ -93,13 +95,13 @@ Describe '10. Module Manifest & Format.ps1xml Validation' {
             $rendered | Should -Match 'Long Migration'
         }
 
-        It 'Renders all 12 properties cleanly under Format-List' {
+        It 'Renders all 13 properties cleanly under Format-List' {
             Mock -ModuleName PSAwake Initialize-AwakeInterop {}
             Mock -ModuleName PSAwake Invoke-Win32GetSystemExecutionState { return [uint32]1 }
 
             $listOutput = Get-AwakeStatus | Format-List | Out-String -Width 140
 
-            foreach ($label in @('ProcessId', 'IsSessionActive', 'NestingDepth', 'SessionMode', 'OSSystemRequired', 'OSAwayMode')) {
+            foreach ($label in @('ProcessId', 'IsSessionActive', 'NestingDepth', 'SessionMode', 'OSSystemRequired', 'OSAwayMode', 'Elapsed')) {
                 $listOutput | Should -Match "$label\s*:"
             }
         }
@@ -125,7 +127,6 @@ Describe '10. Module Manifest & Format.ps1xml Validation' {
             $typeData | Should -Not -BeNullOrEmpty
             $typeData.Members.Keys | Should -Contain 'IsAnyAwake'
             $typeData.Members.Keys | Should -Contain 'IsIndefinite'
-            $typeData.Members.Keys | Should -Contain 'Elapsed'
             $typeData.Members.Keys | Should -Contain 'RemainingFormatted'
             $typeData.Members.Keys | Should -Contain 'PromptBadge'
 
@@ -158,7 +159,6 @@ Describe '10. Module Manifest & Format.ps1xml Validation' {
             $activeIndefinite.IsIndefinite         | Should -BeTrue
             $activeIndefinite.RemainingFormatted   | Should -Be 'Indefinite'
             $activeIndefinite.PromptBadge          | Should -Be '[AWAKE+DISP]'
-            $activeIndefinite.Elapsed.TotalSeconds | Should -BeGreaterOrEqual 14
 
             $osOnly = [PSCustomObject]@{
                 PSTypeName        = 'PSAwake.Status'
@@ -178,20 +178,27 @@ Describe '10. Module Manifest & Format.ps1xml Validation' {
 
             $osOnly.IsAnyAwake         | Should -BeTrue
             $osOnly.IsIndefinite       | Should -BeFalse
-            $osOnly.Elapsed            | Should -BeNullOrEmpty
             $osOnly.RemainingFormatted | Should -Be '-'
             $osOnly.PromptBadge        | Should -Be '[OS:AWAKE]'
         }
 
-        It 'Treats an away-mode-only OS request as awake without marking this thread active' {
+        It 'Does not report undocumented bits as OS wake or away-mode evidence' {
             Mock -ModuleName PSAwake Initialize-AwakeInterop {}
             Mock -ModuleName PSAwake Invoke-Win32GetSystemExecutionState { return [uint32]64 }
 
             $status = Get-AwakeStatus
             $status.IsSessionActive | Should -BeFalse
-            $status.OSAwayMode | Should -BeTrue
-            $status.IsAnyAwake | Should -BeTrue
-            $status.PromptBadge | Should -BeExactly '[OS:AWAKE]'
+            $status.OSAwayMode | Should -BeNullOrEmpty
+            $status.IsAnyAwake | Should -BeFalse
+            $status.PromptBadge | Should -BeNullOrEmpty
+        }
+
+        It 'Skips native initialization and the OS query for thread-only quiet status' {
+            Mock -ModuleName PSAwake Initialize-AwakeInterop { throw 'Unexpected native initialization' }
+            Mock -ModuleName PSAwake Invoke-Win32GetSystemExecutionState { throw 'Unexpected OS query' }
+            (Get-AwakeStatus -Quiet) | Should -BeFalse
+            Should -Invoke -ModuleName PSAwake Initialize-AwakeInterop -Times 0 -Exactly
+            Should -Invoke -ModuleName PSAwake Invoke-Win32GetSystemExecutionState -Times 0 -Exactly
         }
 
         It 'Projects exactly the documented Summary fields via Select-Object' {

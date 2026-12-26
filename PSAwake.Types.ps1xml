@@ -22,7 +22,7 @@
       <ScriptProperty>
         <Name>IsAnyAwake</Name>
         <GetScriptBlock>
-          [bool]($this.IsSessionActive -or $this.OSSystemRequired -or $this.OSDisplayRequired -or $this.OSAwayMode)
+          [bool]($this.IsSessionActive -or $this.OSSystemRequired -or $this.OSDisplayRequired)
         </GetScriptBlock>
       </ScriptProperty>
 
@@ -30,19 +30,6 @@
         <Name>IsIndefinite</Name>
         <GetScriptBlock>
           [bool]($this.IsSessionActive -and $null -eq $this.TargetEndTime)
-        </GetScriptBlock>
-      </ScriptProperty>
-
-      <ScriptProperty>
-        <Name>Elapsed</Name>
-        <GetScriptBlock>
-          if ($this.IsSessionActive -and $null -ne $this.StartedAt) {
-              $span = [datetime]::UtcNow - $this.StartedAt.ToUniversalTime()
-              if ($span -lt [timespan]::Zero) { [timespan]::Zero } else { $span }
-          }
-          else {
-              $null
-          }
         </GetScriptBlock>
       </ScriptProperty>
 
@@ -74,7 +61,7 @@
           elseif ($this.OSDisplayRequired) {
               '[OS:AWAKE+DISP]'
           }
-          elseif ($this.OSSystemRequired -or $this.OSAwayMode) {
+          elseif ($this.OSSystemRequired) {
               '[OS:AWAKE]'
           }
           else {
