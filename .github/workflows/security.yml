@@ -1,0 +1,82 @@
+name: PSAwake Required Security Checks
+
+on:
+  workflow_call:
+    outputs:
+      verified:
+        description: True only when all required security checks pass
+        value: ${{ jobs.gate.outputs.verified }}
+
+permissions:
+  contents: read
+
+jobs:
+  trivy:
+    name: Checkout secret scan
+    uses: $/.github/workflows/trivy.yaml
+
+  zizmor:
+    name: Workflow security audit
+    uses: $/.github/workflows/zizmor.yml
+
+  pinact:
+    name: Action pin audit
+    uses: $/.github/workflows/pinact.yml
+
+  gate:
+    name: Security gate
+    if: ${{ always() }}
+    needs: [trivy, zizmor, pinact]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    outputs:
+      verified: ${{ steps.verdict.outputs.verified }}
+    steps:
+      - name: Report verdicts and require successful scans
+        id: verdict
+        shell: bash
+        env:
+          TRIVY_JOB: ${{ needs.trivy.result }}
+          TRIVY: ${{ needs.trivy.outputs.outcome }}
+          TRIVY_FINDINGS: ${{ needs.trivy.outputs.findings }}
+          ZIZMOR_JOB: ${{ needs.zizmor.result }}
+          ZIZMOR: ${{ needs.zizmor.outputs.outcome }}
+          PINACT_JOB: ${{ needs.pinact.result }}
+          PINACT: ${{ needs.pinact.outputs.outcome }}
+          PINACT_AGE: ${{ needs.pinact.outputs.age_outcome }}
+        run: |
+          set -euo pipefail
+          scan_status() {
+            if [[ "$2" == success ]]; then
+              printf '%s' "${1:-not reported}"
+            else
+              printf '%s' "${2:-not reported}"
+            fi
+          }
+          findings='not reported'
+          if [[ "$TRIVY_FINDINGS" =~ ^[0-9]+$ ]]; then
+            findings="$TRIVY_FINDINGS"
+          fi
+          {
+            printf '## PSAwake security gate\n\n'
+            printf '| Scan | Policy | Result |\n| --- | --- | --- |\n'
+            printf '| Trivy | Required | %s (potential findings: %s) |\n' "$(scan_status "$TRIVY" "$TRIVY_JOB")" "$findings"
+            printf '| zizmor | Required | %s |\n' "$(scan_status "$ZIZMOR" "$ZIZMOR_JOB")"
+            printf '| Pinact pin and version integrity | Required | %s |\n' "$(scan_status "$PINACT" "$PINACT_JOB")"
+            printf '| Pinact minimum age | Advisory | %s |\n' "${PINACT_AGE:-not reported}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$TRIVY_JOB" != success || "$TRIVY" != success || "$TRIVY_FINDINGS" != 0 ||
+                "$ZIZMOR_JOB" != success || "$ZIZMOR" != success ||
+                "$PINACT_JOB" != success || "$PINACT" != success ]]; then
+            echo 'One or more required security scans did not pass.' >&2
+            exit 1
+          fi
+          printf 'verified=true\n' >> "$GITHUB_OUTPUT"
+
+      - name: Reject a cancelled workflow
+        if: ${{ cancelled() }}
+        shell: bash
+        run: |
+          echo 'Security checks were cancelled.' >&2
+          exit 1

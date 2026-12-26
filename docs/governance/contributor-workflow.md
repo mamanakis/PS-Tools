@@ -17,7 +17,7 @@ Use the same entry point for the next release phases:
 ```powershell
 # On a dedicated release-prep branch:
 .\tools\Invoke-PSAwakeWorkflow.ps1 -Action Guide -GuidePhase ReleasePrep
-# After the release-prep PR merges, on clean, up-to-date main:
+# If rehearsal is required or chosen, on clean, up-to-date main after release prep:
 .\tools\Invoke-PSAwakeWorkflow.ps1 -Action Guide -GuidePhase Rehearsal
 ```
 
@@ -29,7 +29,7 @@ Ask: **“Use the contributor-workflow skill to take this branch from feature is
 
 #### Opt in to merge, rehearse, and push one release tag
 
-In a repo-enabled agent session, ask: **“Use `contributor-workflow --through-tag` for `OWNER/PS-Tools`, remote `origin`, from `<branch>` into `main`, releasing `vX.Y.Z`. Leave the `release` environment approval to me.”** Approve the resulting single plan after reviewing the refs, PR content, verification gates, and exact tag. The [through-tag skill mode](../../.agents/skills/contributor-workflow/SKILL.md#through-tag-opt-in) can write the approved PR, merge after required reviews and checks, run and verify the rehearsal, and push the one annotated tag at the verified SHA. It stops at the separate tag run's `release` environment approval. Use it only when GitHub's required reviewers and tag rules have been verified and the intended human reviewer is eligible. Human-only PR reviews or interactive tests remain mandatory where applicable. This is a skill option, not a switch on the PowerShell helper; the helper's capabilities and default checkpoints are unchanged.
+In a repo-enabled agent session, ask: **“Use `contributor-workflow --through-tag` for `OWNER/PS-Tools`, remote `origin`, from `<branch>` into `main`, releasing `vX.Y.Z`. Leave the `release` environment approval to me.”** Approve the resulting single plan after reviewing the refs, PR content, verification gates, and exact tag. The [through-tag skill mode](../../.agents/skills/contributor-workflow/SKILL.md#through-tag-opt-in) can write the approved PR, merge after required reviews and checks, run and verify a rehearsal when required or chosen, and push the one annotated tag at the verified SHA. It stops at the separate tag run's `release` environment approval. Use it only when GitHub's required reviewers and tag rules have been verified and the intended human reviewer is eligible. Human-only PR reviews or interactive tests remain mandatory where applicable. This is a skill option, not a switch on the PowerShell helper; the helper's capabilities and default checkpoints are unchanged.
 
 ## Manual or assisted workflow
 
@@ -40,7 +40,7 @@ In a repo-enabled agent session, ask: **“Use `contributor-workflow --through-t
 | Commit | `git commit` using the reviewed staged files and message. | `Commit` checks a reviewed `PlanId` and uses a UTF-8 message file. It never stages files or bypasses Git hooks. |
 | Push | Push your feature branch to your intended GitHub remote. | `PushBranch` checks the explicit GitHub.com repository against the remote push URL and pushes only the selected feature ref, not tags. |
 | Draft PR | Open a draft in the GitHub web UI with the PR template. Open a feature issue first for larger changes; report vulnerabilities privately as specified in [SECURITY.md](../../SECURITY.md). | `OpenDraftPR` verifies the remote head, accepts reviewed title/summary and optional existing issue, and reuses a matching open PR without editing it. `Status` reports GitHub's current PR checks and review decision; confirm that the returned SHA is the revision you reviewed. |
-| Rehearse and release | Merge in GitHub. On updated `main`, follow the [Release Process](release-process.md), including manifest/changelog updates and human checks. Dispatch the rehearsal in Actions, then tag and publish through the documented gates. | `ReleaseStatus` reports committed version, changelog heading, and recent rehearsal runs for the local/remote `main` SHA. `RehearseRelease` dispatches verification only; check the run input, checkout SHA, and both verification legs yourself. The helper never merges, changes settings, pushes a tag, or publishes. |
+| Rehearse and release | Merge in GitHub. On updated `main`, follow the [Release Process](release-process.md), including manifest/changelog updates and human checks. Run a rehearsal in Actions when required or chosen, then tag and publish through the documented gates. | `ReleaseStatus` reports committed version, changelog heading, and recent rehearsal runs for the local/remote `main` SHA. `RehearseRelease` dispatches verification only; check the run input, checkout SHA, and both verification legs yourself. The helper never merges, changes settings, pushes a tag, or publishes. |
 
 Run the optional helper from the repository root. `Plan`, `Commit`, `PushBranch`, and `PrepareRelease` use Git without `gh`. Remote GitHub actions use `gh` authenticated to GitHub.com with permission for the requested operation; the web UI is an equivalent alternative. The helper does not install tools or decide SemVer. The interactive guide can run local validation and review a standard metadata update; the underlying atomic actions remain available. All write actions support `-WhatIf` (preflight reads can still occur). Avoid changing the repository from another shell during apply.
 
@@ -79,7 +79,7 @@ Substitute a real candidate version matching the committed manifest and changelo
 
 ## Pester evidence reuse on pushes to main
 
-PSAwake CI continues to run on PRs, pushes to `main`/`master`, and manual dispatch. The GitHub Actions workflow uses Python's standard library and GitHub's API for evidence and does not depend on the contributor helper or `gh`. The Pester matrix still reports both existing check names. Lint, Markdown links, installer build/smoke, and release verification always execute as before. PR runs and manually dispatched CI always run Pester fresh, as do pushes to `master`.
+PSAwake CI runs on PRs, pushes to `main`/`master`, merge queue check requests, and manual dispatch. The GitHub Actions workflow uses Python's standard library and GitHub's API for evidence and does not depend on the contributor helper or `gh`. The Pester matrix still reports both existing check names. Lint, Markdown links, installer build/smoke, and release verification always execute as before. PR, merge queue, and manually dispatched CI runs always run Pester fresh, as do pushes to `master`.
 
 A fresh test run uploads its normal NUnit and JaCoCo reports and a separate small JSON receipt (14-day retention). `git rev-parse 'HEAD^{tree}'` after checkout identifies the tracked snapshot. An exact evidence key also includes each leg's Windows image/build/architecture, PowerShell and pinned Pester versions, and coverage floor. The tree covers committed test scripts, tooling, settings, and the workflow. Changes to these inputs, a missing receipt, bad digest, ambiguous provenance, a skipped/failed test, or an API error cause a retest. Reuse does not create a new fresh receipt. An accepted receipt gets a link to the original Pester job and coverage in the `main` run summary.
 

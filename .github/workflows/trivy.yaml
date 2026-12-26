@@ -2,11 +2,6 @@ name: PSAwake Security Scan
 
 on:
   workflow_call:
-    inputs:
-      advisory:
-        type: boolean
-        default: false
-        description: Report scanner step failures without failing the calling CI run
     outputs:
       outcome:
         description: Checkout failure or raw scanner step outcome
@@ -21,7 +16,7 @@ permissions:
 
 jobs:
   trivy:
-    name: Trivy checkout secret scan (advisory)
+    name: Trivy checkout secret scan
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -34,14 +29,13 @@ jobs:
     steps:
       - name: Checkout without credentials
         id: checkout
-        continue-on-error: ${{ inputs.advisory == true }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Verify Trivy and scan tracked source
         id: scan
         if: steps.checkout.outcome == 'success'
-        continue-on-error: ${{ inputs.advisory == true }}
         shell: bash
         run: |
           set -euo pipefail
@@ -50,10 +44,9 @@ jobs:
           base="https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}"
           archive="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
           checksums="trivy_${TRIVY_VERSION}_checksums.txt"
-          # Archive the checked-out tree only; no Git history, credentials, or runner files.
-          mkdir "$work/source"
-          git archive HEAD | tar -xf - -C "$work/source"
-          find "$work/source" -type l -delete
+          # Stage committed blobs, independent of export attributes and checkout filters.
+          helper="$PWD/tools/psawake_trivy_gate.py"
+          python3 -I "$helper" stage "$work/source"
           cd "$work"
           curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 90 --output "$checksums" "$base/$checksums"
           printf '%s  %s\n' "$TRIVY_CHECKSUMS_SHA256" "$checksums" | sha256sum --check --strict
@@ -67,9 +60,10 @@ jobs:
             exit 1
           fi
           # Do not publish raw results, matched lines, or contributor-controlled filenames.
-          if ! count=$(jq -er 'if type == "object" and (.SchemaVersion | type == "number") then [.Results[]?.Secrets[]?] | length else error("unexpected report schema") end' report.json 2>/dev/null); then
-            echo 'Trivy report could not be summarized safely.' >&2
+          count=$(python3 -I "$helper" count report.json)
+          printf 'findings=%s\n' "$count" >> "$GITHUB_OUTPUT"
+          printf '### Trivy checkout secret scan\n\nPotential secret findings: **%s**. Review and triage privately.\n' "$count" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$count" != 0 ]]; then
+            echo 'Potential secrets were reported; investigate privately.' >&2
             exit 1
           fi
-          printf 'findings=%s\n' "$count" >> "$GITHUB_OUTPUT"
-          printf '### Trivy advisory checkout scan\n\nPotential secret findings: **%s**. This count is not a merge or release gate. Review and triage privately.\n' "$count" >> "$GITHUB_STEP_SUMMARY"

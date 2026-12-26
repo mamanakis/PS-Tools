@@ -272,37 +272,39 @@ flowchart TB
         Build -->|lint and format settings| Rules
     end
 
-    subgraph CI["ci.yml: push to main or master, PRs to either, or manual"]
+    subgraph CI["ci.yml: push, PR, merge queue, or manual"]
         Lint["lint<br/>Read-only format check, manifest, PSScriptAnalyzer"]
         Test["test: PowerShell 7 and Windows PowerShell 5.1<br/>Pester and 85% coverage threshold<br/>Fresh: upload reports and evidence; reuse: link originating job"]
         Package["package<br/>Build and smoke-test the offline installer<br/>Upload installer and its SHA-256 hash"]
         Accept["installer-acceptance: Core and Desktop<br/>Exact CI artifact; lifecycle and native tests"]
-        Security["Trivy, zizmor, Pinact<br/>Reusable advisory audits"]
-        Report["PSAwake Required<br/>Consolidated report; CI lanes determine the verdict"]
+        Security["Trivy, zizmor, Pinact<br/>Shared security gate"]
+        Report["PSAwake Required<br/>Consolidated report; CI and security must pass"]
         Package --> Accept
         Lint --> Report
         Test --> Report
         Package --> Report
         Accept --> Report
-        Security -. reports only .-> Report
+        Security --> Report
     end
 
     subgraph Release["release.yml: v* tags or manual verification rehearsal"]
         ReleaseBuild["build<br/>Check version; build installer and stage its runtime for the ZIP; record artifact ID and SHA-256"]
         Verify["verify<br/>PowerShell 5.1 and 7: Pester and coverage, asset hashes and runtime byte parity, installer lifecycle and native wake-lock tests"]
         Publish["publish: tag push and release environment only<br/>Recheck the same files; sign the checksum manifest; create release"]
+        ReleaseSecurity["Shared security gate<br/>Scans the tagged or rehearsed SHA"]
         ReleaseBuild --> Verify --> Publish
+        ReleaseSecurity --> Publish
     end
 ```
 
-### Advisory Security Checks and Action Updates
+### Security Gates and Action Updates
 
-The three security workflows use GitHub-hosted Ubuntu runners with `contents: read`. `ci.yml` calls them in parallel with its Windows jobs, so a PR or a push to `main` or `master` produces one Actions run. They can still be dispatched individually and are not called by `release.yml`. `PSAwake Required` reports their scanner outcomes without using those outcomes for its verdict; keep the scan checks out of branch rules during the advisory rollout. Dependabot is separately scheduled by GitHub, not a workflow run.
+Both `ci.yml` and `release.yml` call [`security.yml`](../../.github/workflows/security.yml) in parallel with Windows verification. Its three Ubuntu scanners use `contents: read` and check out the event SHA. They can also be dispatched individually. `PSAwake Required` and release publishing both require a successful gate. Dependabot is separately scheduled by GitHub.
 
 ```mermaid
 flowchart TB
-    Events["PSAwake CI: push to main or master<br/>PR to either branch, or manual dispatch"]
-    subgraph Advisory["Reusable advisory checks"]
+    Events["PSAwake CI and PSAwake Release"]
+    subgraph Scans["Shared security gate"]
         Trivy[".github/workflows/trivy.yaml<br/>Filesystem scan → Actions run summary"]
         Zizmor[".github/workflows/zizmor.yml<br/>CI security audit → check annotations"]
         Pinact[".github/workflows/pinact.yml<br/>Pin and age audit → Actions log"]
@@ -319,9 +321,9 @@ flowchart TB
 
 | File | Behavior |
 |---|---|
-| [`trivy.yaml`](../../.github/workflows/trivy.yaml) | Scans the tracked checkout archive for likely secrets only. Publishes an aggregate count, never filenames, matched text, or the raw report. Findings do not fail the job; scanner and reporting errors do. |
-| [`zizmor.yml`](../../.github/workflows/zizmor.yml) | Audits Actions and Dependabot configuration, including online audits. Reports through GitHub Actions annotations without uploading to GitHub Advanced Security. Findings or execution errors are reported in CI and can fail an individually dispatched run. |
-| [`pinact.yml`](../../.github/workflows/pinact.yml) | Checks full commit SHA pins, version comments against upstream tags, and a 14-day minimum age. Reports in the Actions log without rewriting files, committing, or pushing. Findings or execution errors are reported in CI and can fail an individually dispatched run. |
+| [`trivy.yaml`](../../.github/workflows/trivy.yaml) | Stages committed Git blobs from HEAD without checkout/archive filters or following symlinks. Reports counts only and fails on findings or scan/report failures. |
+| [`zizmor.yml`](../../.github/workflows/zizmor.yml) | Audits Actions and Dependabot configuration, including online audits. Reports through GitHub Actions annotations without uploading to GitHub Advanced Security. Failing findings or execution errors block the gate. |
+| [`pinact.yml`](../../.github/workflows/pinact.yml) | Requires SHA pins and version verification. Reports the 14-day minimum age in a separate advisory step; neither step rewrites, commits, or pushes. |
 | [`dependabot.yml`](../../.github/dependabot.yml) | Proposes routine GitHub Actions version updates with a 14-day cooldown. It does not delay security updates or update the separately downloaded Trivy binary. |
 
-None of these tools is installed with PSAwake. For triage, manual runs, and reviewing update PRs, see [Release Process](../governance/release-process.md#4-advisory-checks-and-action-update-review) and [Test Strategy](../verification/test-strategy.md#6-advisory-workflow-verification).
+None of these tools is installed with PSAwake. For triage, manual runs, and reviewing update PRs, see [Release Process](../governance/release-process.md#4-security-gates-and-action-update-review) and [Test Strategy](../verification/test-strategy.md#6-security-workflow-verification).

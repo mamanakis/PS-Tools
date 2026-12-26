@@ -72,7 +72,7 @@ flowchart TB
     Payload -->|included in the ZIP| Assets
 ```
 
-`PSScriptAnalyzerSettings.psd1` is tooling configuration, not a module manifest. `PSAwake.Format.ps1xml` can display computed members such as `RemainingFormatted` and export counts without creating those members. The release ZIP adds `README.md`, `LICENSE`, and `CHANGELOG.md` to the module and help files; the release workflow also reads the changelog for release notes. For job ordering and the separate advisory workflows, see [System Architecture](system-architecture.md#6-local-build--cicd-pipeline-architecture).
+`PSScriptAnalyzerSettings.psd1` is tooling configuration, not a module manifest. `PSAwake.Format.ps1xml` can display computed members such as `RemainingFormatted` and export counts without creating those members. The release ZIP adds `README.md`, `LICENSE`, and `CHANGELOG.md` to the module and help files; the release workflow also reads the changelog for release notes. For job ordering and the shared security gate, see [System Architecture](system-architecture.md#6-local-build--cicd-pipeline-architecture).
 
 ---
 

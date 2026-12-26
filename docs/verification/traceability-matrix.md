@@ -30,7 +30,7 @@ This matrix provides bidirectional V-Model traceability across the [Software Req
 | **FR-09.1 – FR-09.2, FR-09.4** | Self-contained installer; payload integrity, encoding, options and isolation | — | `Build-PSAwakeInstaller.ps1` | `Describe 11`, [PKG-01](#priority-verification-cases), and [exact installer acceptance](../../tests/acceptance/PSAwake.Installer.Tests.ps1) on both engines |
 | **FR-09.3** | Transactional staging, integrity and rollback | — | `Build-PSAwakeInstaller.ps1` | Payload/staging: `Describe 11` and acceptance; rollback: [INS-01, INS-02](#priority-verification-cases) |
 | **FR-10.1** | `Invoke-Build.ps1` pre-gates (`-FixEncoding`, `-Format`) and 4 validation gates (including XML well-formedness), coverage options, and `-PassThru` | — | `Invoke-Build.ps1` | `Describe 15` (sandboxed build gates and coverage threshold); separate `Tagged report fixture` (real NUnit/JaCoCo export) |
-| **FR-11.1 – FR-11.2** | Shared gates, build-once release, ZIP/installer runtime byte parity, package README links, and signing the checksum manifest of the tested assets | — | `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `PSAwake.BuildSettings.psd1` | PR checks and exact CI installer acceptance in both editions; [post-merge Pester evidence policy](../governance/contributor-workflow.md#pester-evidence-reuse-on-pushes-to-main); manual release rehearsal; fresh NUnit/JaCoCo reports, both Windows artifact and lifecycle jobs (including per-file runtime SHA-256 parity); tag-triggered release with a signed checksum manifest |
+| **FR-11.1 – FR-11.2** | Shared gates, build-once release, ZIP/installer runtime byte parity, package README links, and signing the checksum manifest of the tested assets | — | `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `PSAwake.BuildSettings.psd1` | PR checks and exact CI installer acceptance in both editions; [post-merge Pester evidence policy](../governance/contributor-workflow.md#pester-evidence-reuse-on-pushes-to-main); rehearsal when required or chosen; fresh NUnit/JaCoCo reports, both Windows artifact and lifecycle jobs (including per-file runtime SHA-256 parity); tag-triggered release with a signed checksum manifest |
 
 ### Priority verification cases
 
@@ -79,7 +79,7 @@ file. Keep interactive Ctrl+C, session lock, process lifetime, and console
 `-Confirm` observations separate; see the [test strategy](test-strategy.md#interactive-windows-wake-lifecycle-check)
 and [release evidence](../governance/release-process.md#record-release-evidence).
 
-The [advisory security workflows](../architecture/system-architecture.md#advisory-security-checks-and-action-updates) provide supplemental signals; they are not verification evidence for the required CI or release gates above.
+The [shared security gate](../architecture/system-architecture.md#security-gates-and-action-updates) contributes independent required evidence to `FR-11` on the CI candidate and on the exact release event SHA. Pinact age is advisory. The scan gate cannot replace installer or package verification.
 
 ---
 

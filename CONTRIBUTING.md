@@ -47,9 +47,9 @@ All four build gates must pass:
 3. **Pester Test Suites** (explicit `TestTargets` in `PSAwake.BuildSettings.psd1`)
 4. **Offline Installer Build** (`Build-PSAwakeInstaller.ps1`)
 
-## Advisory GitHub Checks
+## GitHub Security Checks
 
-Review Trivy, zizmor, and Pinact results in Actions when relevant to your pull request. They are advisory checks, not substitutes for the local validation above. For results locations and the 14-day Dependabot version-update cooldown, see [Advisory Checks and Action Update Review](docs/governance/release-process.md#4-advisory-checks-and-action-update-review).
+Review the required Trivy, zizmor, and Pinact integrity results in the CI security summary. Pinact minimum age is advisory. These checks do not replace local validation. See [Security Gates and Action Update Review](docs/governance/release-process.md#4-security-gates-and-action-update-review).
 
 ## Coding & Formatting Standards
 

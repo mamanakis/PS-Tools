@@ -31,7 +31,7 @@ Before creating a release tag, complete and commit the following updates on `mai
    .\Invoke-Build.ps1 -FixEncoding -Format -Coverage -Verbosity Normal
    ```
    Confirm all four gates pass with zero `PSScriptAnalyzer` warnings and `>= 85%` code coverage.
-4. **Review Advisory Results:** Check the latest relevant Actions runs and handle findings as described below. This review does not replace the CI or release verification jobs.
+4. **Verify CI on the release SHA:** Check that post-merge CI, including the security gate, passed on the exact `main` commit. Record required interactive results and the rehearsal decision before tagging.
 5. **Verify Built-In Help Rendering:**
    ```powershell
    Import-Module .\PSAwake.psd1 -Force
@@ -46,7 +46,7 @@ Before creating a release tag, complete and commit the following updates on `mai
 
 ## 3. Tagging & Automated Publishing (`release.yml`)
 
-Push an annotated SemVer tag matching `PSAwake.psd1`:
+Push an annotated SemVer tag matching `PSAwake.psd1` on the verified `main` commit. Verify in GitHub that the `release` environment has an eligible required human reviewer and permits the exact tag before pushing:
 
 ```powershell
 git tag -a vX.Y.Z -m "Release vX.Y.Z"
@@ -66,28 +66,35 @@ Pushing a `v*` tag triggers `.github/workflows/release.yml`. The workflow builds
 
 To run the [shared acceptance runner](../../tools/Test-PSAwakeInstallerAcceptance.ps1) locally in either Windows edition, see [Repository Tools](repository-tools.md#run-installer-acceptance-locally).
 
+### Parallel `security` checks (`contents: read`)
+
+The same security workflow used by CI scans the tag or rehearsal commit while the Windows jobs run. Trivy, zizmor, and Pinact SHA/version integrity must succeed; Pinact minimum age is advisory. A failed, cancelled, or missing required verdict is not a pass.
+
 ### Stage 3: `publish` (`environment: release`, `contents: write`, `id-token: write`)
-- Runs only on a tag push after both matrix legs pass. Configure the `release` environment's required reviewers and deployment rules in GitHub; naming the environment in YAML does not configure reviewer approval.
+- Runs only on a tag push after the build, both verification legs, and security gate pass. Configure the `release` environment's required reviewers and deployment rules in GitHub; naming the environment in YAML does not configure reviewer approval.
 - Downloads the same artifact by ID and rechecks the checksum manifest, package hashes, and release notes. It does not check out source or rebuild the installer or ZIP.
 - Uses the pinned Cosign installer action. Signs the unchanged `SHA256SUMS.txt` with GitHub Actions OpenID Connect and verifies the resulting `SHA256SUMS.txt.sigstore.json` against the exact `.github/workflows/release.yml` tag identity before publishing.
 - Checks that the remote tag still resolves to the tested commit and creates the GitHub Release with `--verify-tag` to require an existing remote tag, not a tag signature. Existing releases and drafts are not edited or overwritten. If a previous run left a draft, inspect it before retrying; for a correction to a published release, use a new version tag. Protect release tags in GitHub to prevent retagging outside this workflow.
 
 ### Rehearse without publishing
 
+Rehearse changes to packaging, signing, publication, or release verification (including the release security gate). For a routine release without these changes, the maintainer can skip rehearsal and record why in the release-prep PR. This does not waive interactive checks, fresh tag verification, or the release environment approval.
+
 The [optional contributor helper](contributor-workflow.md) can dispatch and inspect a rehearsal. The GitHub web workflow below and all maintainer verification steps remain available without it.
 
-Once the workflow is on the default branch, use **Actions → PSAwake Release → Run workflow** and select the source ref and a release tag matching that ref's module version (for example, `v2.5.0-rc.1` for `2.5.0`). The input tag need not exist for a rehearsal. This runs `build` and both `verify` legs without invoking the signer or publishing. To exercise signing and publishing as well, push an unused prerelease tag after the rehearsal passes. Use the manual Sigstore check below for prereleases; the verified-install bootstrap accepts stable tags only. Use an isolated `-DocumentsRoot` to test a prerelease without replacing a stable module with the same numeric version. If build artifacts have expired, a new workflow run must build and retest them.
+Once the workflow is on the default branch, use **Actions → PSAwake Release → Run workflow** and select the source ref and a release tag matching that ref's module version (for example, `v2.5.0-rc.1` for `2.5.0`). The input tag need not exist for a rehearsal. This runs the security gate, `build`, and both `verify` legs without invoking the signer or publishing. To exercise signing and publishing as well, push an unused prerelease tag after the rehearsal passes. Use the manual Sigstore check below for prereleases; the verified-install bootstrap accepts stable tags only. Use an isolated `-DocumentsRoot` to test a prerelease without replacing a stable module with the same numeric version. If build artifacts have expired, a new workflow run must build and retest them.
 
 ### Record release evidence
 
 Use the release run's existing **Summary**, job results, and build artifact.
-For the rehearsal and again for the tag-triggered release, review and record:
+For each rehearsal performed and for every tag-triggered release, review and record:
 
 - **Tested commit and assets:** Record the run link, full checkout SHA, and
   SHA-256 for `Install-PSAwake.ps1` and `PSAwake-<tag>.zip`. Both verification
   summaries must match the build's commit and artifact hashes. For publication,
   confirm the released assets match the signed `SHA256SUMS.txt`. A rehearsal's
   hashes do not stand in for the tag run's hashes.
+- **Security results:** Record the security gate verdict for the same run; treat missing or failed required scans as blocking. Record the age audit separately as advisory.
 - **Fresh automated results by edition:** In the same run record the Core
   and Desktop version and job result, plus the outcome of the Pester/coverage,
   exact-asset smoke, and installer acceptance steps. Use job conclusions/logs
@@ -127,9 +134,11 @@ Cosign verifies the authenticity of the checksum file; it does not replace Authe
 
 ---
 
-## 4. Advisory Checks and Action Update Review
+## 4. Security Gates and Action Update Review
 
-- **Review findings in Actions.** Open the relevant **PSAwake CI** run and use the **Summary** for the three advisory outcomes and Trivy's aggregate suspected-secret count. Open the zizmor annotations or Pinact job log for details. Investigate suspected secrets privately; do not paste findings or matched text into issues. An advisory check is not a required merge or release gate. A failed audit step is not a clean scan: determine whether it reported findings or failed to complete.
+- **Review findings in Actions.** Open the relevant **PSAwake CI** or **PSAwake Release** run and use the **PSAwake security gate** summary to see the required verdicts and the advisory 14-day Pinact check. Trivy reports only the aggregate suspected-secret count; investigate privately, never by posting a raw report. Use zizmor annotations and the Pinact job log for their diagnostics. A tool error is not a clean scan.
+- **Migrate the merge requirement.** Keep existing required checks while validating `PSAwake Required` on live PRs. In GitHub branch protection or the applicable ruleset, add **PSAwake Required** using the check name reported by GitHub Actions. Confirm it permits a passing candidate and blocks a failing one, then remove only redundant individual requirements. If using a merge queue, verify the check reports on `merge_group`. The patch does not change GitHub settings. Windows jobs still run in parallel with security; do not serialize them behind security until the aggregate is enforced.
+- **Protect the gate definition.** The PR supplies its own workflow contents; a required check name alone does not prevent modification of its logic. Require review by trusted maintainers for workflow files and scanner policy/helpers (including `tools/psawake_trivy_gate.py`) using the applicable repository rules. Keep the PR scans read-only and do not grant fork runs secrets or write permissions.
 - **Run on demand.** Once the workflows are on the default branch, open **Actions**, select **PSAwake Security Scan**, **PSAwake Workflow Security Audit**, or **PSAwake Action Pin Audit**, and select **Run workflow**.
 - **Review Dependabot PRs before merging.** Confirm that the new full-length SHA matches the intended upstream version comment and review the release notes. Dependabot applies a 14-day cooldown to routine version updates, not security updates. Pinact also reports on age, but neither mechanism enforces a merge-time wait for manual updates. If a strict wait is needed, check the upstream publication date before adopting a version; a tag or commit timestamp is not necessarily that date.
 - **Maintain the Trivy CLI separately.** Update `TRIVY_VERSION` and `TRIVY_CHECKSUMS_SHA256` together from the publisher's release; the workflow verifies the checksum manifest and the archive before running the scanner. Smoke-test the updated workflow manually. Dependabot manages `uses:` references, not this binary pin.

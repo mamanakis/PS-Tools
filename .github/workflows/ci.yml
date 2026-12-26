@@ -5,6 +5,8 @@ on:
     branches: [ main, master ]
   pull_request:
     branches: [ main, master ]
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 permissions:
@@ -16,23 +18,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  trivy:
-    name: Security scan
-    uses: $/.github/workflows/trivy.yaml
-    with:
-      advisory: true
-
-  zizmor:
-    name: Workflow security audit
-    uses: $/.github/workflows/zizmor.yml
-    with:
-      advisory: true
-
-  pinact:
-    name: Action pin audit
-    uses: $/.github/workflows/pinact.yml
-    with:
-      advisory: true
+  security:
+    name: Security checks
+    uses: $/.github/workflows/security.yml
+    permissions:
+      contents: read
 
   lint:
     name: Format Check, PSScriptAnalyzer & Manifest Check
@@ -253,37 +243,24 @@ jobs:
   required:
     name: PSAwake Required
     if: ${{ always() }}
-    needs: [lint, test, package, installer-acceptance, trivy, zizmor, pinact]
+    needs: [lint, test, package, installer-acceptance, security]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions: {}
     steps:
-      - name: Report CI and advisory scan results
+      - name: Report required CI and security results
         shell: bash
         env:
           LINT: ${{ needs.lint.result }}
           PESTER: ${{ needs.test.result }}
           PACKAGE: ${{ needs.package.result }}
           ACCEPTANCE: ${{ needs.installer-acceptance.result }}
-          TRIVY: ${{ needs.trivy.outputs.outcome }}
-          TRIVY_JOB: ${{ needs.trivy.result }}
-          TRIVY_FINDINGS: ${{ needs.trivy.outputs.findings }}
-          ZIZMOR: ${{ needs.zizmor.outputs.outcome }}
-          ZIZMOR_JOB: ${{ needs.zizmor.result }}
-          PINACT: ${{ needs.pinact.outputs.outcome }}
-          PINACT_JOB: ${{ needs.pinact.result }}
+          SECURITY: ${{ needs.security.result }}
+          SECURITY_VERIFIED: ${{ needs.security.outputs.verified }}
         run: |
           set -euo pipefail
-          scan_status() {
-            if [[ "$2" != success ]]; then
-              printf '%s' "${2:-not reported}"
-            else
-              printf '%s' "${1:-not reported}"
-            fi
-          }
-          findings='not reported'
-          if [[ "$TRIVY_FINDINGS" =~ ^[0-9]+$ ]]; then
-            findings="$TRIVY_FINDINGS"
+          if [[ "$SECURITY" == success && "$SECURITY_VERIFIED" != true ]]; then
+            SECURITY='missing verification'
           fi
           {
             printf '## PSAwake CI results\n\n'
@@ -292,14 +269,12 @@ jobs:
             printf '| Pester and coverage (both editions) | CI | %s |\n' "${PESTER:-not reported}"
             printf '| Offline installer build and smoke | CI | %s |\n' "${PACKAGE:-not reported}"
             printf '| Exact installer acceptance (both editions) | CI | %s |\n' "${ACCEPTANCE:-not reported}"
-            printf '| Trivy | Advisory | %s (potential findings: %s) |\n' "$(scan_status "$TRIVY" "$TRIVY_JOB")" "$findings"
-            printf '| zizmor | Advisory | %s |\n' "$(scan_status "$ZIZMOR" "$ZIZMOR_JOB")"
-            printf '| Pinact | Advisory | %s |\n' "$(scan_status "$PINACT" "$PINACT_JOB")"
-            printf '\nScan status is not a security gate. Open the scan jobs for details.\n'
+            printf '| Security checks | Required | %s |\n' "${SECURITY:-not reported}"
+            printf '\nSee the security gate summary for individual scan verdicts and the advisory pin-age result.\n'
           } >> "$GITHUB_STEP_SUMMARY"
           if [[ "$LINT" != success || "$PESTER" != success ||
-                "$PACKAGE" != success || "$ACCEPTANCE" != success ]]; then
-            echo 'One or more CI lanes did not succeed.' >&2
+                "$PACKAGE" != success || "$ACCEPTANCE" != success || "$SECURITY" != success ]]; then
+            echo 'One or more required CI or security lanes did not succeed.' >&2
             exit 1
           fi
 
