@@ -537,6 +537,28 @@ jobs:
         self.assertIn("contains('inside a string: marix.os', 'Windows')", updated)
         self.assertEqual(cw.find_issues(updated), [])
 
+    def test_multiline_plain_if_checks_job_and_step_contexts(self):
+        text = textwrap.dedent("""\
+            jobs:
+              build:
+                if: success() &&
+                  matrix.enabled
+                steps:
+                  - if: success() &&
+                      marix.os == 'Windows' # gibthub.ref is not part of the expression
+                    run: echo ok
+                  - if: github.ref == 'refs/heads/main'
+                    run: echo main
+            """)
+        issues = cw.find_issues(text)
+        self.assertEqual([(i['line'], i['name'], i['location'], i['suggestion']) for i in issues], [
+            (4, 'matrix', 'jobs.<id>.if', None), (7, 'marix', 'steps.if', 'matrix'),
+        ])
+        fixed, count = cw.apply_fixes(text, issues)
+        self.assertEqual(count, 1)
+        self.assertEqual(fixed, text.replace('marix.os', 'matrix.os'))
+        self.assertEqual(cw.find_issues(fixed), issues[:1])
+
     def test_yaml_comments_and_anchored_run_scalar(self):
         data = textwrap.dedent("""\
             jobs:

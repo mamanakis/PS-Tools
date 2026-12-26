@@ -278,6 +278,9 @@ Describe '14. Agent Skills Export' {
             $text = [System.IO.File]::ReadAllText($full)
             $text | Should -Not -Match "`r`n"
             $text | Should -Match "`n"
+            if ($rel -like '*SKILL.md') {
+                $text | Should -Match '\A---\nname: keep-alive\ndescription: [^\n]+\n---\n'
+            }
         }
 
         $tableOut = $result | Out-String -Width 140

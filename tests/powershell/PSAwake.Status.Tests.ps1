@@ -112,6 +112,7 @@ Describe '10. Module Manifest & Format.ps1xml Validation' {
         (Get-Command Invoke-WithAwake).OutputType.Type | Should -Contain ([psobject])
 
         $statusCmd = Get-Command Get-AwakeStatus
+        $statusCmd.OutputType.Count | Should -Be 2
         $statusCmd.OutputType.Name | Should -Contain 'PSAwake.Status'
         $statusCmd.OutputType.Type | Should -Contain ([bool])
     }

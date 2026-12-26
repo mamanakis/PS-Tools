@@ -160,7 +160,7 @@ On module unload or graceful thread teardown, inspect **only the executing threa
   1. Path MUST exist on disk (else error matching `Cannot find`).
   2. Path MUST NOT be a directory (else error matching `directory`).
   3. Extension (case-insensitive) MUST be in `{.ps1, .cmd, .bat, .exe, .com}` (else error matching `Unsupported file extension`).
-- **Secret Redaction:** Logs and dry-run messages MUST use `name` (or the leaf filename for `file_path`, or a generic label like `"ScriptBlock"`) and MUST NEVER print inline command/script source text.
+- **Message labels:** Implementation-generated status and dry-run messages MUST use `name` (or the leaf filename for `file_path`, or a generic label like `"ScriptBlock"`) and MUST NOT print inline workload source. This does not redact caller input or the workload's own output.
 - **Output & Exit Code Passthrough:** Forward the workload's stdout/pipeline output unmodified and preserve the child process's exit code verbatim. Attempt restoration as in [the release algorithm](#23-release-algorithm-exit_awake_stateframe) and propagate the original workload error even if restoration fails.
 
 ### 3.3 Status Inspection (`Get-AwakeStatus` / `status`)

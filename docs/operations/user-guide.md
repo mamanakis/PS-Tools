@@ -24,7 +24,8 @@ Keeps Windows awake indefinitely, for a fixed duration, until a target timestamp
 | `-AllowDisplayOffWhileLocked` | `switch` | `false` | All | Requires `-DisplayOn`. Allows the current Windows session’s display to turn off while locked without releasing the system request. |
 | `-NoProgress` | `switch` | `false` | All | Disables the `Write-Progress` countdown bar during timed runs. |
 | `-Quiet` | `switch` | `false` | All | Suppresses Stream 6 (`Write-Information`) status messages. |
-| `-WhatIf` / `-Confirm` | `switch` | `false` | All | Dry-run / confirmation without loading Win32 interop or changing power state. |
+| `-WhatIf` | `switch` | `false` | All | Previews the request without acquiring it or loading Win32 interop. |
+| `-Confirm` | `switch` | `false` | All | Prompts before acquiring the request. Accepting starts the real run. |
 
 ```powershell
 # Keep system awake indefinitely (monitor can still sleep) until Ctrl+C
@@ -67,10 +68,11 @@ Holds a wake lock while a `ScriptBlock` or validated script/executable runs. A `
 | `-ScriptBlock` | `scriptblock` (Pos 0, Mandatory) | — | `ScriptBlock` | Inline PowerShell workload to execute. |
 | `-FilePath` | `string` (Mandatory) | — | `FilePath` | Literal path to an existing `.ps1`, `.cmd`, `.bat`, `.exe`, or `.com` file. |
 | `-Name` | `string` | Auto | All | Label for status, messages, and `-WhatIf`. Defaults to the leaf filename for `-FilePath` or a generic label for `-ScriptBlock`; PSAwake does not echo the script block's source. |
-| `-ArgumentList` | `object[]` | `@()` | All | Positional arguments passed to the `ScriptBlock` or executable. |
+| `-ArgumentList` | `object[]` | `@()` | All | Positional arguments passed to the script block or file. |
 | `-DisplayOn` (`-d`) | `switch` | `false` | All | Also prevents the monitor from turning off. |
 | `-Quiet` | `switch` | `false` | All | Suppresses Stream 6 (`Write-Information`) status messages. |
-| `-WhatIf` / `-Confirm` | `switch` | `false` | All | Validates inputs and displays the safe label without running the workload. |
+| `-WhatIf` | `switch` | `false` | All | Validates inputs and displays the label without acquiring the wake request or running the workload. |
+| `-Confirm` | `switch` | `false` | All | Prompts using the label after input validation. Accepting acquires the request and runs the workload. |
 
 ```powershell
 # In a PSAwake source checkout, keep the system awake during local validation
@@ -102,7 +104,7 @@ Reports active session locks on the calling thread alongside unprivileged OS-wid
 | `IsSessionActive` (`Active`) | `bool` | `True` | Whether this PowerShell thread has a tracked frame, including pending restoration. |
 | `SessionMode` (`Mode`) | `string` | `System + Display` | `Inactive`, `SystemOnly`, `System + Display`, or `Restore pending` if Windows did not confirm cleanup. |
 | `NestingDepth` (`Depth`) | `int` | `2` | Active depth of nested `Invoke-WithAwake` calls on this thread. |
-| `RemainingFormatted` | `string` | `1d 02:00:00` | `-`, `Indefinite`, or multi-day `Xd hh:mm:ss` countdown. |
+| `RemainingFormatted` | `string` | `1d 02:00:00` | `-` when inactive, `Indefinite` when active without a timed deadline (including a process-bound request), or a formatted countdown. |
 | `Elapsed` | `timespan?` | `00:14:22` | Monotonic elapsed time for the top-most lock, sampled with `Remaining`. Query again for refreshed values. |
 | `IsAnyAwake` | `bool` | `True` | `$true` if this thread is active or Windows reports a system or display request. |
 | `OSAwayMode` | `bool?` | `$null` | Retained for compatibility; the documented Windows status query does not provide an away-mode value. |
@@ -131,7 +133,7 @@ if ((awakestatus).IsAnyAwake) {
 
 Cleanup uses a path-bound checksum footer added at export. Edited, moved, copied, and older unmarked files are left in place. When upgrading, use `-Clean -WhatIf` to preview owned files and review older unmarked exports manually. Do not expect `-Clean` to remove directory trees or automatically adopt pre-2.4 exports. Linked paths are not traversed.
 
-Exports AI agent configuration files (`AGENTS.md`, `CLAUDE.md`, and `.agents/skills/keep-alive/SKILL.md`) with UTF-8 (no BOM) and LF line endings.
+Exports AI agent configuration files (`AGENTS.md`, `CLAUDE.md`, and `.agents/skills/keep-alive/SKILL.md`) with UTF-8 (no BOM) and LF line endings. Use an explicit target path: the checkout wrappers default to the repository root, while the module function defaults to the module directory. Review edits before using `-Force`.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
@@ -142,18 +144,15 @@ Exports AI agent configuration files (`AGENTS.md`, `CLAUDE.md`, and `.agents/ski
 | `-WhatIf` / `-Confirm` | `switch` | `false` | Previews or confirms file creation, overwrite, or removal. |
 
 ```powershell
-# Export via module cmdlet
-Export-AwakeAgentSkills -Path . -Force -PassThru
+$workspace = '..\awake-workspace' # Replace with your intended workspace.
 
-# Export via primary CLI wrapper or stand-alone script
-.\PSAwake.ps1 -ExportAgentSkills
-.\Export-AwakeAgentSkills.ps1 -Force -PassThru
+# Export via the module function or either checkout wrapper
+Export-AwakeAgentSkills -Path $workspace -PassThru
+.\PSAwake.ps1 -ExportAgentSkills -Path $workspace
+.\Export-AwakeAgentSkills.ps1 -Path $workspace
 
-# Preview cleanup of unchanged PSAwake exports
-.\PSAwake.ps1 -ExportAgentSkills -Clean -WhatIf
-
-# Clean unchanged PSAwake exports
-.\PSAwake.ps1 -ExportAgentSkills -Clean
+# Preview removal of unchanged PSAwake exports; omit -WhatIf to apply it.
+.\PSAwake.ps1 -ExportAgentSkills -Path $workspace -Clean -WhatIf
 ```
 
 ---

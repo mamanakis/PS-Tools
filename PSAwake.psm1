@@ -752,9 +752,11 @@ function Get-AwakeAgentSkillTemplate {
 This project is a Windows API-based sleep prevention module compatible with Windows PowerShell 5.1 and PowerShell 7+.
 
 ## Build and Validation Commands
-- **Run build gate (Lint, format, tests, coverage):** `powershell -ExecutionPolicy Bypass -File .\Invoke-Build.ps1 -Coverage`
-- **Format files:** `powershell -ExecutionPolicy Bypass -File .\Invoke-Build.ps1 -Format`
-- **Build installer:** `powershell -ExecutionPolicy Bypass -File .\Build-PSAwakeInstaller.ps1`
+From a trusted source checkout, follow local execution policy. These scripts are not shipped in the module.
+
+- **Run build gates (format check, lint, tests, coverage, and installer compilation):** `.\Invoke-Build.ps1 -CheckFormat -Coverage`
+- **Apply formatting and run the build gates:** `.\Invoke-Build.ps1 -Format`
+- **Build only the installer:** `.\Build-PSAwakeInstaller.ps1`
 
 ## Style & Code Structure
 - **Windows Only:** Use `[Runtime.InteropServices.OSPlatform]::Windows` or check `$env:OS` to ensure OS compliance.
@@ -767,6 +769,11 @@ This project is a Windows API-based sleep prevention module compatible with Wind
 '@
 
     $skillContent = @'
+---
+name: keep-alive
+description: Use PSAwake to prevent Windows idle sleep during a long-running, approved task. Use for builds, tests, or other workloads that must stay awake until completion; not to bypass lock or logoff policies.
+---
+
 # Skill: Long-Running Keep-Alive (via PSAwake)
 
 This skill enables an AI agent to protect long-running background tasks, integration tests, or compilation loops from being interrupted by Windows idle-sleep or screen timeouts on the developer's host machine.
@@ -780,10 +787,16 @@ This skill leverages the repository's native `PSAwake` keep-alive engine to temp
 
 ## __ICON_GEAR__ How to Activate and Execute
 
-### Step 1: Import the Local Module
-Before running the intensive workload, locate the directory and import the module manifest:
+### Step 1: Import the Module
+If PSAwake is not already loaded, use one of the imports below. Do not reload
+PSAwake while it owns a wake request. To switch versions, use a fresh session.
+
 ```powershell
-Import-Module .\PSAwake.psd1 -Force
+# Installed module (from any workspace)
+Import-Module PSAwake -ErrorAction Stop
+
+# Or, from a trusted PSAwake source checkout
+Import-Module .\PSAwake.psd1 -ErrorAction Stop
 ```
 
 ### Step 2: Wrap the Workload in a Wake Lock
@@ -874,7 +887,7 @@ function Get-AwakeStatus {
 #>
     [CmdletBinding()]
     [Alias('awakestatus', 'gawake')]
-    [OutputType('PSAwake.Status', [pscustomobject], [bool])]
+    [OutputType('PSAwake.Status', [bool])]
     param (
         [Parameter()]
         [Alias('q')]
@@ -956,6 +969,7 @@ function Start-Awake {
     starting at acquisition; -Until follows a resolved wall-clock deadline. Cleanup attempts
     to restore the prior state on the owning thread and retries once. If both attempts fail,
     the command reports RestoreExecutionStateFailed and retains the frame for recovery.
+    -WhatIf previews the request; -Confirm prompts and acquires only if approved.
 
 .PARAMETER Hours
     Hours to keep the session awake. Can be combined with -Minutes and -Seconds.
@@ -1201,7 +1215,9 @@ function Invoke-WithAwake {
     (merging any stronger outer lock on the same thread), and runs the target workload.
     Cleanup attempts to restore the prior state in a finally block and retries once. If both
     attempts fail, the command reports RestoreExecutionStateFailed and retains the frame for
-    recovery without masking the original workload error. -WhatIf does not log scriptblock contents.
+    recovery without masking the original workload error. -WhatIf previews without running the
+    workload; -Confirm prompts and runs it if approved. PSAwake's messages do not echo the
+    scriptblock contents; this does not redact shell transcripts or workload output.
 
 .PARAMETER ScriptBlock
     ScriptBlock to execute while keeping the session awake.

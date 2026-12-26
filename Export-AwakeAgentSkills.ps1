@@ -15,17 +15,18 @@
     Removes only unchanged agent configuration files created by PSAwake.
 
 .PARAMETER Force
-    Overwrites existing agent configuration files without prompting.
+    Overwrites existing agent configuration files instead of skipping them.
+    Does not bypass -WhatIf or -Confirm.
 
 .PARAMETER PassThru
     Returns a PSAwake.AgentSkillsExport summary object detailing generated or removed paths.
 
 .EXAMPLE
-    .\Export-AwakeAgentSkills.ps1
-    Generates AGENTS.md, CLAUDE.md, and .agents/skills/keep-alive/SKILL.md in the repository root.
+    .\Export-AwakeAgentSkills.ps1 -Path ..\awake-workspace
+    Generates the agent files in a separate workspace rather than the source checkout.
 
 .EXAMPLE
-    .\Export-AwakeAgentSkills.ps1 -Force -PassThru
+    .\Export-AwakeAgentSkills.ps1 -Path ..\awake-workspace -Force -Confirm -PassThru
     Overwrites existing agent files and outputs the export summary object.
 #>
 [CmdletBinding(SupportsShouldProcess = $true)]

@@ -47,7 +47,7 @@ This specification defines the functional, non-functional, interface, packaging,
 - **FR-03.4:** `Invoke-WithAwake` MUST pass `-ArgumentList` (including a single false-valued argument) to the invoked `ScriptBlock` or script/executable and return all pipeline output unmodified (`[OutputType([psobject])]`).
 - **FR-03.5:** Native executable exit codes (`$LASTEXITCODE`) MUST be preserved without assigning to automatic variables.
 - **FR-03.6:** Terminating exceptions thrown by the workload MUST propagate unchanged to the caller. Even if state restoration fails under `$ErrorActionPreference = 'Stop'`, the cleanup failure MUST NOT mask the primary workload exception.
-- **FR-03.7:** During `-WhatIf` and stream-6 logging, `Invoke-WithAwake` MUST use `-Name` (or filename for `-FilePath`, or a generic label) and MUST NEVER echo raw `ScriptBlock` source text into host output or PowerShell transcripts.
+- **FR-03.7:** During `-WhatIf` and stream-6 logging, `Invoke-WithAwake` MUST use `-Name` (or filename for `-FilePath`, or a generic label) and MUST NOT echo raw `ScriptBlock` source in PSAwake-generated messages. This requirement does not cover the caller's input or workload output captured by other logging.
 
 ### FR-04: Composable & Thread-Safe State Stack
 - **FR-04.1:** Active wake locks MUST be tracked on per-thread LIFO stacks keyed by `CurrentManagedThreadId` (`$script:AwakeStacks`), enforcing thread and frame-token ownership in `Exit-AwakeState` (`CrossThreadAwakeExit` / `InvalidAwakeFrameOwnership`).
@@ -96,7 +96,7 @@ This specification defines the functional, non-functional, interface, packaging,
   - `-Edition` (`All`, `Desktop`, `Core`)
   - `-Scope` (`CurrentUser`, `AllUsers` with elevation check)
   - `-DocumentsRoot` (CurrentUser sandbox override; relative paths resolve from the current PowerShell filesystem location)
-  - `-AddPromptBadge` (idempotent `$PROFILE` wrapper using `# >>> PSAwake Prompt Indicator >>>` / `# <<< PSAwake Prompt Indicator <<<` markers, rendering the badge only when `IsSessionActive` is `$true` and preserving supported profile encoding and bytes outside the managed block, with a backup on replacement; linked, signed, undecodable, or ambiguous profiles are not overwritten)
+  - `-AddPromptBadge` (idempotent `$PROFILE` wrapper using `# >>> PSAwake Prompt Indicator >>>` / `# <<< PSAwake Prompt Indicator <<<` markers, rendering the badge only when `IsSessionActive` is `$true` and preserving supported profile encoding and bytes outside the managed block, with a backup on replacement; linked, signed, undecodable, or ambiguous profiles are not overwritten; both existing and proposed profile text must parse in the installer host before writing)
   - `-NoImport` (installs files without importing or calling `Get-AwakeStatus`)
   - `-Uninstall` (removes approved module directories before cleaning only the managed `$PROFILE` blocks; defer an edition without removing its files or editing its profile if the matching loaded module owns an active or restore-pending frame on the calling thread or its status cannot be determined; report a profile cleanup failure and continue with other eligible profiles)
   - `-WhatIf` / `-Confirm` (`SupportsShouldProcess = $true`)

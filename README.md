@@ -15,7 +15,7 @@ The module supports **Windows PowerShell 5.1 (`Desktop`)** and **PowerShell 7 (`
 
 - **Official Win32 Interop (`kernel32.dll` & `powrprof.dll`):** Uses `SetThreadExecutionState` and `CallNtPowerInformation`—never synthetic keystrokes (`SendKeys`) or mouse jigglers that interfere with active windows or trigger endpoint security alerts.
 - **Composable & Thread-Safe:** Tracks thread execution states on per-thread stacks (safe across concurrent runspaces), merges stronger outer flags (such as `DisplayRequired`), and enforces frame ownership. Cleanup attempts to restore the prior state and retries once. If both attempts fail, PSAwake reports [pending restoration](docs/operations/troubleshooting.md#3-common-error-reference-fullyqualifiederrorid).
-- **Transcript & Secret Safe:** Evaluates `-WhatIf` / `ShouldProcess` before loading native types and uses safe labels (`-Name`) so raw `ScriptBlock` secrets never leak into logs.
+- **Preview and Confirmation:** `-WhatIf` previews changes without loading native types, and `-Confirm` asks before proceeding. `Invoke-WithAwake` uses a label rather than script-block source in PSAwake messages. This does not redact command lines, workload output, or transcripts.
 - **Unprivileged OS-Wide Status (`Get-AwakeStatus`):** Queries `powrprof.dll` without elevation to report both active session locks and system-wide wake requests across all open terminals and apps.
 - **Extended Type System & Custom Views:** Includes `.Types.ps1xml` computed properties (`PromptBadge`, `RemainingFormatted`, `IsAnyAwake`), sampled elapsed time, and `.Format.ps1xml` compact Table/List views.
 - **Air-Gapped Ready:** Ships with `Build-PSAwakeInstaller.ps1` to compile a single-file, SHA-256-verified offline installer (`dist\Install-PSAwake.ps1`).
@@ -65,10 +65,10 @@ awake -Until '17:00' -d
 Start-Awake -Until '2027-01-15 08:00' -DisplayOn
 ```
 
-**Lock-aware display and process binding (v2.5.0 or later):** If running from a source checkout, import the local module as shown below. If the module is already installed and imported, skip the import line.
+**Lock-aware display and process binding (v2.5.0 or later):** If running from a source checkout, import the local module as shown below. If the module is already installed and imported, skip the import line. To switch versions, start a fresh session rather than reloading a module that owns a wake request.
 
 ```powershell
-Import-Module .\PSAwake.psd1 -Force
+Import-Module .\PSAwake.psd1
 
 # Keep the system awake for two hours; let Windows turn off the display when locked
 Start-Awake -Hours 2 -DisplayOn -AllowDisplayOffWhileLocked
@@ -139,20 +139,18 @@ See [Repository Tools](docs/governance/repository-tools.md) for the optional Git
 
 ### AI Agent Bootstrapping & Skills Export
 
-Generate `AGENTS.md`, `CLAUDE.md`, and `.agents/skills/keep-alive/SKILL.md` in any workspace so AI coding assistants can bootstrap PSAwake rules and keep-alive workflows:
+Export `AGENTS.md`, `CLAUDE.md`, and `.agents/skills/keep-alive/SKILL.md` to a separate workspace. Set `-Path` explicitly: the wrapper defaults to the repository root, where `-Force` could overwrite tracked guidance. Skill discovery depends on the agent tool.
 
 ```powershell
-# Export agent configuration and skill files via the primary CLI wrapper
-.\PSAwake.ps1 -ExportAgentSkills
+$workspace = '..\awake-workspace' # Replace with your intended workspace.
+.\PSAwake.ps1 -ExportAgentSkills -Path $workspace
 
-# Overwrite existing files and inspect the structured export summary
-.\PSAwake.ps1 -ExportAgentSkills -Force -PassThru
+# Refresh existing exports and inspect the result. Review any local edits first.
+.\PSAwake.ps1 -ExportAgentSkills -Path $workspace -Force -Confirm -PassThru
 
-# Preview removal of unchanged files created by PSAwake
-.\PSAwake.ps1 -ExportAgentSkills -Clean -WhatIf
-
-# Remove unchanged marked files only; older unmarked exports are not adopted
-.\PSAwake.ps1 -ExportAgentSkills -Clean
+# Preview, then remove only unchanged marked files. Older unmarked exports are not adopted.
+.\PSAwake.ps1 -ExportAgentSkills -Path $workspace -Clean -WhatIf
+.\PSAwake.ps1 -ExportAgentSkills -Path $workspace -Clean
 ```
 
 ---

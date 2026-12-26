@@ -269,11 +269,11 @@ def iter_implicit_if_expressions(text, line_contexts):
     """Yield implicit `if:` expressions, retaining offsets for diagnostics and fixes."""
     lines = text.splitlines(keepends=True)
     offset = 0
-    block_end = 0
+    scalar_end = 0
     for index, raw_line in enumerate(lines):
         line_offset = offset
         offset += len(raw_line)
-        if line_offset < block_end:
+        if line_offset < scalar_end:
             continue
         location, _ = line_contexts.get(index + 1, ('workflow', ALL_CONTEXTS))
         if location not in ('jobs.<id>.if', 'steps.if'):
@@ -283,20 +283,20 @@ def iter_implicit_if_expressions(text, line_contexts):
             continue
         value = match['value']
         is_block = bool(BLOCK_SCALAR_RE.fullmatch(value.strip()))
-        if is_block:
-            start = offset
-            end = start
+        start = offset if is_block else line_offset + match.start('value')
+        # A plain scalar can continue on deeper-indented lines without a > or | indicator.
+        # Leave quoted/flow scalars, tags, anchors and aliases to the single-line heuristic.
+        plain = value[0] not in "'\"[{!&*|>"
+        if is_block or plain:
+            end = offset
             for following in range(index + 1, len(lines)):
                 candidate = lines[following]
                 if candidate.strip() and len(candidate) - len(candidate.lstrip(' ')) <= match.start('key'):
                     break
                 end += len(candidate)
-            # Line breaks and indentation outside literals are already token whitespace.
-            # Leave them in place rather than folding them and losing the source offsets.
-            block_end = end
+            # Keep source offsets so diagnostics and --fix target the original lines.
+            scalar_end = end
             value = text[start:end]
-        else:
-            start = line_offset + match.start('value')
         if '${{' not in value:
             masked = _mask_implicit_expr(value, strip_comment=not is_block)
             yield start, start + len(masked), masked

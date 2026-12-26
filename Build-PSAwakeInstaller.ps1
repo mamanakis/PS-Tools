@@ -154,6 +154,7 @@ $installerTemplate = @'
     Stages, SHA-256-verifies, and transactionally installs PSAwake runtime and conceptual
     help files for Windows PowerShell 5.1 (Desktop) and/or PowerShell 7+ (Core), optionally
     configuring an idempotent $PROFILE prompt indicator or cleanly uninstalling the module.
+    Profiles that cannot be parsed safely in the running PowerShell edition are left unchanged.
 
 .PARAMETER Edition
     Target PowerShell edition(s): 'All' (5.1 and 7+), 'Desktop' (5.1), or 'Core' (7+).
@@ -368,6 +369,14 @@ $promptEndMarker
             return 'Skipped'
         }
 
+        $tokens = $null
+        $parseErrors = $null
+        $null = [System.Management.Automation.Language.Parser]::ParseInput($text, [ref]$tokens, [ref]$parseErrors)
+        if ($parseErrors.Count -gt 0) {
+            Write-Warning "PSAwake left the profile unchanged because it has PowerShell parse errors in this host: $Path"
+            return 'Skipped'
+        }
+
         $newlinePattern = '\r\n|\n|\r'
         $newline = [regex]::Match($text, $newlinePattern).Value
         if (-not $newline) { $newline = "`r`n" }
@@ -378,9 +387,6 @@ $promptEndMarker
         if ($hasMarkers) {
             $start = $starts[0]
             $end = $ends[0]
-            $tokens = $null
-            $parseErrors = $null
-            $null = [System.Management.Automation.Language.Parser]::ParseInput($text, [ref]$tokens, [ref]$parseErrors)
             # Do not treat marker text inside a here-string as managed profile content.
             $commentTokens = @($tokens | Where-Object {
                 $_.Kind -eq 'Comment' -and ($_.Extent.Text.TrimEnd() -ceq $promptStartMarker -or $_.Extent.Text.TrimEnd() -ceq $promptEndMarker)
@@ -418,9 +424,17 @@ $promptEndMarker
             $snippet = $promptSnippet.Insert($promptStartMarker.Length, "`n# PSAwake profile separator: $separator")
             $snippet = $snippet.TrimEnd([char[]]"`r`n") -replace $newlinePattern, $newline
             $updated = $prefix + $snippet + $endBreak + $suffix
-            $tokens = $null
-            $parseErrors = $null
-            $null = [System.Management.Automation.Language.Parser]::ParseInput($updated, [ref]$tokens, [ref]$parseErrors)
+        }
+        if ($updated -ceq $text) { return 'Unchanged' }
+
+        $tokens = $null
+        $parseErrors = $null
+        $null = [System.Management.Automation.Language.Parser]::ParseInput($updated, [ref]$tokens, [ref]$parseErrors)
+        if ($parseErrors.Count -gt 0) {
+            Write-Warning "PSAwake left the profile unchanged because the proposed badge edit would cause PowerShell parse errors: $Path"
+            return 'Skipped'
+        }
+        if (-not $Remove) {
             $openingToken = @($tokens | Where-Object {
                 $_.Kind -eq 'Comment' -and $_.Extent.StartOffset -eq $prefix.Length -and $_.Extent.Text.TrimEnd() -ceq $promptStartMarker
             })
@@ -429,8 +443,6 @@ $promptEndMarker
                 return 'Skipped'
             }
         }
-        if ($updated -ceq $text) { return 'Unchanged' }
-
         [byte[]]$replacement = $preamble + $encoding.GetBytes($updated)
         $parent = [System.IO.Path]::GetDirectoryName($Path)
         $null = [System.IO.Directory]::CreateDirectory($parent)

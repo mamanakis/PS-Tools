@@ -199,6 +199,33 @@ Not a PSAwake block.
         [System.IO.File]::ReadAllText($profilePath) | Should -BeExactly $profileText
     }
 
+    # INS-07: FR-09.2
+    It 'INS-07 Skips a badge edit if the existing or proposed profile does not parse' {
+        $null = [System.IO.Directory]::CreateDirectory((Split-Path -Path $profilePath -Parent))
+        [System.IO.File]::WriteAllText($profilePath, 'if ($true) {')
+        $before = (Get-FileHash -LiteralPath $profilePath -Algorithm SHA256).Hash
+        $warnings = & $InstallerPath @install -AddPromptBadge 3>&1
+        ($warnings -join "`n") | Should -Match 'has PowerShell parse errors in this host'
+        (Get-FileHash -LiteralPath $profilePath -Algorithm SHA256).Hash | Should -BeExactly $before
+        Test-Path -LiteralPath $versionRoot -PathType Container | Should -BeTrue
+
+        # This profile parses before uninstall, but the markers bracket a needed opening brace.
+        $marked = @'
+# >>> PSAwake Prompt Indicator >>>
+if ($true) {
+# <<< PSAwake Prompt Indicator <<<
+    $setting = 1
+}
+'@
+        [System.IO.File]::WriteAllText($profilePath, $marked)
+        $before = (Get-FileHash -LiteralPath $profilePath -Algorithm SHA256).Hash
+        $warnings = & $InstallerPath @install -Uninstall 3>&1
+        ($warnings -join "`n") | Should -Match 'proposed badge edit would cause PowerShell parse errors'
+        (Get-FileHash -LiteralPath $profilePath -Algorithm SHA256).Hash | Should -BeExactly $before
+        Test-Path -LiteralPath $versionRoot | Should -BeFalse
+        @(Get-ChildItem -LiteralPath (Split-Path -Path $profilePath -Parent) -Filter '*.psawake-*.bak').Count | Should -Be 0
+    }
+
     It 'Does not write or import when installation approval is declined for every edition' {
         $out = @(& $installerWorker -Edition All -Scope CurrentUser -DocumentsRoot $documents -AddPromptBadge:$true -Approve { $false })
         $out.Count | Should -Be 0

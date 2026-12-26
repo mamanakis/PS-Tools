@@ -1,6 +1,6 @@
 # PSAwake — Installation & Enterprise Deployment Guide
 
-`PSAwake` requires **zero external dependencies** and **no Administrator privileges** for standard user installations (`-Scope CurrentUser`). It supports both **Windows PowerShell 5.1 (`Desktop`)** and **PowerShell 7+ (`Core`)**.
+PSAwake supports **Windows PowerShell 5.1 (`Desktop`)** and **PowerShell 7 (`Core`)**. The installed module has no external runtime dependencies and `-Scope CurrentUser` does not require Administrator privileges. Verification of release downloads requires Cosign v3; the already-verified offline installer does not.
 
 ---
 
@@ -102,7 +102,7 @@ Do not pass `-AddPromptBadge` on an `AllSigned` endpoint. Profile edits can inva
 
 ## 4. Manual Archive / Repository Copy
 
-If deploying from a [verified release ZIP](../governance/release-process.md#verify-downloaded-assets-before-running-or-extracting-them), extract it and run the commands from its `PSAwake/<Version>` directory. For a direct copy, run them from a trusted source checkout:
+In a fresh PowerShell session, run the commands from the `PSAwake/<Version>` directory extracted from a [verified release ZIP](../governance/release-process.md#verify-downloaded-assets-before-running-or-extracting-them), or from a trusted source checkout. If replacing an existing deployment, let active PSAwake workloads finish first.
 
 ```powershell
 $version = (Import-PowerShellDataFile -LiteralPath .\PSAwake.psd1).ModuleVersion
@@ -112,7 +112,7 @@ $modDir = Join-Path -Path $documents -ChildPath "$editionDir\Modules\PSAwake\$ve
 New-Item -Path $modDir -ItemType Directory -Force | Out-Null
 Copy-Item -LiteralPath .\PSAwake.psd1, .\PSAwake.psm1, .\PSAwake.Types.ps1xml, .\PSAwake.Format.ps1xml -Destination $modDir -Force -ErrorAction Stop
 Copy-Item -LiteralPath .\en-US -Destination $modDir -Recurse -Force -ErrorAction Stop
-Import-Module -Name (Join-Path -Path $modDir -ChildPath 'PSAwake.psd1') -Force -ErrorAction Stop
+Import-Module -Name (Join-Path -Path $modDir -ChildPath 'PSAwake.psd1') -ErrorAction Stop
 ```
 
 ---
@@ -121,7 +121,7 @@ Import-Module -Name (Join-Path -Path $modDir -ChildPath 'PSAwake.psd1') -Force -
 
 Passing `-AddPromptBadge` to `Install-PSAwake.ps1` (or adding the snippet below manually to `$PROFILE`) renders a green `[AWAKE]` or `[AWAKE+DISP]` prefix whenever a `PSAwake` lock is active in the current session, and leaves your prompt unchanged when the badge is inactive.
 
-Profile writes preserve the supported original encoding and content outside the managed block. PSAwake atomically replaces existing profiles and retains a sibling `*.psawake-*.bak` copy; no backup is made for a no-op. Supported encodings are UTF-8 (with or without BOM) and BOM-marked UTF-16 or UTF-32. Linked, signed, undecodable, or ambiguously marked profiles are left unchanged with a warning. A legacy badge may leave its surrounding blank lines in place because their ownership cannot be established safely.
+Profile writes preserve the supported original encoding and content outside the managed block. PSAwake atomically replaces existing profiles and retains a sibling `*.psawake-*.bak` copy; no backup is made for a no-op. Supported encodings are UTF-8 (with or without BOM) and BOM-marked UTF-16 or UTF-32. Linked, signed, undecodable, or ambiguously marked profiles are left unchanged with a warning. The installer also skips an edit if the current profile or the proposed result does not parse in the PowerShell edition running the installer. If a profile uses syntax specific to the other edition, retry for that edition from its own PowerShell host. A legacy badge may leave its surrounding blank lines in place because their ownership cannot be established safely.
 
 Manual snippet (subject to local execution policy):
 
