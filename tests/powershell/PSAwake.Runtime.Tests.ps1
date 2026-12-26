@@ -1301,7 +1301,9 @@ Describe '18. Wake lifecycle: monotonic timing, lock-aware display and process b
     # TIM-08: FR-02.4
     It 'TIM-08 Does not sleep when progress rendering consumes the rest of a fixed duration' {
         Mock -ModuleName PSAwake Write-Progress {
-            if (-not $Completed) { $script:awakeElapsed = 1 }
+            if (-not $PesterBoundParameters.ContainsKey('Completed')) {
+                $script:awakeElapsed = 1
+            }
         }
 
         Start-Awake -Seconds 1 -Quiet
