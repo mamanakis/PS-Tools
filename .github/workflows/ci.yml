@@ -261,7 +261,6 @@ jobs:
       - name: Report CI and advisory scan results
         shell: bash
         env:
-          RUN_CANCELLED: ${{ cancelled() }}
           LINT: ${{ needs.lint.result }}
           PESTER: ${{ needs.test.result }}
           PACKAGE: ${{ needs.package.result }}
@@ -298,8 +297,15 @@ jobs:
             printf '| Pinact | Advisory | %s |\n' "$(scan_status "$PINACT" "$PINACT_JOB")"
             printf '\nScan status is not a security gate. Open the scan jobs for details.\n'
           } >> "$GITHUB_STEP_SUMMARY"
-          if [[ "$RUN_CANCELLED" == true || "$LINT" != success || "$PESTER" != success ||
+          if [[ "$LINT" != success || "$PESTER" != success ||
                 "$PACKAGE" != success || "$ACCEPTANCE" != success ]]; then
-            echo 'CI was cancelled or one or more CI lanes did not succeed.' >&2
+            echo 'One or more CI lanes did not succeed.' >&2
             exit 1
           fi
+
+      - name: Fail the check if the workflow was cancelled
+        if: ${{ cancelled() }}
+        shell: bash
+        run: |
+          echo 'CI was cancelled.' >&2
+          exit 1
