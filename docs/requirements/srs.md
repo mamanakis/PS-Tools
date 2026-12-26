@@ -32,7 +32,7 @@ This specification defines the functional, non-functional, interface, packaging,
   - `Process`: `-ProcessId [int]` (Mandatory), binding to one existing local process until exit or cancellation. It MUST wait on a retained handle and MUST NOT terminate the target.
 - **FR-02.2:** Common switches: `-DisplayOn`, `-AllowDisplayOffWhileLocked` (requires `-DisplayOn`), `-NoProgress`, `-Quiet`, plus standard `-WhatIf`/`-Confirm` via `SupportsShouldProcess = $true`.
 - **FR-02.3:** `Start-Awake` MUST acquire the Win32 execution state before entering its wait loop and MUST attempt to restore the prior state in a `finally` block before progress cleanup. If restoration fails, apply `FR-04.4`. Lock-aware runs MAY change the display request on the owning thread only when the effective mask changes, preserving inherited flags and the system request.
-- **FR-02.4:** Fixed durations MUST use elapsed time starting at acquisition; `-Until` MUST use its resolved wall-clock instant. Timed runs MUST render progress unless disabled.
+- **FR-02.4:** Fixed durations MUST use elapsed time starting at acquisition; `-Until` MUST use its resolved wall-clock instant. Timed waits MUST cap each requested sleep to the remaining time, rounded up to the next millisecond; actual wake-up depends on host scheduling. Timed runs MUST render progress unless disabled.
 - **FR-02.5:** `Start-Awake` MUST declare `[OutputType([void])]`.
 
 ### FR-03: Scoped Workload Execution (`Invoke-WithAwake` / Alias `iawake`)
@@ -47,7 +47,7 @@ This specification defines the functional, non-functional, interface, packaging,
 - **FR-03.4:** `Invoke-WithAwake` MUST pass `-ArgumentList` (including a single false-valued argument) to the invoked `ScriptBlock` or script/executable and return all pipeline output unmodified (`[OutputType([psobject])]`).
 - **FR-03.5:** Native executable exit codes (`$LASTEXITCODE`) MUST be preserved without assigning to automatic variables.
 - **FR-03.6:** Terminating exceptions thrown by the workload MUST propagate unchanged to the caller. Even if state restoration fails under `$ErrorActionPreference = 'Stop'`, the cleanup failure MUST NOT mask the primary workload exception.
-- **FR-03.7:** During `-WhatIf` and stream-6 logging, `Invoke-WithAwake` MUST use `-Name` (or filename for `-FilePath`, or a generic label) and MUST NEVER echo raw `ScriptBlock` source text into host output or PowerShell transcripts.
+- **FR-03.7:** During `-WhatIf` and stream-6 logging, `Invoke-WithAwake` MUST use `-Name` (or filename for `-FilePath`, or a generic label) and MUST NOT echo raw `ScriptBlock` source in PSAwake-generated messages. This requirement does not cover the caller's input or workload output captured by other logging.
 
 ### FR-04: Composable & Thread-Safe State Stack
 - **FR-04.1:** Active wake locks MUST be tracked on per-thread LIFO stacks keyed by `CurrentManagedThreadId` (`$script:AwakeStacks`), enforcing thread and frame-token ownership in `Exit-AwakeState` (`CrossThreadAwakeExit` / `InvalidAwakeFrameOwnership`).
@@ -91,14 +91,14 @@ This specification defines the functional, non-functional, interface, packaging,
   - `Invoke-WithAwake` / `iawake`: `-FilePath` (filtering to directories and supported executable/script extensions, quoting paths containing spaces).
 
 ### FR-09: Self-Contained Offline Installer (`Build-PSAwakeInstaller.ps1` -> `dist\Install-PSAwake.ps1`)
-- **FR-09.1:** `Build-PSAwakeInstaller.ps1` MUST validate the five runtime files listed in `PSAwake.psd1` `FileList` (`PSAwake.psd1`, `PSAwake.Types.ps1xml`, `PSAwake.Format.ps1xml`, `PSAwake.psm1`, and `en-US\about_PSAwake.help.txt`), verify manifest/XML/AST syntax, compute UTF-8 BOM SHA-256 hashes, embed payloads as single-quoted escaped PowerShell strings (immune to here-string collisions), AST-validate the generated output, and write `dist\Install-PSAwake.ps1` as UTF-8 with BOM. The builder MUST reject a `FileList` that omits manifest-referenced runtime files, even if those files exist in the checkout.
+- **FR-09.1:** `Build-PSAwakeInstaller.ps1` MUST validate the five runtime files listed in `PSAwake.psd1` `FileList` (`PSAwake.psd1`, `PSAwake.Types.ps1xml`, `PSAwake.Format.ps1xml`, `PSAwake.psm1`, and `en-US\about_PSAwake.help.txt`), verify manifest/XML/AST syntax, compute UTF-8 BOM SHA-256 hashes, embed payloads as single-quoted escaped PowerShell strings (immune to here-string collisions), AST-validate the generated output, and write `dist\Install-PSAwake.ps1` as UTF-8 with BOM. The builder MUST reject a `FileList` that omits manifest-referenced runtime files, even if those files exist in the checkout. It MUST also reject case-insensitive duplicates, file/directory overlaps, reserved Windows device names, and path components ending in a period before compiling the installer.
 - **FR-09.2:** The generated `Install-PSAwake.ps1` MUST support:
   - `-Edition` (`All`, `Desktop`, `Core`)
   - `-Scope` (`CurrentUser`, `AllUsers` with elevation check)
   - `-DocumentsRoot` (CurrentUser sandbox override; relative paths resolve from the current PowerShell filesystem location)
-  - `-AddPromptBadge` (idempotent `$PROFILE` wrapper using `# >>> PSAwake Prompt Indicator >>>` / `# <<< PSAwake Prompt Indicator <<<` markers, rendering the badge only when `IsSessionActive` is `$true` and preserving supported profile encoding and bytes outside the managed block, with a backup on replacement; linked, signed, undecodable, or ambiguous profiles are not overwritten)
+  - `-AddPromptBadge` (idempotent `$PROFILE` wrapper using `# >>> PSAwake Prompt Indicator >>>` / `# <<< PSAwake Prompt Indicator <<<` markers, rendering the badge only when `IsSessionActive` is `$true` and preserving supported profile encoding and bytes outside the managed block, with a backup on replacement; linked, signed, undecodable, or ambiguous profiles are not overwritten; both existing and proposed profile text must parse in the installer host before writing)
   - `-NoImport` (installs files without importing or calling `Get-AwakeStatus`)
-  - `-Uninstall` (removes approved module directories before cleaning only the managed `$PROFILE` blocks; report a profile cleanup failure and continue with other eligible profiles)
+  - `-Uninstall` (removes approved module directories before cleaning only the managed `$PROFILE` blocks; defer an edition without removing its files or editing its profile if the matching loaded module owns an active or restore-pending frame on the calling thread or its status cannot be determined; report a profile cleanup failure and continue with other eligible profiles)
   - `-WhatIf` / `-Confirm` (`SupportsShouldProcess = $true`)
 - **FR-09.3:** Installed module files MUST be staged transactionally in a unique `.staging-*` directory as UTF-8 with BOM (CRLF), verified against their embedded SHA-256 hashes and `Test-ModuleManifest`, and then activated with same-parent renames. On activation failure, restore any prior version from `.backup-*`; if restoration fails, report both errors and the backup path without deleting the backup. Each approved edition activates independently. Profile edits occur after activation and failures warn without rolling back modules. Automatic import MUST be deferred when a loaded module has an active or restore-pending frame on the calling thread or its status cannot be determined.
 - **FR-09.4:** `Install-PSAwake.ps1` MUST execute its body inside an isolated `& { ... }` scriptblock so dot-sourcing does not leak internal variables (`$files`, `$targets`, `$moduleVersion`) or modifies caller `$ErrorActionPreference`.
@@ -114,14 +114,15 @@ This specification defines the functional, non-functional, interface, packaging,
   - `-WorkspacePath` (sandbox execution) and `-PassThru` (`PSAwake.BuildResult` object).
 
 ### FR-11: CI/CD & Automated GitHub Releases
-- **FR-11.1:** `.github\workflows\ci.yml` MUST trigger on push/PR to `main`/`master` and `workflow_dispatch` with read-only permissions (`contents: read`, and `actions: read` for test evidence), pinned actions, and shared build gates sourced from `PSAwake.BuildSettings.psd1`. It runs four jobs on `windows-latest`:
+- **FR-11.1:** `.github\workflows\ci.yml` MUST trigger on push/PR to `main`/`master` and `workflow_dispatch` with read-only permissions (`contents: read`, and `actions: read` for test evidence), pinned actions, and shared build gates sourced from `PSAwake.BuildSettings.psd1`. It runs four jobs on `windows-latest` (lint, test, and package can start in parallel; installer acceptance waits for package):
   1. `lint`: Non-mutating formatting check via `Invoke-Formatter`, manifest validation, and `PSScriptAnalyzer`.
   2. `test`: Matrix across PowerShell 7 (`pwsh`) and Windows PowerShell 5.1 (`powershell`), enforcing the shared coverage floor for the configured coverage targets, and uploading NUnit + JaCoCo artifacts (14-day retention) for fresh runs. Only on a push to `main`, an opt-in policy MAY reuse a successful, fresh, trusted PR result per PowerShell leg for the exact tracked tree and runner/toolchain fingerprint. The current job MUST link the original evidence and otherwise run the test gate; see [Contributor Workflow](../governance/contributor-workflow.md#pester-evidence-reuse-on-pushes-to-main).
   3. `package`: Compile `dist\Install-PSAwake.ps1`, compute `.sha256`, smoke-test `-AddPromptBadge -WhatIf` and `-Edition Core`, and upload artifacts (30-day retention).
   4. `installer-acceptance`: Download the exact CI installer by artifact ID, check its SHA-256, run lifecycle and native cases in both editions, and retain test reports.
+  A newer run for the same pull request cancels the superseded run; push and manual runs are not cancelled by PR updates. The `PSAwake Required` check MUST report all four Windows job results and the three advisory scan outcomes in one run summary. Its verdict MUST require success of the four Windows jobs; the scans remain advisory during rollout.
 - **FR-11.2:** `.github\workflows\release.yml` MUST run on `v*` tag pushes and support a verification-only manual rehearsal. It MUST use three stages:
-  1. `build` (`contents: read`): Match the version in the release tag to `PSAwake.psd1`, package the installer and versioned ZIP once, and produce a checksum manifest and release notes. Preserve the build artifact ID and checksum-manifest SHA-256 as job outputs.
-  2. `verify` (`contents: read`): Run pinned PSScriptAnalyzer on Core and pinned Pester on both PowerShell 7 and Windows PowerShell 5.1. Both legs MUST apply the shared coverage floor, verify the hashes and smoke-test the installer and ZIP downloaded by the build artifact ID, and run package lifecycle and real Win32 restoration checks.
+  1. `build` (`contents: read`): Match the version in the release tag to `PSAwake.psd1`, package the installer and versioned ZIP once, and produce a checksum manifest and release notes. The ZIP MUST use the same normalized runtime bytes as the installer. Preserve the build artifact ID and checksum-manifest SHA-256 as job outputs.
+  2. `verify` (`contents: read`): Run pinned PSScriptAnalyzer on Core and pinned Pester on both PowerShell 7 and Windows PowerShell 5.1. Both legs MUST apply the shared coverage floor and retain fresh NUnit and JaCoCo reports by engine and workflow attempt. Both legs MUST verify the hashes and smoke-test the installer and ZIP downloaded by the build artifact ID, compare the manifest-listed runtime files byte-for-byte by SHA-256, and run package lifecycle and real Win32 restoration checks.
   3. `publish` (`environment: release`, `contents: write`, `id-token: write`): On a tag push only, require both verification legs to pass, redownload that artifact, and fail closed on any mismatch. Sign and verify the exact checksum manifest using Cosign and publish without rebuilding or overwriting an existing release or draft.
 
 > **Repository tooling (informative):** Trivy, zizmor, Pinact, and Dependabot supplement `FR-11` with advisory findings and update PRs. They do not add runtime dependencies or modify the CI and release gates described above. See [Advisory Security Checks and Action Updates](../architecture/system-architecture.md#advisory-security-checks-and-action-updates).
@@ -135,7 +136,7 @@ This specification defines the functional, non-functional, interface, packaging,
 | **NFR-01** | Compatibility | 100% feature parity on Windows PowerShell 5.1 (`Desktop`) and PowerShell 7+ (`Core`). |
 | **NFR-02** | Zero Dependencies | Module runtime MUST NOT depend on third-party modules, external binaries, or NuGet packages. |
 | **NFR-03** | Least Privilege | All module cmdlets and `-Scope CurrentUser` installs MUST succeed as a standard unprivileged user. |
-| **NFR-04** | Security & Privacy | No raw `ScriptBlock` content in `-WhatIf`/transcripts; no `Invoke-Expression` in module/build code; SHA-256 verification on offline install. |
+| **NFR-04** | Security & Privacy | Do not echo raw `ScriptBlock` content in module-generated messages (this does not redact shell transcripts or workload output); no `Invoke-Expression` in module/build code; SHA-256 verification on offline install. |
 | **NFR-05** | Test Coverage | CI and release verification MUST require combined Pester command coverage to meet the shared floor for the targets defined in [`PSAwake.BuildSettings.psd1`](../../PSAwake.BuildSettings.psd1) on both Windows test legs, subject to the CI-only reuse policy in `FR-11.1`. |
 | **NFR-06** | Static Analysis | Zero `Error` or `Warning` findings across all 46 rules in `PSScriptAnalyzerSettings.psd1`. |
 | **NFR-07** | Manifest Hygiene | Explicit `FunctionsToExport` (4) and `AliasesToExport` (4); empty `CmdletsToExport`/`VariablesToExport`; zero `*` wildcards. |
@@ -149,6 +150,9 @@ This specification defines the functional, non-functional, interface, packaging,
 |---|---|---|---|
 | `PlatformNotSupported` | `Initialize-AwakeInterop` | Terminating | Running on non-Windows OS |
 | `InvalidUntilFormat` | `Resolve-AwakeUntil` | Terminating | Unparseable `-Until`, invalid calendar date, or out-of-range clock |
+| `AwakeFileNotFound` | `Resolve-AwakeFilePath` | Terminating | Literal path does not exist |
+| `AwakePathIsDirectory` | `Resolve-AwakeFilePath` | Terminating | Literal filesystem path is a directory |
+| `UnsupportedFileExtension` | `Resolve-AwakeFilePath` | Terminating | File extension is outside the supported set |
 | `AwakePathNotFile` | `Resolve-AwakeFilePath` | Terminating | Literal path refers to a non-filesystem item |
 | `PastUntilTimestamp` | `Resolve-AwakeUntil` | Terminating | Full date/time `-Until` is `<= $Now` |
 | `InvalidDstUntilTime` | `Resolve-AwakeUntil` | Terminating | `-Until` falls inside a DST spring-forward invalid gap |

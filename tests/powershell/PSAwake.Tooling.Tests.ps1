@@ -121,6 +121,28 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
             Test-Path -LiteralPath $script:fixtureInstaller | Should -BeFalse
         }
 
+        # PKG-01: FR-09.1
+        It 'PKG-01 Rejects an ambiguous Windows payload entry (<Entry>) before compiling' -TestCases @(
+            @{ Entry = 'PSAwake.psm1'; ErrorPattern = '*FileList*duplicate*' }
+            @{ Entry = 'PSAWAKE.PSM1'; ErrorPattern = '*FileList*duplicate*' }
+            @{ Entry = 'PSAWAKE.PSM1/extra.txt'; ErrorPattern = '*FileList*overlapping*' }
+            @{ Entry = 'en-US./about_PSAwake.help.txt'; ErrorPattern = '*Invalid*FileList*' }
+            @{ Entry = 'PSAwake.psm1.'; ErrorPattern = '*Invalid*FileList*' }
+            @{ Entry = 'en-US/aux.txt'; ErrorPattern = '*Invalid*FileList*' }
+        ) {
+            param($Entry, $ErrorPattern)
+            $manifest = Join-Path -Path $script:fixtureSource -ChildPath 'PSAwake.psd1'
+            $raw = [System.IO.File]::ReadAllText($manifest)
+            $opening = [regex]::Match($raw, '(?m)^[ \t]*FileList[ \t]*=[ \t]*@\(')
+            $opening.Success | Should -BeTrue
+            $updated = $raw.Insert($opening.Index + $opening.Length, "`r`n        '$Entry'")
+            [System.IO.File]::WriteAllText($manifest, $updated, [System.Text.UTF8Encoding]::new($false))
+
+            { & $script:buildScriptPath -SourcePath $script:fixtureSource -OutputPath $script:fixtureInstaller } |
+                Should -Throw $ErrorPattern
+            Test-Path -LiteralPath $script:fixtureInstaller | Should -BeFalse
+        }
+
         It 'Round-trips non-ASCII help and typographic apostrophes from the saved installer' -Skip:($env:OS -ne 'Windows_NT') {
             $relativeHelp = 'en-US/about_PSAwake.help.txt'
             $helpPath = Join-Path -Path $script:fixtureSource -ChildPath $relativeHelp
@@ -278,6 +300,9 @@ Describe '14. Agent Skills Export' {
             $text = [System.IO.File]::ReadAllText($full)
             $text | Should -Not -Match "`r`n"
             $text | Should -Match "`n"
+            if ($rel -like '*SKILL.md') {
+                $text | Should -Match '\A---\nname: keep-alive\ndescription: [^\n]+\n---\n'
+            }
         }
 
         $tableOut = $result | Out-String -Width 140
@@ -811,5 +836,45 @@ Describe '17. Staged formatting is non-mutating' {
             (Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash | Should -BeExactly $fileHash
             (Get-FileHash -LiteralPath $indexPath -Algorithm SHA256).Hash | Should -BeExactly $indexHash
         }
+    }
+}
+
+Describe 'Exact-installer acceptance runner' -Skip:($env:OS -ne 'Windows_NT') {
+    BeforeAll {
+        $script:acceptanceRunner = Join-Path -Path $script:repoRoot -ChildPath 'tools/Test-PSAwakeInstallerAcceptance.ps1'
+        $script:acceptanceInstaller = Join-Path -Path $TestDrive -ChildPath 'Install-PSAwake.ps1'
+        $script:acceptanceReport = Join-Path -Path $TestDrive -ChildPath 'installer-acceptance.xml'
+        [System.IO.File]::WriteAllText($script:acceptanceInstaller, "throw 'The fake installer must not run.'")
+    }
+
+    It 'Passes through the acceptance result and configures an NUnit report' {
+        Mock -CommandName Invoke-Pester {
+            [PSCustomObject]@{ Result = 'Passed'; PassedCount = 16; TotalCount = 16; SkippedCount = 0 }
+        }
+
+        $result = & $script:acceptanceRunner -InstallerPath $script:acceptanceInstaller -Version 1.0.0 -ReportPath $script:acceptanceReport
+        $result.PassedCount | Should -Be 16
+        Should -Invoke -CommandName Invoke-Pester -Times 1 -Exactly -Scope It -ParameterFilter {
+            $Configuration.TestResult.Enabled.Value -and $Configuration.TestResult.OutputFormat.Value -eq 'NUnitXml' -and
+            $Configuration.TestResult.OutputPath.Value -eq $script:acceptanceReport
+        }
+    }
+
+    It 'Rejects partial discovery even when all discovered cases pass' {
+        Mock -CommandName Invoke-Pester {
+            [PSCustomObject]@{ Result = 'Passed'; PassedCount = 15; TotalCount = 15; SkippedCount = 0 }
+        }
+
+        { & $script:acceptanceRunner -InstallerPath $script:acceptanceInstaller -Version 1.0.0 -ReportPath $script:acceptanceReport } |
+            Should -Throw '*15/15 passed*'
+    }
+
+    It 'Rejects a skip even when Pester reports a successful run' {
+        Mock -CommandName Invoke-Pester {
+            [PSCustomObject]@{ Result = 'Passed'; PassedCount = 15; TotalCount = 16; SkippedCount = 1 }
+        }
+
+        { & $script:acceptanceRunner -InstallerPath $script:acceptanceInstaller -Version 1.0.0 -ReportPath $script:acceptanceReport } |
+            Should -Throw '*15/16 passed*'
     }
 }

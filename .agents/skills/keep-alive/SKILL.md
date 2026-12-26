@@ -1,3 +1,8 @@
+---
+name: keep-alive
+description: Use PSAwake to prevent Windows idle sleep during a long-running, approved task. Use for builds, tests, or other workloads that must stay awake until completion; not to bypass lock or logoff policies.
+---
+
 # Skill: Long-Running Keep-Alive (via PSAwake)
 
 This skill enables an AI agent to protect long-running background tasks, integration tests, or compilation loops from being interrupted by Windows idle-sleep or screen timeouts on the developer's host machine.
@@ -11,10 +16,16 @@ This skill leverages the repository's native `PSAwake` keep-alive engine to temp
 
 ## ⚙️ How to Activate and Execute
 
-### Step 1: Import the Local Module
-Before running the intensive workload, locate the directory and import the module manifest:
+### Step 1: Import the Module
+If PSAwake is not already loaded, use one of the imports below. Do not reload
+PSAwake while it owns a wake request. To switch versions, use a fresh session.
+
 ```powershell
-Import-Module .\PSAwake.psd1 -Force
+# Installed module (from any workspace)
+Import-Module PSAwake -ErrorAction Stop
+
+# Or, from a trusted PSAwake source checkout
+Import-Module .\PSAwake.psd1 -ErrorAction Stop
 ```
 
 ### Step 2: Wrap the Workload in a Wake Lock

@@ -5,8 +5,8 @@
 .SYNOPSIS
     Exercises the exact generated offline installer in a Pester sandbox on Windows.
 .DESCRIPTION
-    Run with the pinned Pester version from PSAwake.BuildSettings.psd1. A Pester
-    container supplies all four inputs; CI and release each run one per edition.
+    Use tools/Test-PSAwakeInstallerAcceptance.ps1 to run this suite with the pinned
+    Pester version. CI and release each run the suite once per Windows edition.
     Includes real Win32 power requests and installer rollback/profile tests.
 .PARAMETER InstallerPath
     Absolute path to the exact generated Install-PSAwake.ps1 under test.
@@ -17,8 +17,7 @@
 .PARAMETER ModuleDirectory
     PowerShell for Core; WindowsPowerShell for Desktop.
 .EXAMPLE
-    $data = @{ InstallerPath = (Resolve-Path -LiteralPath '.\dist\Install-PSAwake.ps1').Path; Version = (Import-PowerShellDataFile -LiteralPath '.\PSAwake.psd1').ModuleVersion; Edition = 'Core'; ModuleDirectory = 'PowerShell' }
-    Invoke-Pester -Container (New-PesterContainer -Path '.\tests\acceptance\PSAwake.Installer.Tests.ps1' -Data $data)
+    .\tools\Test-PSAwakeInstallerAcceptance.ps1 -InstallerPath .\dist\Install-PSAwake.ps1 -Version 2.5.5 -ReportPath .\test-results-acceptance.xml
 .LINK
     docs/governance/repository-tools.md
 #>
@@ -40,14 +39,14 @@ param (
     [string]$ModuleDirectory
 )
 
-Describe 'Exact release installer acceptance' {
+Describe 'Exact installer acceptance' {
     BeforeAll {
         Set-StrictMode -Version Latest
         # Parse the exact generated installer; inject approval decisions into its private worker.
         $tokens = $null
         $parseErrors = $null
         $ast = [System.Management.Automation.Language.Parser]::ParseFile($InstallerPath, [ref]$tokens, [ref]$parseErrors)
-        if ($parseErrors.Count -ne 0) { throw 'The release installer could not be parsed.' }
+        if ($parseErrors.Count -ne 0) { throw 'The installer under test could not be parsed.' }
         $workerAst = $ast.EndBlock.Statements[-1].PipelineElements[0].CommandElements[0]
         $installerWorker = $workerAst.ScriptBlock.GetScriptBlock()
     }
@@ -199,6 +198,33 @@ Not a PSAwake block.
         [System.IO.File]::ReadAllText($profilePath) | Should -BeExactly $profileText
     }
 
+    # INS-07: FR-09.2
+    It 'INS-07 Skips a badge edit if the existing or proposed profile does not parse' {
+        $null = [System.IO.Directory]::CreateDirectory((Split-Path -Path $profilePath -Parent))
+        [System.IO.File]::WriteAllText($profilePath, 'if ($true) {')
+        $before = (Get-FileHash -LiteralPath $profilePath -Algorithm SHA256).Hash
+        $warnings = & $InstallerPath @install -AddPromptBadge 3>&1
+        ($warnings -join "`n") | Should -Match 'has PowerShell parse errors in this host'
+        (Get-FileHash -LiteralPath $profilePath -Algorithm SHA256).Hash | Should -BeExactly $before
+        Test-Path -LiteralPath $versionRoot -PathType Container | Should -BeTrue
+
+        # This profile parses before uninstall, but the markers bracket a needed opening brace.
+        $marked = @'
+# >>> PSAwake Prompt Indicator >>>
+if ($true) {
+# <<< PSAwake Prompt Indicator <<<
+    $setting = 1
+}
+'@
+        [System.IO.File]::WriteAllText($profilePath, $marked)
+        $before = (Get-FileHash -LiteralPath $profilePath -Algorithm SHA256).Hash
+        $warnings = & $InstallerPath @install -Uninstall 3>&1
+        ($warnings -join "`n") | Should -Match 'proposed badge edit would cause PowerShell parse errors'
+        (Get-FileHash -LiteralPath $profilePath -Algorithm SHA256).Hash | Should -BeExactly $before
+        Test-Path -LiteralPath $versionRoot | Should -BeFalse
+        @(Get-ChildItem -LiteralPath (Split-Path -Path $profilePath -Parent) -Filter '*.psawake-*.bak').Count | Should -Be 0
+    }
+
     It 'Does not write or import when installation approval is declined for every edition' {
         $out = @(& $installerWorker -Edition All -Scope CurrentUser -DocumentsRoot $documents -AddPromptBadge:$true -Approve { $false })
         $out.Count | Should -Be 0
@@ -303,6 +329,37 @@ Not a PSAwake block.
         # A retry can clean the remaining profile after the modules are already gone.
         & $InstallerPath -Edition All -Scope CurrentUser -DocumentsRoot $documents -Uninstall
         [System.IO.File]::ReadAllText($desktopProfile) | Should -Not -Match 'PSAwake Prompt Indicator'
+    }
+
+    It 'INS-06 Defers uninstall while the calling thread owns a real wake request, then allows retry' {
+        & $InstallerPath @install -AddPromptBadge
+        $manifest = Join-Path -Path $versionRoot -ChildPath 'PSAwake.psd1'
+        $module = Import-Module -Name $manifest -PassThru -ErrorAction Stop
+        try {
+            $profileHash = (Get-FileHash -LiteralPath $profilePath -Algorithm SHA256).Hash
+            $warnings = Invoke-WithAwake -Quiet -ErrorAction Stop -ArgumentList @($InstallerPath, $Edition, $documents) -ScriptBlock {
+                param($Installer, $TargetEdition, $TargetDocuments)
+                & $Installer -Edition $TargetEdition -Scope CurrentUser -DocumentsRoot $TargetDocuments -Uninstall 3>&1
+                (Get-AwakeStatus -Quiet) | Should -BeTrue
+            }
+            ($warnings -join ' ') | Should -Match 'Uninstall deferred'
+            (Get-Module -Name PSAwake).Path | Should -BeExactly $module.Path
+            Test-Path -LiteralPath $versionRoot -PathType Container | Should -BeTrue
+            (Get-FileHash -LiteralPath $profilePath -Algorithm SHA256).Hash | Should -BeExactly $profileHash
+            (Get-AwakeStatus -Quiet) | Should -BeFalse
+
+            & $InstallerPath @install -Uninstall
+            Test-Path -LiteralPath $moduleRoot | Should -BeFalse
+            Get-Module -Name PSAwake | Should -BeNullOrEmpty
+            [System.IO.File]::ReadAllText($profilePath) | Should -Not -Match 'PSAwake Prompt Indicator'
+        }
+        finally {
+            $remainingModule = Get-Module -Name PSAwake | Where-Object -Property Path -EQ $module.Path
+            if ($remainingModule) { Remove-Module -ModuleInfo $remainingModule -Force }
+            if (Get-TypeData -TypeName 'PSAwake.Status') {
+                Remove-TypeData -TypeName 'PSAwake.Status'
+            }
+        }
     }
 
     # WIN-01: FR-02.4, FR-06.7 (unadjusted timeout only)

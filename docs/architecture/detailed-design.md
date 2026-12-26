@@ -146,7 +146,7 @@ Contributor tests under [`tests/powershell/`](../../tests/powershell/) retain nu
 
 | Describe Block | Focus Area | Primary Functions / Files Verified |
 |---|---|---|
-| **1. `-WhatIf` Safety & Secret Redaction** | Ensures zero native interop under `-WhatIf` and verifies via `Start-Transcript` that raw `ScriptBlock` secrets never leak. | `Start-Awake`, `Invoke-WithAwake`, `Initialize-AwakeInterop` |
+| **1. `-WhatIf` Safety & Secret Redaction** | Checks zero native interop under `-WhatIf` and verifies that PSAwake preview output does not include the script-block source in the transcript fixture. | `Start-Awake`, `Invoke-WithAwake`, `Initialize-AwakeInterop` |
 | **2. Timed Operation & Single Win32 Acquisition** | Proves exactly 2 Win32 calls (1 acquire + 1 restore to prior `0x80000001`). | `Start-Awake`, `Enter-AwakeState`, `Exit-AwakeState` |
 | **3. Terminating Error Preservation & Cleanup Isolation** | Verifies workload exceptions propagate even when `Exit-AwakeState` fails under `ErrorActionPreference = 'Stop'`. | `Invoke-WithAwake`, `Exit-AwakeState` |
 | **4. Nested `Invoke-WithAwake` Composability** | Simulates OS state across outer `-DisplayOn` + inner System-only call; proves no downgrade and clean baseline restore. | `Invoke-WithAwake`, `Enter-AwakeState`, `Exit-AwakeState`, `Get-AwakeStatus` |

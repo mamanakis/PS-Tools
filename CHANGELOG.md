@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Cap each timed sleep to the remaining deadline at millisecond granularity, including in lock-aware mode.
+- Reject ambiguous Windows payload paths in the installer manifest before compilation.
+- Stage the release ZIP from the offline installer's verified runtime payload, preserving UTF-8 BOM and CRLF for Windows PowerShell 5.1. Compare the runtime bytes in both release verification legs.
+- Preserve UTF-8 BOMs and line endings when applying workflow context-name fixes.
+- Defer uninstall for an edition whose loaded module still owns a wake request on the calling thread or cannot be checked.
+- Recheck the watched process after querying Windows session lock state so an unlock does not re-enable display after process exit.
+- Use the filename rather than the full path as the default `Invoke-WithAwake -FilePath` label.
+- Leave profiles unchanged when the installer host cannot parse the original or proposed badge edit.
+- Add the required Agent Skills front matter to the checked-in and exported keep-alive skill.
+- Check context names on continuation lines of unquoted GitHub Actions `if:` conditions.
+- Align `Get-AwakeStatus` output metadata with its documented typed object and boolean return forms.
+
+### Changed
+- Retain fresh release verification NUnit and JaCoCo reports by PowerShell edition and workflow attempt.
+- Use the same exact-installer acceptance runner in CI, release verification, and local testing.
+
+### Documentation
+- Distinguish `-WhatIf` from `-Confirm`, clarify the limits of transcript protection, and use agent-export and import examples that avoid unintended overwrites or reloads.
+
 ## [2.5.5] - 2026-12-26
 
 ### Fixed

@@ -59,9 +59,11 @@ LONG DESCRIPTION
 
     Stream Discipline and Secret Safety:
       Status banners are written exclusively to Stream 6 (Information) and can
-      be silenced with -Quiet, keeping Stream 1 pipeline output clean. During
-      -WhatIf dry runs and transcript logging, Invoke-WithAwake uses -Name (or
-      a generic label) and never echoes raw ScriptBlock contents.
+      be silenced with -Quiet, keeping Stream 1 pipeline output clean.
+      -WhatIf previews; -Confirm asks before carrying out the action. In its
+      own messages, Invoke-WithAwake uses -Name, the leaf filename, or a
+      generic label for a script block. It does not redact shell transcripts,
+      the caller's command line, or workload output.
 
 EXAMPLES
     Keep the system awake indefinitely until Ctrl+C:
@@ -93,10 +95,10 @@ EXAMPLES
         awakestatus | Select-Object -Property Summary
 
     Export AI agent configuration files and keep-alive skill metadata:
-        Export-AwakeAgentSkills -Path . -Force -PassThru
-      From a source checkout only:
-        .\PSAwake.ps1 -ExportAgentSkills
-        .\PSAwake.ps1 -ExportAgentSkills -Clean
+        Export-AwakeAgentSkills -Path ..\awake-workspace -PassThru
+      From a source checkout only (set -Path to your intended workspace):
+        .\PSAwake.ps1 -ExportAgentSkills -Path ..\awake-workspace
+        .\PSAwake.ps1 -ExportAgentSkills -Path ..\awake-workspace -Clean -WhatIf
 
 TROUBLESHOOTING NOTE
     - Group Policy Lock Screens: Corporate inactivity policies ('Interactive

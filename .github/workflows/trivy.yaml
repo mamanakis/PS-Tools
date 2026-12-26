@@ -1,10 +1,19 @@
 name: PSAwake Security Scan
 
 on:
-  push:
-    branches: [main, master]
-  pull_request:
-    branches: [main, master]
+  workflow_call:
+    inputs:
+      advisory:
+        type: boolean
+        default: false
+        description: Report scanner step failures without failing the calling CI run
+    outputs:
+      outcome:
+        description: Checkout failure or raw scanner step outcome
+        value: ${{ jobs.trivy.outputs.outcome }}
+      findings:
+        description: Aggregate count of potential secrets, when available
+        value: ${{ jobs.trivy.outputs.findings }}
   workflow_dispatch:
 
 permissions:
@@ -15,16 +24,24 @@ jobs:
     name: Trivy checkout secret scan (advisory)
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      outcome: ${{ steps.checkout.outcome == 'success' && steps.scan.outcome || steps.checkout.outcome }}
+      findings: ${{ steps.scan.outputs.findings }}
     env:
       TRIVY_VERSION: '0.77.0'
       # SHA-256 of the checksum manifest published with upstream v0.77.0.
       TRIVY_CHECKSUMS_SHA256: 8bae635124385ea8e63dfbf5308ea30df8de6326a01be38368360b67de65977a
     steps:
       - name: Checkout without credentials
+        id: checkout
+        continue-on-error: ${{ inputs.advisory == true }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Verify Trivy and scan tracked source
+        id: scan
+        if: steps.checkout.outcome == 'success'
+        continue-on-error: ${{ inputs.advisory == true }}
         shell: bash
         run: |
           set -euo pipefail
@@ -54,4 +71,5 @@ jobs:
             echo 'Trivy report could not be summarized safely.' >&2
             exit 1
           fi
+          printf 'findings=%s\n' "$count" >> "$GITHUB_OUTPUT"
           printf '### Trivy advisory checkout scan\n\nPotential secret findings: **%s**. This count is not a merge or release gate. Review and triage privately.\n' "$count" >> "$GITHUB_STEP_SUMMARY"

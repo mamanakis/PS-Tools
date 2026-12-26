@@ -41,7 +41,7 @@
 
 .PARAMETER MinCoverage
     Minimum required code coverage percentage (0-100) enforced when -Coverage is specified.
-    Defaults to 85.
+    Defaults to the shared floor in PSAwake.BuildSettings.psd1.
 
 .PARAMETER ShowMissed
     Displays a table of uncovered commands (File, Function, Line, Command) when -Coverage is used.
@@ -62,7 +62,7 @@
 
 .EXAMPLE
     .\Invoke-Build.ps1 -Coverage -ShowMissed -Verbosity Normal
-    Runs all gates, enforces >= 85% code coverage, and lists any missed commands.
+    Runs all gates, enforces the shared coverage floor, and lists any missed commands.
 
 .LINK
     https://github.com/mamanakis/PS-Tools/blob/main/docs/governance/coding-standards.md
@@ -302,7 +302,7 @@ if ($Format -or $CheckFormat) {
 }
 
 if (-not $SkipStatic) {
-    # Gate 1: Module Manifest & XML Schema Validation
+    # Gate 1: Module Manifest & XML Well-Formedness
     Write-GateBanner -Text 'Gate 1/4: Manifest & XML Validation'
     $stepTimer.Restart()
 

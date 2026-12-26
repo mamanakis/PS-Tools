@@ -64,19 +64,16 @@ jobs:
           }
 
           $dir = Join-Path $env:RUNNER_TEMP 'psawake-release'
-          $packageRoot = Join-Path $env:RUNNER_TEMP 'psawake-package'
-          $moduleRoot = Join-Path $packageRoot 'PSAwake'
+          $packageDocuments = Join-Path $env:RUNNER_TEMP ('psawake-package-' + [guid]::NewGuid().ToString('N'))
+          $moduleRoot = Join-Path $packageDocuments 'PowerShell/Modules/PSAwake'
           $versionDir = Join-Path $moduleRoot $version
           $null = [System.IO.Directory]::CreateDirectory($dir)
-          $null = [System.IO.Directory]::CreateDirectory($versionDir)
 
           $installer = .\Build-PSAwakeInstaller.ps1 -OutputPath (Join-Path $dir 'Install-PSAwake.ps1')
-          $manifestData = Import-PowerShellDataFile -LiteralPath .\PSAwake.psd1
-          foreach ($relativePath in @($manifestData.FileList) + @('LICENSE', 'CHANGELOG.md')) {
-              $source = Join-Path $PWD.Path $relativePath
-              $destination = Join-Path $versionDir $relativePath
-              $null = [System.IO.Directory]::CreateDirectory((Split-Path -Path $destination -Parent))
-              Copy-Item -LiteralPath $source -Destination $destination
+          # Reuse the installer's verified runtime bytes, including BOM and CRLF for Desktop.
+          & $installer.FullName -Scope CurrentUser -Edition Core -DocumentsRoot $packageDocuments -NoImport
+          foreach ($relativePath in @('LICENSE', 'CHANGELOG.md')) {
+              Copy-Item -LiteralPath (Join-Path $PWD.Path $relativePath) -Destination $versionDir
           }
           $packageReadme = [System.IO.File]::ReadAllText((Join-Path $PWD.Path 'PACKAGE-README.md'))
           $packageReadme = $packageReadme.Replace('__PSAWAKE_SOURCE_REF__', $commit).Replace('__PSAWAKE_PACKAGE_VERSION__', $version)
@@ -182,11 +179,17 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $testedCommit -cne $env:EXPECTED_COMMIT) {
               throw 'The verification checkout differs from the packaged commit.'
           }
-          $build = .\Invoke-Build.ps1 -InstallTools -SkipStatic -SkipPackage -Coverage -Verbosity Normal -PassThru
+          $reportTag = "release-$($env:EXPECTED_EDITION)"
+          $build = .\Invoke-Build.ps1 -InstallTools -SkipStatic -SkipPackage -Coverage -ReportTag $reportTag -Verbosity Normal -PassThru
+          foreach ($report in @("test-results-$reportTag.xml", "coverage-$reportTag.xml")) {
+              if (-not (Test-Path -LiteralPath $report -PathType Leaf) -or (Get-Item -LiteralPath $report).Length -eq 0) {
+                  throw "Missing or empty release verification report: $report"
+              }
+          }
           @(
               "### Fresh Pester and coverage: $($PSVersionTable.PSEdition) $($PSVersionTable.PSVersion)"
               ''
-              "Tested commit: $testedCommit"
+              "Tested commit: $testedCommit; workflow attempt: $env:GITHUB_RUN_ATTEMPT"
               "Result: passed the shared Pester and coverage gate ($($build.CoveragePercent)% coverage)."
           ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
 
@@ -195,6 +198,16 @@ jobs:
         shell: powershell
         env: *release_pester_env
         run: *release_pester_run
+
+      - name: Retain fresh Pester and coverage reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-pester-${{ matrix.edition }}-attempt-${{ github.run_attempt }}
+          path: |
+            test-results-release-${{ matrix.edition }}.xml
+            coverage-release-${{ matrix.edition }}.xml
+          retention-days: 30
 
       - name: Download the exact build artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -247,7 +260,15 @@ jobs:
               $zip = Join-Path $dir "PSAwake-$($env:RELEASE_TAG).zip"
               Expand-Archive -LiteralPath $zip -DestinationPath $expanded
               $zipManifest = Join-Path $expanded "PSAwake\$($env:MODULE_VERSION)\PSAwake.psd1"
-              & python .\tools\psawake_check_docs_links.py --package-root (Split-Path -Path $zipManifest -Parent)
+              $zipVersionDir = Split-Path -Path $zipManifest -Parent
+              $installedVersionDir = Split-Path -Path $installedManifest -Parent
+              $runtime = Import-PowerShellDataFile -LiteralPath $installedManifest
+              foreach ($relativePath in $runtime.FileList) {
+                  $installerHash = (Get-FileHash -LiteralPath (Join-Path $installedVersionDir $relativePath) -Algorithm SHA256).Hash
+                  $zipHash = (Get-FileHash -LiteralPath (Join-Path $zipVersionDir $relativePath) -Algorithm SHA256).Hash
+                  if ($installerHash -cne $zipHash) { throw "ZIP runtime file differs from the installer payload: $relativePath" }
+              }
+              & python .\tools\psawake_check_docs_links.py --package-root $zipVersionDir
               if ($LASTEXITCODE -ne 0) { throw 'Extracted ZIP documentation links did not pass.' }
               foreach ($manifestPath in @($installedManifest, $zipManifest)) {
                   $module = Import-Module -Name $manifestPath -PassThru -ErrorAction Stop
@@ -278,7 +299,7 @@ jobs:
               "### Release assets verified on $($PSVersionTable.PSEdition) $($PSVersionTable.PSVersion)"
               ''
               "Tested commit: $env:TESTED_COMMIT"
-              'Result: installer and ZIP passed fresh SHA-256 and smoke tests.'
+              'Result: installer and ZIP passed fresh SHA-256 and smoke tests; runtime payloads match byte for byte.'
               ''
               '```text'
               $actualLines
@@ -298,29 +319,11 @@ jobs:
         env: &release_lifecycle_env
           MODULE_VERSION: ${{ needs.build.outputs.module_version }}
           INSTALL_EDITION: ${{ matrix.edition }}
-          MODULE_DIR: ${{ matrix.module_dir }}
         run: &release_lifecycle_run |
           $ErrorActionPreference = 'Stop'
-          $pins = Import-PowerShellDataFile -LiteralPath .\PSAwake.BuildSettings.psd1
-          Import-Module -Name Pester -RequiredVersion $pins.PesterVersion -Force
-          $dir = Join-Path $env:RUNNER_TEMP 'psawake-release'
-          $container = New-PesterContainer -Path .\tests\acceptance\PSAwake.Installer.Tests.ps1 -Data @{
-              InstallerPath = Join-Path $dir 'Install-PSAwake.ps1'
-              Version = $env:MODULE_VERSION
-              Edition = $env:INSTALL_EDITION
-              ModuleDirectory = $env:MODULE_DIR
-          }
-          $config = New-PesterConfiguration
-          $config.Run.Container = @($container)
-          $config.Run.PassThru = $true
-          $config.Output.Verbosity = 'Normal'
-          $config.TestResult.Enabled = $true
-          $config.TestResult.OutputFormat = 'NUnitXml'
-          $config.TestResult.OutputPath = Join-Path $env:RUNNER_TEMP "installer-acceptance-$env:INSTALL_EDITION.xml"
-          $result = Invoke-Pester -Configuration $config
-          if ($result.Result -ne 'Passed' -or $result.TotalCount -lt 14 -or $result.PassedCount -ne $result.TotalCount) {
-              throw 'Exact release artifact acceptance tests did not all pass.'
-          }
+          $installer = Join-Path $env:RUNNER_TEMP 'psawake-release/Install-PSAwake.ps1'
+          $result = .\tools\Test-PSAwakeInstallerAcceptance.ps1 -InstallerPath $installer -Version $env:MODULE_VERSION `
+              -ExpectedEdition $env:INSTALL_EDITION -ReportPath (Join-Path $env:RUNNER_TEMP "installer-acceptance-$env:INSTALL_EDITION.xml")
           $os = Get-CimInstance -ClassName Win32_OperatingSystem
           @(
               '### Exact installer lifecycle and native acceptance'
@@ -345,7 +348,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-installer-acceptance-${{ matrix.edition }}
+          name: release-installer-acceptance-${{ matrix.edition }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/installer-acceptance-${{ matrix.edition }}.xml
           retention-days: 30
 

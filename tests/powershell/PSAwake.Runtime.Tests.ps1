@@ -40,6 +40,23 @@ Describe '1. -WhatIf Safety & Secret Redaction' {
     }
 }
 
+Describe 'Native interop platform guard' {
+    # PLAT-01: FR-01.4
+    It 'PLAT-01 Rejects native requests on an unsupported platform without running the workload' {
+        Mock -ModuleName PSAwake Invoke-Win32SetExecutionState { return [uint32]2147483648 }
+        $originalOs = $env:OS
+        try {
+            $env:OS = 'PSAwake-Test-NonWindows'
+            { Invoke-WithAwake -Quiet -ScriptBlock { throw 'The workload must not run.' } } |
+                Should -Throw -ErrorId 'PlatformNotSupported*'
+            Should -Invoke -CommandName Invoke-Win32SetExecutionState -ModuleName PSAwake -Times 0 -Exactly -Scope It
+        }
+        finally {
+            $env:OS = $originalOs
+        }
+    }
+}
+
 Describe '2. Timed Operation & Single Win32 Acquisition' {
     BeforeEach {
         $script:timedNow = [datetimeoffset]'2026-12-13T12:00:00+00:00'
@@ -205,6 +222,42 @@ Describe '8. Strict -FilePath Validation' {
 
         $res = Invoke-WithAwake -FilePath $goodScript -ArgumentList 99 -Quiet
         $res | Should -Be 'Result:99'
+    }
+
+    It 'Uses the leaf filename in preview and messages unless Name is supplied' {
+        Mock -ModuleName PSAwake Initialize-AwakeInterop {}
+        Mock -ModuleName PSAwake Invoke-Win32SetExecutionState { return [uint32]2147483648 }
+
+        $worker = Join-Path -Path $TestDrive -ChildPath 'label-worker.ps1'
+        # Keep the workload independent of PSAwake state; this test checks labels and file execution.
+        Set-Content -LiteralPath $worker -Value '"label worker ran"'
+        $transcriptPath = Join-Path -Path $TestDrive -ChildPath 'label-preview.txt'
+        $parentPattern = [regex]::Escape((Split-Path -Path $worker -Parent))
+        Start-Transcript -Path $transcriptPath -Force | Out-Null
+        try {
+            Invoke-WithAwake -FilePath $worker -WhatIf
+        }
+        finally {
+            Stop-Transcript | Out-Null
+        }
+        $preview = Get-Content -LiteralPath $transcriptPath -Raw
+        $preview | Should -Match 'label-worker\.ps1'
+        $preview | Should -Not -Match "$parentPattern[\\/]label-worker\.ps1"
+        Should -Invoke -ModuleName PSAwake Initialize-AwakeInterop -Times 0 -Exactly -Scope It
+
+        $info = $null
+        $workloadOutput = Invoke-WithAwake -FilePath $worker -InformationVariable info -InformationAction SilentlyContinue
+        $workloadOutput | Should -BeExactly 'label worker ran'
+        $messages = $info.MessageData -join "`n"
+        $messages | Should -Match "Running 'label-worker\.ps1'"
+        $messages | Should -Not -Match "$parentPattern[\\/]label-worker\.ps1"
+
+        $namedInfo = $null
+        $namedOutput = Invoke-WithAwake -FilePath $worker -Name 'Reviewed workload' -InformationVariable namedInfo -InformationAction SilentlyContinue
+        $namedOutput | Should -BeExactly 'label worker ran'
+        $namedMessages = $namedInfo.MessageData -join "`n"
+        $namedMessages | Should -Match "Running 'Reviewed workload'"
+        $namedMessages | Should -Not -Match 'label-worker\.ps1'
     }
 
     It 'Preserves omitted, single false-valued, and multiple arguments' {
@@ -1127,6 +1180,39 @@ Describe '18. Wake lifecycle: monotonic timing, lock-aware display and process b
         $script:awakeTestHandle.IsClosed | Should -BeTrue
     }
 
+    It 'Does not acquire a wake request when the process exits during the initial lock query' {
+        $script:awakeTestHandle = [Microsoft.Win32.SafeHandles.SafeWaitHandle]::new([IntPtr]1, $false)
+        $script:targetExited = $false
+        Mock -ModuleName PSAwake Open-AwakeProcessHandle { return $script:awakeTestHandle }
+        Mock -ModuleName PSAwake Test-AwakeProcessExited { return $script:targetExited }
+        Mock -ModuleName PSAwake Get-AwakeSessionLockState { $script:targetExited = $true; return 1 }
+
+        $otherProcessId = if ($PID -eq 42) { 43 } else { 42 }
+        { Start-Awake -ProcessId $otherProcessId -DisplayOn -AllowDisplayOffWhileLocked -Quiet } |
+            Should -Throw '*already exited*'
+        $script:awakeHistory.Count | Should -Be 0
+        $script:awakeTestHandle.IsClosed | Should -BeTrue
+    }
+
+    # PROC-01: FR-02.1, FR-02.3
+    It 'PROC-01 Does not re-enable display when the target process exits during the unlock query' {
+        $script:awakeTestHandle = [Microsoft.Win32.SafeHandles.SafeWaitHandle]::new([IntPtr]1, $false)
+        $script:targetExited = $false
+        Mock -ModuleName PSAwake Open-AwakeProcessHandle { return $script:awakeTestHandle }
+        Mock -ModuleName PSAwake Test-AwakeProcessExited { return $script:targetExited }
+        Mock -ModuleName PSAwake Get-AwakeSessionLockState {
+            if ($script:awakeElapsed -eq 0) { return 0 }
+            $script:targetExited = $true
+            return 1
+        }
+
+        $otherProcessId = if ($PID -eq 42) { 43 } else { 42 }
+        Start-Awake -ProcessId $otherProcessId -DisplayOn -AllowDisplayOffWhileLocked -Quiet
+        ($script:awakeHistory -join ',') | Should -Be '2147483649,2147483648'
+        $script:awakeElapsed | Should -Be 1
+        $script:awakeTestHandle.IsClosed | Should -BeTrue
+    }
+
     # RST-01: FR-04.4
     It 'RST-01 Retries a transient restore failure and never leaves a stale frame' {
         $script:restoreAttempts = 0
@@ -1194,6 +1280,37 @@ Describe '18. Wake lifecycle: monotonic timing, lock-aware display and process b
         $script:awakeElapsed | Should -Be 1
         ($script:awakeHistory -join ',') | Should -Be '2147483649,2147483648'
         Should -Invoke -ModuleName PSAwake Get-AwakeSessionLockState -Times 2 -Exactly -Scope It
+    }
+
+    # TIM-07: FR-02.4, FR-06.7
+    It 'TIM-07 Caps a fractional -Until sleep with lock-aware display <LockAware>' -TestCases @(
+        @{ LockAware = $false }
+        @{ LockAware = $true }
+    ) {
+        param($LockAware)
+        Mock -ModuleName PSAwake Get-AwakeSessionLockState { return 1 }
+        Mock -ModuleName PSAwake Start-Sleep { $script:awakeClock = $script:awakeClock.AddSeconds(1) }
+
+        Start-Awake -Until '2026-12-21T12:00:00.250Z' -DisplayOn -AllowDisplayOffWhileLocked:$LockAware -Quiet -NoProgress
+
+        Should -Invoke -ModuleName PSAwake Start-Sleep -Times 1 -Exactly -Scope It
+        Should -Invoke -ModuleName PSAwake Start-Sleep -Times 1 -Exactly -Scope It -ParameterFilter { $Milliseconds -eq 250 }
+        ($script:awakeHistory -join ',') | Should -Be '2147483651,2147483648'
+    }
+
+    # TIM-08: FR-02.4
+    It 'TIM-08 Does not sleep when progress rendering consumes the rest of a fixed duration' {
+        Mock -ModuleName PSAwake Write-Progress {
+            if (-not $PesterBoundParameters.ContainsKey('Completed')) {
+                $script:awakeElapsed = 1
+            }
+        }
+
+        Start-Awake -Seconds 1 -Quiet
+
+        Should -Invoke -ModuleName PSAwake Start-Sleep -Times 0 -Exactly -Scope It
+        Should -Invoke -ModuleName PSAwake Write-Progress -Times 1 -Exactly -Scope It -ParameterFilter { $Completed }
+        ($script:awakeHistory -join ',') | Should -Be '2147483649,2147483648'
     }
 
     It 'Restores the original flags when Windows rejects a lock-triggered display change' {

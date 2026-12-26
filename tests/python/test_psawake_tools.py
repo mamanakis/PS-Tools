@@ -537,6 +537,28 @@ jobs:
         self.assertIn("contains('inside a string: marix.os', 'Windows')", updated)
         self.assertEqual(cw.find_issues(updated), [])
 
+    def test_multiline_plain_if_checks_job_and_step_contexts(self):
+        text = textwrap.dedent("""\
+            jobs:
+              build:
+                if: success() &&
+                  matrix.enabled
+                steps:
+                  - if: success() &&
+                      marix.os == 'Windows' # gibthub.ref is not part of the expression
+                    run: echo ok
+                  - if: github.ref == 'refs/heads/main'
+                    run: echo main
+            """)
+        issues = cw.find_issues(text)
+        self.assertEqual([(i['line'], i['name'], i['location'], i['suggestion']) for i in issues], [
+            (4, 'matrix', 'jobs.<id>.if', None), (7, 'marix', 'steps.if', 'matrix'),
+        ])
+        fixed, count = cw.apply_fixes(text, issues)
+        self.assertEqual(count, 1)
+        self.assertEqual(fixed, text.replace('marix.os', 'matrix.os'))
+        self.assertEqual(cw.find_issues(fixed), issues[:1])
+
     def test_yaml_comments_and_anchored_run_scalar(self):
         data = textwrap.dedent("""\
             jobs:
@@ -581,6 +603,14 @@ jobs:
             self.assertEqual(rc, 0)
             self.assertEqual(wf.read_text(encoding='utf-8'), "jobs:\n  test:\n    env:\n      TAG: ${{ matrix.tag }}\n")
             self.assertEqual(cw.main([str(wf)]), 0)
+
+    def test_fix_preserves_bom_and_line_endings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'fidelity.yml'
+            original = b'\xef\xbb\xbfjobs:\r\n  test:\r\n    env:\r\n      KEY: ${{ marix.value }}'
+            path.write_bytes(original)
+            self.assertEqual(cw.main(['--fix', str(path)]), 0)
+            self.assertEqual(path.read_bytes(), original.replace(b'marix.value', b'matrix.value'))
 
 
 if __name__ == '__main__':
