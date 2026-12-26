@@ -104,8 +104,16 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
         It 'Rejects a manifest-referenced file omitted from FileList even if it exists on disk' {
             $manifest = Join-Path -Path $script:fixtureSource -ChildPath 'PSAwake.psd1'
             $raw = [System.IO.File]::ReadAllText($manifest)
-            $updated = $raw -creplace "(?m)^[ \t]*'PSAwake[.]Types[.]ps1xml',[ \t]*\r?\n", ''
+            # The types file also appears in TypesToProcess; edit only FileList.
+            $fileList = [regex]::Match($raw, '(?ms)^[ \t]*FileList[ \t]*=[ \t]*@\((?<entries>.*?)(?=^[ \t]*\))')
+            $fileList.Success | Should -BeTrue -Because 'the fixture must contain a FileList block'
+            $entries = $fileList.Groups['entries']
+            $remaining = $entries.Value -creplace "(?m)^[ \t]*'PSAwake[.]Types[.]ps1xml'[ \t]*,?[ \t]*\r?\n", ''
+            $updated = $raw.Remove($entries.Index, $entries.Length).Insert($entries.Index, $remaining)
             [System.IO.File]::WriteAllText($manifest, $updated, [System.Text.UTF8Encoding]::new($false))
+            $fixtureManifest = Import-PowerShellDataFile -LiteralPath $manifest
+            $fixtureManifest.FileList | Should -Not -Contain 'PSAwake.Types.ps1xml'
+            $fixtureManifest.TypesToProcess | Should -Contain 'PSAwake.Types.ps1xml'
             Test-Path -LiteralPath (Join-Path -Path $script:fixtureSource -ChildPath 'PSAwake.Types.ps1xml') |
                 Should -BeTrue
             { & $script:buildScriptPath -SourcePath $script:fixtureSource -OutputPath $script:fixtureInstaller } |

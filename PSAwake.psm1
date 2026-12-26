@@ -346,7 +346,7 @@ function Resolve-AwakeUntil {
         $dtoStyles = [System.Globalization.DateTimeStyles]::RoundtripKind
         # TryParse would supply today's date for a time plus offset, or midnight for a date alone.
         $ok = $trimmed -match '\A[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,7})?)? ?(?:Z|[+-][0-9]{2}:?[0-9]{2})\z' -and
-            [datetimeoffset]::TryParse($trimmed, $inv, $dtoStyles, [ref]$parsedDto)
+        [datetimeoffset]::TryParse($trimmed, $inv, $dtoStyles, [ref]$parsedDto)
         if (-not $ok) {
             $ex = [System.ArgumentException]::new("Cannot parse -Until value '$Until' as a valid local time or timestamp.")
             throw [System.Management.Automation.ErrorRecord]::new(
@@ -382,7 +382,7 @@ function Resolve-AwakeUntil {
         $formats = [string[]]@('g', 'G', 'f', 'F')
         $dtStyles = [System.Globalization.DateTimeStyles]::AllowWhiteSpaces
         $ok = [datetime]::TryParseExact($trimmed, $formats, $cur, $dtStyles, [ref]$parsedDt) -or
-            [datetime]::TryParseExact($trimmed, $formats, $inv, $dtStyles, [ref]$parsedDt)
+        [datetime]::TryParseExact($trimmed, $formats, $inv, $dtStyles, [ref]$parsedDt)
     }
 
     if (-not $ok) {
