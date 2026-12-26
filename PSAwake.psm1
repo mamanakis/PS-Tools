@@ -1093,12 +1093,12 @@ function Start-Awake {
         Initialize-AwakeInterop
         if ($ProcessId -ne 0) {
             $processHandle = Open-AwakeProcessHandle -ProcessId $ProcessId
-            if (Test-AwakeProcessExited -Handle $processHandle) {
-                throw "Process $ProcessId already exited; no wake request was acquired."
-            }
         }
         if ($AllowDisplayOffWhileLocked) {
             $isLocked = (Get-AwakeSessionLockState) -eq 0
+        }
+        if ($null -ne $processHandle -and (Test-AwakeProcessExited -Handle $processHandle)) {
+            throw "Process $ProcessId already exited; no wake request was acquired."
         }
         if ($null -ne $endTime) {
             $untilSeconds = ($endTime.UtcDateTime - (Get-AwakeNow).UtcDateTime).TotalSeconds
@@ -1137,6 +1137,8 @@ function Start-Awake {
 
             if ($AllowDisplayOffWhileLocked -and $refreshLock) {
                 $lockState = Get-AwakeSessionLockState
+                # The target may have exited while Windows answered the lock-state query.
+                if ($null -ne $processHandle -and (Test-AwakeProcessExited -Handle $processHandle)) { break }
                 if ($isTimed) {
                     $expired = if ($null -ne $frame.DeadlineSeconds) { (Get-AwakeMonotonicTime) -ge $frame.DeadlineSeconds }
                     else { (Get-AwakeNow).UtcDateTime -ge $endTime.UtcDateTime }
@@ -1209,6 +1211,7 @@ function Invoke-WithAwake {
 
 .PARAMETER Name
     Friendly non-sensitive label displayed in -WhatIf / -Confirm prompts and status output.
+    Defaults to the leaf filename for -FilePath, or a generic label for -ScriptBlock.
 
 .PARAMETER ArgumentList
     Optional positional arguments passed to the ScriptBlock or FilePath.
@@ -1276,7 +1279,7 @@ function Invoke-WithAwake {
     }
 
     $operationLabel = if ($PSCmdlet.ParameterSetName -eq 'FilePath' -and -not $PSBoundParameters.ContainsKey('Name')) {
-        $resolvedFilePath
+        [System.IO.Path]::GetFileName($resolvedFilePath)
     }
     else {
         $Name

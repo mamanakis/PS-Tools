@@ -178,6 +178,8 @@ $installerTemplate = @'
 .PARAMETER Uninstall
     Removes all installed PSAwake versions for the selected editions and scope,
     and removes the managed prompt block from the approved CurrentUser profiles.
+    Defers an edition if its loaded module has a wake request or pending restoration
+    on the calling thread, or its status cannot be checked.
 
 .EXAMPLE
     .\Install-PSAwake.ps1 -AddPromptBadge
@@ -467,15 +469,33 @@ $promptEndMarker
                 if (-not $removeRoot -and -not $IsWhatIf) { continue }
             }
             if ($removeRoot -and -not $IsWhatIf) {
-                Remove-Item -LiteralPath $t.ModuleRoot -Recurse -Force -Confirm:$false
-                Write-Information "Removed $($t.ModuleRoot)" -InformationAction Continue
-                # Do not unload a module from an unrelated edition/scope or sandbox.
+                # Check only modules loaded from the approved edition/scope, before changing any files.
                 $rootPrefix = $t.ModuleRoot + [System.IO.Path]::DirectorySeparatorChar
-                $removedModules = @(Get-Module -Name PSAwake | Where-Object {
+                $loadedTargets = @(Get-Module -Name PSAwake | Where-Object {
                         $_.ModuleBase.StartsWith($rootPrefix, [System.StringComparison]::OrdinalIgnoreCase)
                     })
-                if ($removedModules.Count -gt 0) {
-                    Remove-Module -ModuleInfo $removedModules -Force -Confirm:$false
+                $deferRemoval = $false
+                foreach ($loadedTarget in $loadedTargets) {
+                    try {
+                        # Invoke this module's export, not a command from a different edition or version.
+                        $statusCommand = $loadedTarget.ExportedFunctions['Get-AwakeStatus']
+                        $active = if ($null -ne $statusCommand) { & $statusCommand -Quiet -ErrorAction Stop } else { $null }
+                        $deferRemoval = $active -isnot [bool] -or $active
+                    }
+                    catch {
+                        $deferRemoval = $true
+                    }
+                    if ($deferRemoval) { break }
+                }
+                if ($deferRemoval) {
+                    Write-Warning -WarningAction Continue -Message "Uninstall deferred [$($t.Edition)]: the loaded module may own a wake request or its status could not be checked. Retry from a fresh PowerShell session after the wake workload finishes."
+                    continue
+                }
+
+                Remove-Item -LiteralPath $t.ModuleRoot -Recurse -Force -Confirm:$false
+                Write-Information "Removed $($t.ModuleRoot)" -InformationAction Continue
+                if ($loadedTargets.Count -gt 0) {
+                    Remove-Module -ModuleInfo $loadedTargets -Force -Confirm:$false
                     if (-not (Get-Module -Name PSAwake) -and (Get-TypeData -TypeName 'PSAwake.Status')) {
                         Remove-TypeData -TypeName 'PSAwake.Status' -Confirm:$false
                     }

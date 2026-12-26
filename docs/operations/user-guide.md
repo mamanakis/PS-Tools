@@ -66,7 +66,7 @@ Holds a wake lock while a `ScriptBlock` or validated script/executable runs. A `
 |---|---|---|---|---|
 | `-ScriptBlock` | `scriptblock` (Pos 0, Mandatory) | — | `ScriptBlock` | Inline PowerShell workload to execute. |
 | `-FilePath` | `string` (Mandatory) | — | `FilePath` | Literal path to an existing `.ps1`, `.cmd`, `.bat`, `.exe`, or `.com` file. |
-| `-Name` | `string` | Auto | All | Safe human-readable label for logs and `-WhatIf` (prevents raw `ScriptBlock` secrets from appearing in transcripts). |
+| `-Name` | `string` | Auto | All | Label for status, messages, and `-WhatIf`. Defaults to the leaf filename for `-FilePath` or a generic label for `-ScriptBlock`; PSAwake does not echo the script block's source. |
 | `-ArgumentList` | `object[]` | `@()` | All | Positional arguments passed to the `ScriptBlock` or executable. |
 | `-DisplayOn` (`-d`) | `switch` | `false` | All | Also prevents the monitor from turning off. |
 | `-Quiet` | `switch` | `false` | All | Suppresses Stream 6 (`Write-Information`) status messages. |

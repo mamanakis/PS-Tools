@@ -207,6 +207,42 @@ Describe '8. Strict -FilePath Validation' {
         $res | Should -Be 'Result:99'
     }
 
+    It 'Uses the leaf filename in preview and messages unless Name is supplied' {
+        Mock -ModuleName PSAwake Initialize-AwakeInterop {}
+        Mock -ModuleName PSAwake Invoke-Win32SetExecutionState { return [uint32]2147483648 }
+
+        $worker = Join-Path -Path $TestDrive -ChildPath 'label-worker.ps1'
+        # Keep the workload independent of PSAwake state; this test checks labels and file execution.
+        Set-Content -LiteralPath $worker -Value '"label worker ran"'
+        $transcriptPath = Join-Path -Path $TestDrive -ChildPath 'label-preview.txt'
+        $parentPattern = [regex]::Escape((Split-Path -Path $worker -Parent))
+        Start-Transcript -Path $transcriptPath -Force | Out-Null
+        try {
+            Invoke-WithAwake -FilePath $worker -WhatIf
+        }
+        finally {
+            Stop-Transcript | Out-Null
+        }
+        $preview = Get-Content -LiteralPath $transcriptPath -Raw
+        $preview | Should -Match 'label-worker\.ps1'
+        $preview | Should -Not -Match "$parentPattern[\\/]label-worker\.ps1"
+        Should -Invoke -ModuleName PSAwake Initialize-AwakeInterop -Times 0 -Exactly -Scope It
+
+        $info = $null
+        $workloadOutput = Invoke-WithAwake -FilePath $worker -InformationVariable info -InformationAction SilentlyContinue
+        $workloadOutput | Should -BeExactly 'label worker ran'
+        $messages = $info.MessageData -join "`n"
+        $messages | Should -Match "Running 'label-worker\.ps1'"
+        $messages | Should -Not -Match "$parentPattern[\\/]label-worker\.ps1"
+
+        $namedInfo = $null
+        $namedOutput = Invoke-WithAwake -FilePath $worker -Name 'Reviewed workload' -InformationVariable namedInfo -InformationAction SilentlyContinue
+        $namedOutput | Should -BeExactly 'label worker ran'
+        $namedMessages = $namedInfo.MessageData -join "`n"
+        $namedMessages | Should -Match "Running 'Reviewed workload'"
+        $namedMessages | Should -Not -Match 'label-worker\.ps1'
+    }
+
     It 'Preserves omitted, single false-valued, and multiple arguments' {
         $body = 'param($first = "default", $second) [pscustomobject]@{ First = $first; Second = $second }'
         $worker = Join-Path -Path $TestDrive -ChildPath 'argument-worker.ps1'
@@ -1124,6 +1160,39 @@ Describe '18. Wake lifecycle: monotonic timing, lock-aware display and process b
         $otherProcessId = if ($PID -eq 42) { 43 } else { 42 }
         { Start-Awake -ProcessId $otherProcessId -Quiet } | Should -Throw '*already exited*'
         $script:awakeHistory.Count | Should -Be 0
+        $script:awakeTestHandle.IsClosed | Should -BeTrue
+    }
+
+    It 'Does not acquire a wake request when the process exits during the initial lock query' {
+        $script:awakeTestHandle = [Microsoft.Win32.SafeHandles.SafeWaitHandle]::new([IntPtr]1, $false)
+        $script:targetExited = $false
+        Mock -ModuleName PSAwake Open-AwakeProcessHandle { return $script:awakeTestHandle }
+        Mock -ModuleName PSAwake Test-AwakeProcessExited { return $script:targetExited }
+        Mock -ModuleName PSAwake Get-AwakeSessionLockState { $script:targetExited = $true; return 1 }
+
+        $otherProcessId = if ($PID -eq 42) { 43 } else { 42 }
+        { Start-Awake -ProcessId $otherProcessId -DisplayOn -AllowDisplayOffWhileLocked -Quiet } |
+            Should -Throw '*already exited*'
+        $script:awakeHistory.Count | Should -Be 0
+        $script:awakeTestHandle.IsClosed | Should -BeTrue
+    }
+
+    # PROC-01: FR-02.1, FR-02.3
+    It 'PROC-01 Does not re-enable display when the target process exits during the unlock query' {
+        $script:awakeTestHandle = [Microsoft.Win32.SafeHandles.SafeWaitHandle]::new([IntPtr]1, $false)
+        $script:targetExited = $false
+        Mock -ModuleName PSAwake Open-AwakeProcessHandle { return $script:awakeTestHandle }
+        Mock -ModuleName PSAwake Test-AwakeProcessExited { return $script:targetExited }
+        Mock -ModuleName PSAwake Get-AwakeSessionLockState {
+            if ($script:awakeElapsed -eq 0) { return 0 }
+            $script:targetExited = $true
+            return 1
+        }
+
+        $otherProcessId = if ($PID -eq 42) { 43 } else { 42 }
+        Start-Awake -ProcessId $otherProcessId -DisplayOn -AllowDisplayOffWhileLocked -Quiet
+        ($script:awakeHistory -join ',') | Should -Be '2147483649,2147483648'
+        $script:awakeElapsed | Should -Be 1
         $script:awakeTestHandle.IsClosed | Should -BeTrue
     }
 

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Defer uninstall for an edition whose loaded module still owns a wake request on the calling thread or cannot be checked.
+- Recheck the watched process after querying Windows session lock state so an unlock does not re-enable display after process exit.
+- Use the filename rather than the full path as the default `Invoke-WithAwake -FilePath` label.
+
 ## [2.5.5] - 2026-12-26
 
 ### Fixed

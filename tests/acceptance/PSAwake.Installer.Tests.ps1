@@ -305,6 +305,37 @@ Not a PSAwake block.
         [System.IO.File]::ReadAllText($desktopProfile) | Should -Not -Match 'PSAwake Prompt Indicator'
     }
 
+    It 'INS-06 Defers uninstall while the calling thread owns a real wake request, then allows retry' {
+        & $InstallerPath @install -AddPromptBadge
+        $manifest = Join-Path -Path $versionRoot -ChildPath 'PSAwake.psd1'
+        $module = Import-Module -Name $manifest -PassThru -ErrorAction Stop
+        try {
+            $profileHash = (Get-FileHash -LiteralPath $profilePath -Algorithm SHA256).Hash
+            $warnings = Invoke-WithAwake -Quiet -ErrorAction Stop -ArgumentList @($InstallerPath, $Edition, $documents) -ScriptBlock {
+                param($Installer, $TargetEdition, $TargetDocuments)
+                & $Installer -Edition $TargetEdition -Scope CurrentUser -DocumentsRoot $TargetDocuments -Uninstall 3>&1
+                (Get-AwakeStatus -Quiet) | Should -BeTrue
+            }
+            ($warnings -join ' ') | Should -Match 'Uninstall deferred'
+            (Get-Module -Name PSAwake).Path | Should -BeExactly $module.Path
+            Test-Path -LiteralPath $versionRoot -PathType Container | Should -BeTrue
+            (Get-FileHash -LiteralPath $profilePath -Algorithm SHA256).Hash | Should -BeExactly $profileHash
+            (Get-AwakeStatus -Quiet) | Should -BeFalse
+
+            & $InstallerPath @install -Uninstall
+            Test-Path -LiteralPath $moduleRoot | Should -BeFalse
+            Get-Module -Name PSAwake | Should -BeNullOrEmpty
+            [System.IO.File]::ReadAllText($profilePath) | Should -Not -Match 'PSAwake Prompt Indicator'
+        }
+        finally {
+            $remainingModule = Get-Module -Name PSAwake | Where-Object -Property Path -EQ $module.Path
+            if ($remainingModule) { Remove-Module -ModuleInfo $remainingModule -Force }
+            if (Get-TypeData -TypeName 'PSAwake.Status') {
+                Remove-TypeData -TypeName 'PSAwake.Status'
+            }
+        }
+    }
+
     # WIN-01: FR-02.4, FR-06.7 (unadjusted timeout only)
     It 'WIN-01 Acquires and restores actual Win32 thread flags without mocks' {
         & $InstallerPath @install
