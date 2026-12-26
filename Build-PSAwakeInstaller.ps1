@@ -7,7 +7,8 @@
     Reads PSAwake.psd1, PSAwake.psm1, PSAwake.Types.ps1xml, PSAwake.Format.ps1xml, and
     en-US\about_PSAwake.help.txt, validates manifest/XML/AST syntax, computes UTF-8 BOM
     SHA-256 hashes, embeds all payloads as human-readable PowerShell strings (immune to
-    nested here-string collisions), and verifies the compiled installer AST.
+    nested here-string collisions), and verifies the compiled installer AST. The generated
+    installer uses UTF-8 with BOM so Windows PowerShell 5.1 decodes the embedded text.
 
 .PARAMETER SourcePath
     Directory containing PSAwake source files. Defaults to the script's directory.
@@ -69,8 +70,16 @@ if (-not $manifestData.ContainsKey('FileList') -or -not $manifestData.FileList) 
 }
 $requiredFiles = @($manifestData.FileList)
 
-if ('PSAwake.psd1' -cnotin $requiredFiles -or 'en-US/about_PSAwake.help.txt' -cnotin $requiredFiles) {
-    throw 'The payload inventory must include the manifest and conceptual help.'
+$manifestReferences = @('PSAwake.psd1', 'en-US/about_PSAwake.help.txt')
+foreach ($field in @('RootModule', 'TypesToProcess', 'FormatsToProcess')) {
+    foreach ($reference in $manifestData[$field]) {
+        if ($reference) { $manifestReferences += ([string]$reference).Replace('\', '/') }
+    }
+}
+foreach ($reference in $manifestReferences) {
+    if ($reference -cnotin $requiredFiles) {
+        throw "The payload inventory (FileList) is missing '$reference'."
+    }
 }
 foreach ($file in $requiredFiles) {
     if ($file -cnotmatch '\A[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*\z') {
@@ -119,7 +128,8 @@ try {
         [Array]::Copy($bodyBytes, 0, $allBytes, $preamble.Length, $bodyBytes.Length)
 
         $hashHex = ([System.BitConverter]::ToString($sha256.ComputeHash($allBytes))).Replace('-', '')
-        $escaped = $normalized.Replace("'", "''")
+        # PowerShell treats straight and typographic single quotation marks as delimiters.
+        $escaped = [regex]::Replace($normalized, '[\u0027\u2018\u2019\u201A\u201B]', '$0$0')
 
         [void]$payloadEntries.AppendLine("`$files['$file'] = @{")
         [void]$payloadEntries.AppendLine("    Sha256  = '$hashHex'")
@@ -449,6 +459,7 @@ $promptEndMarker
     }
 
     if ($Uninstall) {
+        $profileTargets = [System.Collections.Generic.List[pscustomobject]]::new()
         foreach ($t in $targets) {
             $removeRoot = $false
             if (Test-Path -LiteralPath $t.ModuleRoot -PathType Container) {
@@ -470,9 +481,19 @@ $promptEndMarker
                     }
                 }
             }
-            if ($Scope -eq 'CurrentUser' -and (Test-Path -LiteralPath $t.Profile -PathType Leaf) -and
-                (& $Approve $t.Profile 'Remove PSAwake prompt block if present') -and -not $IsWhatIf) {
-                $null = Update-AwakeInstallerProfile -Path $t.Profile -Remove
+            if ($Scope -eq 'CurrentUser') { $profileTargets.Add($t) }
+        }
+
+        # Complete approved module removals before any optional profile edits.
+        foreach ($t in $profileTargets) {
+            try {
+                if ((Test-Path -LiteralPath $t.Profile -PathType Leaf) -and
+                    (& $Approve $t.Profile 'Remove PSAwake prompt block if present') -and -not $IsWhatIf) {
+                    $null = Update-AwakeInstallerProfile -Path $t.Profile -Remove
+                }
+            }
+            catch {
+                Write-Warning -WarningAction Continue -Message "Profile cleanup [$($t.Edition)] failed: $($t.Profile). $($_.Exception.Message)"
             }
         }
         return
@@ -643,8 +664,7 @@ if ($outDir) {
     [void][System.IO.Directory]::CreateDirectory($outDir)
 }
 
-$utf8NoBom = [System.Text.UTF8Encoding]::new($false)
-[System.IO.File]::WriteAllText($OutputPath, $compiledNormalized, $utf8NoBom)
+[System.IO.File]::WriteAllText($OutputPath, $compiledNormalized, $utf8Bom)
 $installerFile = Get-Item -LiteralPath $OutputPath
 $outSha256 = [System.Security.Cryptography.SHA256]::Create()
 try {

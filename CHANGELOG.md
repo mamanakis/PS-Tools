@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Reject incomplete date/time values for `Start-Awake -Until` instead of silently supplying a date or time.
+- Continue uninstall profile cleanup across editions when an individual profile cannot be updated.
+- Preserve non-ASCII payloads in the generated Windows PowerShell 5.1 installer and reject an incomplete manifest payload inventory.
+- Check folded `if:` expressions for context typos and document recovery after a failed wake-state rollback.
+
 ## [2.5.4] - 2026-12-26
 
 ### Fixed

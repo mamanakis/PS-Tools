@@ -29,7 +29,7 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
     }
 
     Context 'Build Compilation & Static Verification' {
-        It 'Compiles Install-PSAwake.ps1 as UTF-8 without BOM, valid AST, and matching ModuleVersion' {
+        It 'Compiles Install-PSAwake.ps1 as UTF-8 with BOM, valid AST, and matching ModuleVersion' {
             $expectedVersion = (Read-ManifestHashtable -Path $script:manifestPath).ModuleVersion
 
             $script:builtArtifact          | Should -Not -BeNullOrEmpty
@@ -38,7 +38,7 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
 
             $rawBytes = [System.IO.File]::ReadAllBytes($script:distInstaller)
             $hasBom = ($rawBytes.Length -ge 3 -and $rawBytes[0] -eq 0xEF -and $rawBytes[1] -eq 0xBB -and $rawBytes[2] -eq 0xBF)
-            $hasBom | Should -BeFalse
+            $hasBom | Should -BeTrue
 
             $tokens = $null
             $errors = $null
@@ -86,6 +86,49 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
 
             { & $script:buildScriptPath -SourcePath $badSyntaxSrc -OutputPath (Join-Path $badSyntaxSrc 'out.ps1') } |
                 Should -Throw '*Syntax error(s) in PSAwake.psm1*'
+        }
+    }
+
+    Context 'Installer payload inventory and encoding' {
+        BeforeEach {
+            $script:fixtureSource = Join-Path -Path $TestDrive -ChildPath ([guid]::NewGuid().ToString('N'))
+            $inventory = (Read-ManifestHashtable -Path $script:manifestPath).FileList
+            foreach ($entry in $inventory) {
+                $destination = Join-Path -Path $script:fixtureSource -ChildPath $entry
+                $null = [System.IO.Directory]::CreateDirectory((Split-Path -Path $destination -Parent))
+                Copy-Item -LiteralPath (Join-Path -Path $script:repoRoot -ChildPath $entry) -Destination $destination
+            }
+            $script:fixtureInstaller = Join-Path -Path $script:fixtureSource -ChildPath 'Install-PSAwake.ps1'
+        }
+
+        It 'Rejects a manifest-referenced file omitted from FileList even if it exists on disk' {
+            $manifest = Join-Path -Path $script:fixtureSource -ChildPath 'PSAwake.psd1'
+            $raw = [System.IO.File]::ReadAllText($manifest)
+            $updated = $raw -creplace "(?m)^[ \t]*'PSAwake[.]Types[.]ps1xml',[ \t]*\r?\n", ''
+            [System.IO.File]::WriteAllText($manifest, $updated, [System.Text.UTF8Encoding]::new($false))
+            Test-Path -LiteralPath (Join-Path -Path $script:fixtureSource -ChildPath 'PSAwake.Types.ps1xml') |
+                Should -BeTrue
+            { & $script:buildScriptPath -SourcePath $script:fixtureSource -OutputPath $script:fixtureInstaller } |
+                Should -Throw "*FileList*missing 'PSAwake.Types.ps1xml'*"
+            Test-Path -LiteralPath $script:fixtureInstaller | Should -BeFalse
+        }
+
+        It 'Round-trips non-ASCII help and typographic apostrophes from the saved installer' -Skip:($env:OS -ne 'Windows_NT') {
+            $relativeHelp = 'en-US/about_PSAwake.help.txt'
+            $helpPath = Join-Path -Path $script:fixtureSource -ChildPath $relativeHelp
+            $sample = "Caf$([char]0x00E9); owner$([char]0x2019)s notes; $([char]0x4E2D)."
+            [System.IO.File]::AppendAllText($helpPath, "`n$sample`n", [System.Text.UTF8Encoding]::new($false))
+            $original = [System.IO.File]::ReadAllText($helpPath)
+            $expected = ($original -replace "\r?\n", "`r`n").TrimEnd() + "`r`n"
+            $null = & $script:buildScriptPath -SourcePath $script:fixtureSource -OutputPath $script:fixtureInstaller
+
+            $documents = Join-Path -Path $script:fixtureSource -ChildPath 'Documents'
+            $edition = if ($PSEdition -eq 'Desktop') { 'Desktop' } else { 'Core' }
+            $moduleDir = if ($edition -eq 'Desktop') { 'WindowsPowerShell' } else { 'PowerShell' }
+            $version = (Read-ManifestHashtable -Path $script:manifestPath).ModuleVersion
+            & $script:fixtureInstaller -Edition $edition -DocumentsRoot $documents -NoImport
+            $installedHelp = Join-Path -Path $documents -ChildPath "$moduleDir/Modules/PSAwake/$version/$relativeHelp"
+            [System.IO.File]::ReadAllText($installedHelp) | Should -BeExactly $expected
         }
     }
 

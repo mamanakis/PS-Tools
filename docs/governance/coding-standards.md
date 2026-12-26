@@ -28,9 +28,9 @@ Enforced by `.editorconfig`, `.gitattributes`, and `Invoke-Build.ps1 -FixEncodin
 | `*.py` | UTF-8 (no BOM) | LF (`\n`) | 4 spaces |
 | `*.yml`, `*.yaml` | UTF-8 (no BOM) | LF (`\n`) | 2 spaces |
 | `*.md` (root, `docs/**`, `.github/**`), `en-US/*.help.txt`, `LICENSE`, `.editorconfig`, `.gitattributes`, `.gitignore`, `.githooks/*` | UTF-8 (no BOM) | LF (`\n`) | 4 spaces (or natural prose; ~80-col wrap in `.help.txt`) |
-| Installed module files written by `Install-PSAwake.ps1` | **UTF-8 with BOM** (`EF BB BF`) | CRLF (`\r\n`) | 4 spaces / 2 spaces |
+| Generated `dist/Install-PSAwake.ps1` and its installed module files | **UTF-8 with BOM** (`EF BB BF`) | CRLF (`\r\n`) | 4 spaces / 2 spaces |
 
-> **Why UTF-8 with BOM on installed files?** Windows PowerShell 5.1 defaults to the system ANSI code page when reading `.psm1`/`.psd1` files without a BOM. Embedding UTF-8 BOM hashes in `Install-PSAwake.ps1` guarantees clean parsing on all Windows 5.1 locales.
+> **Why UTF-8 with BOM on the installer and installed files?** Windows PowerShell 5.1 can read scripts without a BOM using the system ANSI code page. A BOM on the generated installer protects embedded text; a BOM on the installed payloads identifies the encoding of the bytes checked against the embedded hashes.
 
 ---
 

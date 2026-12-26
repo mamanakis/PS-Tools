@@ -18,8 +18,8 @@
 
 ## Decision
 
-1. **Single-Quoted Escaped Payloads + AST Verification:** `Build-PSAwakeInstaller.ps1` normalizes all 5 runtime/help files to CRLF, computes UTF-8-with-BOM SHA-256 digests, escapes `'` as `''` inside single-quoted literals, and validates the compiled script with `[System.Management.Automation.Language.Parser]::ParseInput`.
-2. **UTF-8 with BOM on Installed Files:** `Install-PSAwake.ps1` writes module payloads with a UTF-8 BOM (`EF BB BF`) and verifies on-disk SHA-256 checksums against embedded hashes.
+1. **Single-Quoted Escaped Payloads + AST Verification:** `Build-PSAwakeInstaller.ps1` normalizes all 5 runtime/help files to CRLF, computes UTF-8-with-BOM SHA-256 digests, doubles straight and typographic single quotation marks inside single-quoted literals, and validates the compiled script with `[System.Management.Automation.Language.Parser]::ParseInput`.
+2. **UTF-8 with BOM on the Installer and Installed Files:** The builder writes `Install-PSAwake.ps1` with a UTF-8 BOM (`EF BB BF`) so Desktop 5.1 decodes the outer script correctly. The installer writes module payloads with the same encoding and verifies on-disk SHA-256 checksums against embedded hashes.
 3. **Isolated Call-Operator Scope:** The generated installer wraps its body in `& { param(...) ... }`, forwarding `$PSCmdlet` and `[bool]$WhatIfPreference` so `-WhatIf` works while keeping caller scope clean.
 4. **Transactional Staging & `-NoImport`:** Installs stage into `.staging-<version>-<guid>`, run SHA-256 + `Test-ModuleManifest` checks, and activate using same-parent directory renames with `.backup-*` rollback on error. If rollback also fails, the installer reports both errors and the backup path. `-NoImport` skips `Import-Module`, not manifest validation or execution policy; use the verified ZIP for signing under `AllSigned`.
 
@@ -28,4 +28,4 @@
 ## Consequences
 
 - **Positive:** Zero external tooling (`7z`, `NuGet`, `PowerShellGet`) needed on air-gapped targets, immune to nested here-string syntax breaks, isolates installer variables from the caller, and supports transactional staging.
-- **Trade-off:** Repository source files remain UTF-8 *without* BOM (per `.editorconfig`), while `Install-PSAwake.ps1` intentionally adds UTF-8 *with* BOM when materializing installed module files for Desktop 5.1 compatibility.
+- **Trade-off:** Repository source files remain UTF-8 *without* BOM (per `.editorconfig`), while the generated installer and installed module files use UTF-8 *with* BOM for Desktop 5.1 compatibility.

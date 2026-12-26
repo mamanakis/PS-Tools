@@ -344,7 +344,9 @@ function Resolve-AwakeUntil {
     if ($hasExplicitOffset) {
         $parsedDto = [datetimeoffset]::MinValue
         $dtoStyles = [System.Globalization.DateTimeStyles]::RoundtripKind
-        $ok = [datetimeoffset]::TryParse($trimmed, $inv, $dtoStyles, [ref]$parsedDto)
+        # TryParse would supply today's date for a time plus offset, or midnight for a date alone.
+        $ok = $trimmed -match '\A[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,7})?)? ?(?:Z|[+-][0-9]{2}:?[0-9]{2})\z' -and
+            [datetimeoffset]::TryParse($trimmed, $inv, $dtoStyles, [ref]$parsedDto)
         if (-not $ok) {
             $ex = [System.ArgumentException]::new("Cannot parse -Until value '$Until' as a valid local time or timestamp.")
             throw [System.Management.Automation.ErrorRecord]::new(
@@ -365,20 +367,22 @@ function Resolve-AwakeUntil {
     }
 
     # Local full timestamps use the standard-time offset if the clock repeats.
-    # Prefer InvariantCulture for ISO YYYY-MM-DD prefixes.
+    # Exact full formats prevent implicit dates or midnight, while retaining localized inputs.
     $parsedDt = [datetime]::MinValue
     $dtStyles = [System.Globalization.DateTimeStyles]::None
-    if ($trimmed -match '^\d{4}-\d{2}-\d{2}') {
-        $ok = [datetime]::TryParse($trimmed, $inv, $dtStyles, [ref]$parsedDt)
-        if (-not $ok) {
-            $ok = [datetime]::TryParse($trimmed, $cur, $dtStyles, [ref]$parsedDt)
-        }
+    if ($trimmed -match '\A[0-9]{4}-[0-9]{2}-[0-9]{2}') {
+        $formats = [string[]]@(
+            'yyyy-MM-dd H:mm', 'yyyy-MM-dd H:mm:ss', 'yyyy-MM-dd H:mm:ss.FFFFFFF',
+            'yyyy-MM-dd h:mm tt', 'yyyy-MM-dd h:mm:ss tt',
+            "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF"
+        )
+        $ok = [datetime]::TryParseExact($trimmed, $formats, $inv, $dtStyles, [ref]$parsedDt)
     }
     else {
-        $ok = [datetime]::TryParse($trimmed, $cur, $dtStyles, [ref]$parsedDt)
-        if (-not $ok) {
-            $ok = [datetime]::TryParse($trimmed, $inv, $dtStyles, [ref]$parsedDt)
-        }
+        $formats = [string[]]@('g', 'G', 'f', 'F')
+        $dtStyles = [System.Globalization.DateTimeStyles]::AllowWhiteSpaces
+        $ok = [datetime]::TryParseExact($trimmed, $formats, $cur, $dtStyles, [ref]$parsedDt) -or
+            [datetime]::TryParseExact($trimmed, $formats, $inv, $dtStyles, [ref]$parsedDt)
     }
 
     if (-not $ok) {
@@ -966,8 +970,9 @@ function Start-Awake {
 .PARAMETER Until
     Local target time string. Time-only strings (e.g., '17:00') roll forward to tomorrow if
     already past; during a repeated hour they select the first future occurrence.
-    Explicit date/time strings must be in the future. An ambiguous full local timestamp
-    uses standard time; give an explicit offset to select a particular occurrence.
+    A timestamp must include a date and a time and be in the future. Use an ISO-style
+    timestamp or a standard full local date/time for your culture. An ambiguous full
+    local timestamp uses standard time; use an ISO-style offset to select an occurrence.
 
 .PARAMETER ProcessId
     Keeps the system awake while the specified local process is running. Does not start or stop it.

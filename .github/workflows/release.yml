@@ -318,7 +318,7 @@ jobs:
           $config.TestResult.OutputFormat = 'NUnitXml'
           $config.TestResult.OutputPath = Join-Path $env:RUNNER_TEMP "installer-acceptance-$env:INSTALL_EDITION.xml"
           $result = Invoke-Pester -Configuration $config
-          if ($result.Result -ne 'Passed' -or $result.TotalCount -lt 13 -or $result.PassedCount -ne $result.TotalCount) {
+          if ($result.Result -ne 'Passed' -or $result.TotalCount -lt 14 -or $result.PassedCount -ne $result.TotalCount) {
               throw 'Exact release artifact acceptance tests did not all pass.'
           }
           $os = Get-CimInstance -ClassName Win32_OperatingSystem
