@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.5.2] - 2026-12-25
+
+### Changed
+- Updated `tools/Invoke-PSAwakeWorkflow.ps1`, `tools/Invoke-PSAwakeWorkflowGuide.ps1`, and the contributor agent skills to evaluate linked issues against the branch diff, propose `Closes` or `Resolves` during draft PR preview when fully resolved, and support multiple `-IssueNumber` values.
+
 ## [2.5.1] - 2026-12-25
 
 ### Added
@@ -118,7 +123,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial `PSAwake` module release featuring `Start-Awake` (`awake`), `Invoke-WithAwake` (`iawake`), strongly typed C# `[Flags] uint` `ExecutionState` interop, and argument tab-completers.
 
-[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.5.1...HEAD
+[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.5.2...HEAD
+[2.5.2]: https://github.com/mamanakis/PS-Tools/compare/v2.5.1...v2.5.2
 [2.5.1]: https://github.com/mamanakis/PS-Tools/compare/v2.5.0...v2.5.1
 [2.5.0]: https://github.com/mamanakis/PS-Tools/compare/v2.4.0...v2.5.0
 [2.4.0]: https://github.com/mamanakis/PS-Tools/compare/v2.3.0...v2.4.0

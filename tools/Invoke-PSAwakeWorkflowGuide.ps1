@@ -153,8 +153,10 @@ if ($Phase -eq 'Feature') {
         'skip' { Show-GuideText -Text 'Continue without an issue only if your contribution does not require one.' }
         default { throw 'Choose search first to create a new issue, or choose existing or skip.' }
     }
-    if ($issueNumber -and (Read-Host -Prompt "Does this PR fully resolve #${issueNumber}? Type closes to close it on merge; Enter merely references it") -eq 'closes') {
-        $issueRelation = 'Closes'
+    if ($issueNumber) {
+        $relationReply = ([string](Read-Host -Prompt "Does this PR fully resolve #${issueNumber}? Type closes or resolves to auto-close on merge; Enter merely references it")).Trim().ToLowerInvariant()
+        if ($relationReply -eq 'closes') { $issueRelation = 'Closes' }
+        elseif ($relationReply -eq 'resolves') { $issueRelation = 'Resolves' }
     }
 }
 else {

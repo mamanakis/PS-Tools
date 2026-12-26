@@ -349,6 +349,10 @@ elif '/issues?' in endpoint:
     print(json.dumps([dict(item, number=33, html_url='https://github.com/owner/repo/issues/33') for item in posted if 'labels' in item]))
 elif '/issues/33' in endpoint:
     print('{"number": 33}')
+elif '/issues/34' in endpoint:
+    print('{"number": 34}')
+elif '/issues/35' in endpoint:
+    print('{"number": 35, "pull_request": {}}')
 elif '/pulls?' in endpoint:
     print('[]')
 else:
@@ -406,6 +410,13 @@ else:
                       "-IssueNumber 33 -Title 'Guide workflow' -SummaryFile ../summary.md")
                 self.assertIn('stale', call(pr, False))
                 self.assertEqual(len(posts.read_text().splitlines()), 1)
+                multi_pr = (f'-Action OpenDraftPR -Repository owner/repo -ExpectedHead {sha} -ExpectedBranch test-branch '
+                            "-IssueNumber 33,34,33 -IssueRelation Resolves -Title 'Guide workflow' -SummaryFile ../summary.md")
+                multi_draft = call(multi_pr + ' -Preview')
+                self.assertIn('\nResolves #33, Resolves #34\n', multi_draft['Body'])
+                bad_pr = (f'-Action OpenDraftPR -Repository owner/repo -ExpectedHead {sha} -ExpectedBranch test-branch '
+                          "-IssueNumber 33,35 -IssueRelation Closes -Title 'Guide workflow' -SummaryFile ../summary.md")
+                self.assertIn('not an issue', call(bad_pr + ' -Preview', False))
                 draft = call(pr + ' -Preview')
                 self.assertIn('Refs #33', draft['Body'])
                 self.assertTrue(draft['Draft'])
