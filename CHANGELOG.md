@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.5.5] - 2026-12-26
+
 ### Fixed
 - Reject incomplete date/time values for `Start-Awake -Until` instead of silently supplying a date or time.
 - Continue uninstall profile cleanup across editions when an individual profile cannot be updated.
@@ -152,7 +154,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial `PSAwake` module release featuring `Start-Awake` (`awake`), `Invoke-WithAwake` (`iawake`), strongly typed C# `[Flags] uint` `ExecutionState` interop, and argument tab-completers.
 
-[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.5.4...HEAD
+[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.5.5...HEAD
+[2.5.5]: https://github.com/mamanakis/PS-Tools/compare/v2.5.4...v2.5.5
 [2.5.4]: https://github.com/mamanakis/PS-Tools/compare/v2.5.3...v2.5.4
 [2.5.3]: https://github.com/mamanakis/PS-Tools/compare/v2.5.2...v2.5.3
 [2.5.2]: https://github.com/mamanakis/PS-Tools/compare/v2.5.1...v2.5.2
