@@ -32,7 +32,7 @@ TOKEN_RE = re.compile(r'(?P<number>0[xX][0-9A-Fa-f]+|\d+(?:\.\d+)?(?:[eE][+-]?\d
                       r'|(?P<identifier>[A-Za-z_][A-Za-z0-9_-]*)')
 KEY_RE = re.compile(r'^([A-Za-z0-9_.-]+)\s*:(?:\s+(.*))?$')
 IF_LINE_RE = re.compile(r'^(?:\s*-\s*|\s*)if\s*:\s*(.*)$')
-BLOCK_SCALAR_RE = re.compile(r'^[|>][+-]?\d*(?:\s+#.*)?$')
+BLOCK_SCALAR_RE = re.compile(r'^(?:&[^\s]+\s+)?[|>](?:[+-][1-9]?|[1-9][+-]?)?$')
 
 ALL_CONTEXTS = frozenset(VALID_CONTEXTS)
 WORKFLOW_ENV_CONTEXTS = frozenset({'github', 'secrets', 'vars', 'inputs'})
@@ -96,10 +96,33 @@ def _context_for_stack(stack):
     return 'workflow', ALL_CONTEXTS
 
 
+def _yaml_comment_column(line):
+    """Find a YAML comment outside single/double quoted scalars on this line."""
+    quote = None
+    index = 0
+    while index < len(line):
+        char = line[index]
+        if quote == '"' and char == '\\':
+            index += 2
+            continue
+        if quote:
+            if char == quote:
+                if quote == "'" and line[index:index + 2] == "''":
+                    index += 2
+                    continue
+                quote = None
+        elif char == '#' and (index == 0 or line[index - 1].isspace()):
+            return index
+        elif char in "'\"" and (index == 0 or line[index - 1].isspace() or line[index - 1] in ':[{,'):
+            quote = char
+        index += 1
+    return None
+
+
 def build_line_contexts(text):
-    """Map line numbers to contexts and identify full-line YAML comments."""
+    """Map line numbers to contexts and YAML comment columns outside block scalars."""
     line_contexts = {}
-    comment_lines = set()
+    comments = {}
     stack = []
     block_indent = None
 
@@ -113,9 +136,11 @@ def build_line_contexts(text):
                 continue
             block_indent = None
 
-        if not stripped or stripped.startswith('#'):
-            if stripped.startswith('#'):
-                comment_lines.add(line_no)
+        comment = _yaml_comment_column(line)
+        if comment is not None:
+            comments[line_no] = comment
+            stripped = line[indent:comment].rstrip()
+        if not stripped:
             line_contexts[line_no] = ('workflow', ALL_CONTEXTS)
             continue
 
@@ -155,7 +180,7 @@ def build_line_contexts(text):
 
         line_contexts[line_no] = _context_for_stack(stack)
 
-    return line_contexts, comment_lines
+    return line_contexts, comments
 
 
 def iter_expressions(text):
@@ -261,14 +286,14 @@ def find_issues(text):
     """Return a list of dicts describing unrecognized named-values in text."""
     issues = []
     line_contexts, comments = build_line_contexts(text)
-    # Mask full-line YAML comments without moving source offsets. Shell block
-    # content is not a YAML comment and can still contain Actions substitutions.
+    # Mask YAML comments without moving source offsets. Indented run-block
+    # content still contains Actions substitutions even on shell comment lines.
     expression_text = ''.join(
-        re.sub(r'[^\r\n]', ' ', raw) if line in comments else raw
+        raw[:comments[line]] + re.sub(r'[^\r\n]', ' ', raw[comments[line]:]) if line in comments else raw
         for line, raw in enumerate(text.splitlines(keepends=True), 1)
     )
     spans = sorted(
-        list(iter_expressions(expression_text)) + list(iter_implicit_if_expressions(text, line_contexts)),
+        list(iter_expressions(expression_text)) + list(iter_implicit_if_expressions(expression_text, line_contexts)),
         key=lambda item: item[0],
     )
     for expr_start, _expr_end, masked in spans:

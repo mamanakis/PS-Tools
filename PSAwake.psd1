@@ -31,6 +31,15 @@
     )
 
 
+    # Runtime payload shared by the offline installer and the release ZIP.
+    FileList             = @(
+        'PSAwake.psd1'
+        'PSAwake.Types.ps1xml'
+        'PSAwake.Format.ps1xml'
+        'PSAwake.psm1'
+        'en-US/about_PSAwake.help.txt'
+    )
+
     # Functions to export from this module (explicit list for fast auto-discovery)
     FunctionsToExport    = @(
         'Start-Awake',

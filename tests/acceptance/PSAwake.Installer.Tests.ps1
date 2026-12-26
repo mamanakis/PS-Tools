@@ -6,7 +6,7 @@
     Exercises the exact generated offline installer in a Pester sandbox on Windows.
 .DESCRIPTION
     Run with the pinned Pester version from PSAwake.BuildSettings.psd1. A Pester
-    container supplies all four inputs; release verification runs one per edition.
+    container supplies all four inputs; CI and release each run one per edition.
     Includes real Win32 power requests and installer rollback/profile tests.
 .PARAMETER InstallerPath
     Absolute path to the exact generated Install-PSAwake.ps1 under test.
@@ -234,6 +234,46 @@ Not a PSAwake block.
         & $installerWorker -Edition $Edition -Scope CurrentUser -DocumentsRoot $documents -Uninstall:$true -Approve { $false }
         Test-Path -LiteralPath $versionRoot -PathType Container | Should -BeTrue
         (Get-FileHash -LiteralPath $profilePath -Algorithm SHA256).Hash | Should -BeExactly $before
+    }
+
+    It 'INS-03 Keeps both editions installed after a profile write failure and can retry' {
+        $desktop = Join-Path -Path $documents -ChildPath 'WindowsPowerShell'
+        $desktopProfile = Join-Path -Path $desktop -ChildPath 'Microsoft.PowerShell_profile.ps1'
+        # A directory at the profile filename makes the Desktop file activation fail.
+        $null = [System.IO.Directory]::CreateDirectory($desktopProfile)
+        $warnings = & $InstallerPath -Edition All -Scope CurrentUser -DocumentsRoot $documents -NoImport -AddPromptBadge 3>&1
+        ($warnings -join ' ') | Should -Match 'Profile \[Desktop .*failed'
+        foreach ($moduleDir in @('WindowsPowerShell', 'PowerShell')) {
+            Test-Path -LiteralPath (Join-Path -Path $documents -ChildPath "$moduleDir/Modules/PSAwake/$Version/PSAwake.psd1") -PathType Leaf | Should -BeTrue
+        }
+        $coreProfile = Join-Path -Path $documents -ChildPath 'PowerShell/Microsoft.PowerShell_profile.ps1'
+        Test-Path -LiteralPath $coreProfile -PathType Leaf | Should -BeTrue
+        Remove-Item -LiteralPath $desktopProfile -Force
+        & $InstallerPath -Edition All -Scope CurrentUser -DocumentsRoot $documents -NoImport -AddPromptBadge
+        Test-Path -LiteralPath $desktopProfile -PathType Leaf | Should -BeTrue
+    }
+
+    It 'INS-04 Defers automatic import while the calling thread owns a real wake request' {
+        & $InstallerPath @install
+        $manifest = Join-Path -Path $versionRoot -ChildPath 'PSAwake.psd1'
+        $module = Import-Module -Name $manifest -PassThru -ErrorAction Stop
+        $otherDocuments = Join-Path -Path $TestDrive -ChildPath ([guid]::NewGuid().ToString('N'))
+        try {
+            Invoke-WithAwake -Quiet -ArgumentList @($InstallerPath, $Edition, $otherDocuments, $module.Path) -ScriptBlock {
+                param($Installer, $TargetEdition, $TargetDocuments, $OriginalModulePath)
+                & $Installer -Edition $TargetEdition -Scope CurrentUser -DocumentsRoot $TargetDocuments
+                (Get-AwakeStatus -Quiet) | Should -BeTrue
+                (Get-Module -Name PSAwake).Path | Should -BeExactly $OriginalModulePath
+            }
+            (Get-AwakeStatus -Quiet) | Should -BeFalse
+            Test-Path -LiteralPath (Join-Path -Path $otherDocuments -ChildPath "$ModuleDirectory/Modules/PSAwake/$Version/PSAwake.psd1") -PathType Leaf | Should -BeTrue
+        }
+        finally {
+            Remove-Module -ModuleInfo $module -Force
+            if (Get-TypeData -TypeName 'PSAwake.Status') {
+                Remove-TypeData -TypeName 'PSAwake.Status'
+            }
+        }
     }
 
     # WIN-01: FR-02.4, FR-06.7 (unadjusted timeout only)

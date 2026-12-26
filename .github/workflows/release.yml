@@ -71,14 +71,13 @@ jobs:
           $null = [System.IO.Directory]::CreateDirectory($versionDir)
 
           $installer = .\Build-PSAwakeInstaller.ps1 -OutputPath (Join-Path $dir 'Install-PSAwake.ps1')
-          $moduleFiles = @(
-              'PSAwake.psd1', 'PSAwake.psm1', 'PSAwake.Types.ps1xml', 'PSAwake.Format.ps1xml',
-              'LICENSE', 'CHANGELOG.md'
-          )
-          Copy-Item -LiteralPath $moduleFiles -Destination $versionDir
-          $helpDir = Join-Path $versionDir 'en-US'
-          $null = New-Item -Path $helpDir -ItemType Directory
-          Copy-Item -LiteralPath '.\en-US\about_PSAwake.help.txt' -Destination $helpDir
+          $manifestData = Import-PowerShellDataFile -LiteralPath .\PSAwake.psd1
+          foreach ($relativePath in @($manifestData.FileList) + @('LICENSE', 'CHANGELOG.md')) {
+              $source = Join-Path $PWD.Path $relativePath
+              $destination = Join-Path $versionDir $relativePath
+              $null = [System.IO.Directory]::CreateDirectory((Split-Path -Path $destination -Parent))
+              Copy-Item -LiteralPath $source -Destination $destination
+          }
           $packageReadme = [System.IO.File]::ReadAllText((Join-Path $PWD.Path 'PACKAGE-README.md'))
           $packageReadme = $packageReadme.Replace('__PSAWAKE_SOURCE_REF__', $commit).Replace('__PSAWAKE_PACKAGE_VERSION__', $version)
           $packageReadmePath = Join-Path $versionDir 'README.md'
@@ -258,7 +257,8 @@ jobs:
                       }
                       $help = Join-Path (Split-Path -Path $manifestPath -Parent) 'en-US\about_PSAwake.help.txt'
                       if (-not (Test-Path -LiteralPath $help -PathType Leaf)) { throw "Missing module help: $help" }
-                      if ((PSAwake\Get-AwakeStatus -Quiet) -isnot [bool]) {
+                      $status = PSAwake\Get-AwakeStatus
+                      if ($status.PSObject.TypeNames -notcontains 'PSAwake.Status' -or (PSAwake\Get-AwakeStatus -Quiet) -isnot [bool]) {
                           throw "Get-AwakeStatus smoke test failed for $manifestPath."
                       }
                   }
@@ -314,8 +314,11 @@ jobs:
           $config.Run.Container = @($container)
           $config.Run.PassThru = $true
           $config.Output.Verbosity = 'Normal'
+          $config.TestResult.Enabled = $true
+          $config.TestResult.OutputFormat = 'NUnitXml'
+          $config.TestResult.OutputPath = Join-Path $env:RUNNER_TEMP "installer-acceptance-$env:INSTALL_EDITION.xml"
           $result = Invoke-Pester -Configuration $config
-          if ($result.Result -ne 'Passed' -or $result.PassedCount -lt 11 -or $result.SkippedCount -ne 0) {
+          if ($result.Result -ne 'Passed' -or $result.TotalCount -lt 13 -or $result.PassedCount -ne $result.TotalCount) {
               throw 'Exact release artifact acceptance tests did not all pass.'
           }
           $os = Get-CimInstance -ClassName Win32_OperatingSystem
@@ -337,6 +340,14 @@ jobs:
         shell: powershell
         env: *release_lifecycle_env
         run: *release_lifecycle_run
+
+      - name: Retain installer acceptance report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-installer-acceptance-${{ matrix.edition }}
+          path: ${{ runner.temp }}/installer-acceptance-${{ matrix.edition }}.xml
+          retention-days: 30
 
   publish:
     name: Sign and publish verified assets

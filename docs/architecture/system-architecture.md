@@ -220,7 +220,7 @@ flowchart TD
 
 ## 5. Offline Installer Architecture
 
-`Build-PSAwakeInstaller.ps1` acts as a zero-dependency compiler that packages the 5 module runtime and conceptual help files into a single, human-readable, SHA-256-verified script (`dist\Install-PSAwake.ps1`).
+`Build-PSAwakeInstaller.ps1` acts as a zero-dependency compiler that packages the five runtime and help files listed in `PSAwake.psd1` `FileList` into a single, human-readable, SHA-256-verified script (`dist\Install-PSAwake.ps1`).
 
 ```mermaid
 flowchart LR
@@ -276,7 +276,8 @@ flowchart TB
         Lint["lint<br/>Read-only format check, manifest, PSScriptAnalyzer"]
         Test["test: PowerShell 7 and Windows PowerShell 5.1<br/>Pester and 85% coverage threshold<br/>Fresh: upload reports and evidence; reuse: link originating job"]
         Package["package<br/>Build and smoke-test the offline installer<br/>Upload installer and its SHA-256 hash"]
-        Lint --> Test --> Package
+        Accept["installer-acceptance: Core and Desktop<br/>Exact CI artifact; lifecycle and native tests"]
+        Lint --> Test --> Package --> Accept
     end
 
     subgraph Release["release.yml: v* tags or manual verification rehearsal"]

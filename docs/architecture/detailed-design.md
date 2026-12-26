@@ -86,6 +86,7 @@ flowchart TB
 | `Invoke-Win32SetExecutionState` | Private | Thin wrapper calling `[AwakeInteropV2.PowerManagement]::SetThreadExecutionState($RawFlags)`. | **Pester mock seam** for recording exact `uint32` bitmasks, simulating external flags, and injecting `0` failures. |
 | `Invoke-Win32GetSystemExecutionState` | Private | Thin wrapper calling `powrprof.dll!CallNtPowerInformation(SystemExecutionState)`. | **Pester mock seam** for testing OS-wide wake flags and `$null` fallback paths deterministically. |
 | `Get-AwakeNow` | Private | Returns `[datetimeoffset]::Now`. | Wall-clock seam for absolute deadlines and DST tests. |
+| `Get-AwakeLocalTimeZone` | Private | Returns the current local time zone. | Lets the public deadline path use and test explicit zone rules. |
 | `Get-AwakeMonotonicTime` | Private | Reads elapsed-clock seconds from `Stopwatch`. | Clock seam for fixed-duration expiry and remaining status. |
 | `Get-AwakeSessionLockState` | Private | Queries the current Windows session's lock state. | Lock/unlock seam independent of the test workstation. |
 | `Open-AwakeProcessHandle` | Private | Opens a wait-only handle for an existing local process. | Keeps process ownership and handle opening testable. |
@@ -100,7 +101,7 @@ flowchart TB
 | `Exit-AwakeState` | Private | Verifies ownership, restores the saved flags, and removes frames only on success. An outer unwind may pass completed pending children but not live frames. | Applies the same cleanup rules to `Start-Awake` and `Invoke-WithAwake`. |
 | `Invoke-AwakeDisplayUpdate` | Private | Updates the active foreground frame's display request on its owning thread, preserving inherited flags. | Separates lock-state polling from native state mutation. |
 | `Get-AwakeAgentSkillTemplate` | Private | Returns the built-in templates keyed by destination path. | Keeps template content separate from file writing and cleanup in `Export-AwakeAgentSkills`. |
-| `Get-AwakeStatus` | **Public** | Combines top of the current thread's stack (`Get-AwakeThreadStack`) with `Invoke-Win32GetSystemExecutionState` to emit `PSAwake.Status` (or `[bool]` with `-Quiet`). | User-facing inspection API (`awakestatus`, `gawake`) and data source for `$PROFILE` prompt badge. |
+| `Get-AwakeStatus` | **Public** | Combines top of the current thread's stack (`Get-AwakeThreadStack`) with `Invoke-Win32GetSystemExecutionState` to emit a `PSAwake.Status` snapshot. `-Quiet` reads only the stack and returns `[bool]`. | User-facing inspection API (`awakestatus`, `gawake`) and data source for `$PROFILE` prompt badge. |
 | `Start-Awake` | **Public** | Orchestrates foreground keep-alive by elapsed duration, absolute deadline, process lifetime, or cancellation. Optional lock awareness updates only display on the owner thread. | User-facing interactive timer cmdlet (`awake`). |
 | `Invoke-WithAwake` | **Public** | Executes a `ScriptBlock` or validated `FilePath` inside a scoped wake lock while preserving output, exceptions, and `$LASTEXITCODE`. | User-facing automation wrapper cmdlet (`iawake`). |
 | `Get-AwakeAgentPathKind` | Private | Checks file kinds and linked ancestors before export or cleanup. | Preserves paths outside the owned export set. |
@@ -126,7 +127,7 @@ Each private seam was designed specifically to unlock deterministic Pester testi
   - Returning `$null` from `Invoke-Win32GetSystemExecutionState` to verify graceful degradation of OS-wide status properties.
 
 ### 3.2 Clock & Timezone Seams (`Get-AwakeNow`, `Resolve-AwakeUntil -Now -TimeZone`)
-- **Why separated:** `Start-Awake` reads wall time through `Get-AwakeNow` and elapsed time through `Get-AwakeMonotonicTime`, and `Resolve-AwakeUntil` accepts optional `-Now [datetimeoffset]` and `-TimeZone [TimeZoneInfo]` parameters (defaulting to current time/zone in production).
+- **Why separated:** `Start-Awake` reads wall time through `Get-AwakeNow` and elapsed time through `Get-AwakeMonotonicTime`, and reads the local zone through `Get-AwakeLocalTimeZone`. It passes that zone explicitly to `Resolve-AwakeUntil`, which accepts optional `-Now [datetimeoffset]` and `-TimeZone [TimeZoneInfo]` parameters (defaulting to current time/zone in production).
 - **What it enables in Pester:**
   - Mocking the clock seams and `Start-Sleep` lets timed countdown tests complete in milliseconds while exercising `Write-Progress`, `-Until`, and DST fall-back tick sequences (`01:30 MDT -> 01:00 MST -> 01:30 MST`).
   - Passing explicit `-Now` and `-TimeZone` inside `InModuleScope PSAwake` tests UTC-7, UTC+0, UTC+5:30, UTC+14, cross-date UTC/local boundaries, midnight boundaries (`23:59:59.950`), leap years (`2028-02-28`/`29` vs `2026-02-28`), DST spring-forward gaps (`Mountain Standard Time`), and non-US cultures (`en-GB`, `fi-FI`, `de-DE`, `ar-SA`) with zero flakiness regardless of runner location.

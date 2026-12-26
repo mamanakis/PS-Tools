@@ -31,7 +31,7 @@ Acquires, merges, and restores the calling OS thread's execution state.
 |---|---|---|---|
 | `ES_SYSTEM_REQUIRED` | `0x00000001` | `1` | Forces the system to remain in the working state (prevents idle sleep). |
 | `ES_DISPLAY_REQUIRED` | `0x00000002` | `2` | Forces the display to remain on (prevents display idle timeout). |
-| `ES_AWAYMODE_REQUIRED` | `0x00000040` | `64` | Enables Away Mode (read-only in status queries; not requested by default). |
+| `ES_AWAYMODE_REQUIRED` | `0x00000040` | `64` | Enables Away Mode (preserved if inherited on the thread; not requested by default). |
 | `ES_CONTINUOUS` | `0x80000000` | `2147483648` | Persists the specified flags until the next `SetThreadExecutionState` call or thread exit. |
 
 #### Derived Request Masks
@@ -53,8 +53,8 @@ Queries the OS-wide aggregate execution state across all processes without requi
 | **Signature** | `int32 CallNtPowerInformation(int32 InformationLevel, void* InputBuffer, uint32 InputBufferLength, void* OutputBuffer, uint32 OutputBufferLength)` |
 | **Arguments** | `InformationLevel = 16` (`SystemExecutionState`), `InputBuffer = NULL`, `InputBufferLength = 0`, `OutputBuffer = &out_flags (uint32*)`, `OutputBufferLength = 4` |
 | **Success Condition** | Return value `== 0` (`STATUS_SUCCESS`) |
-| **Bit Decoding** | `os_system_required = (out_flags & 0x01) != 0`<br>`os_display_required = (out_flags & 0x02) != 0`<br>`os_away_mode = (out_flags & 0x40) != 0` |
-| **Fallback** | If the call returns non-zero or is unavailable, all three OS status fields MUST be `null` / `None`. |
+| **Bit Decoding** | `os_system_required = (out_flags & 0x01) != 0`<br>`os_display_required = (out_flags & 0x02) != 0`<br>`os_away_mode` remains `null`: this information level does not document an away-mode flag. |
+| **Fallback** | If the call returns non-zero or is unavailable, both decoded OS status fields MUST be `null` / `None`. |
 
 ### 1.3 Thread Affinity & Runtime Requirements (Critical for Rust / Go / Runspaces)
 
@@ -178,9 +178,9 @@ On module unload or graceful thread teardown, inspect **only the executing threa
 
 ### 3.3 Status Inspection (`Get-AwakeStatus` / `status`)
 
-Returns a structured status record for the calling thread (or boolean `is_session_active` when `quiet == true`). The boolean indicates a tracked frame, including pending restoration, not the state of external OS processes.
+Returns a structured status record for the calling thread (or boolean `is_session_active` when `quiet == true`). The boolean indicates a tracked frame, including pending restoration, not the state of external OS processes. A quiet call does not query the OS.
 
-#### Base Fields (12)
+#### Base Fields (13)
 
 | Field | Type | Inactive Value |
 |---|---|---|
@@ -193,21 +193,23 @@ Returns a structured status record for the calling thread (or boolean `is_sessio
 | `started_at` | `DateTime?` | `null` |
 | `target_end_time` | `DateTime?` | `null` |
 | `remaining` | `Duration?` | `null` |
+| `elapsed` | `Duration?` | `null` |
 | `os_system_required` | `bool?` | From `CallNtPowerInformation` (or `null` if unavailable) |
 | `os_display_required` | `bool?` | From `CallNtPowerInformation` (or `null` if unavailable) |
-| `os_away_mode` | `bool?` | From `CallNtPowerInformation` (or `null` if unavailable) |
+| `os_away_mode` | `bool?` | `null` (compatibility field; not reported by the documented API) |
 
 For a fixed duration, compute `remaining` from the monotonic deadline and current monotonic time. Its projected wall-clock `target_end_time` is for display and does not drive the countdown. For `until`, subtract current wall-clock UTC from the resolved deadline. Round positive remaining values up to whole seconds, report zero after expiry, and report `null` when no timed deadline is present.
 
-#### Computed Fields (5)
+Sample `elapsed` from the monotonic clock when the status is collected, sharing the same monotonic sample used for a fixed duration's `remaining`. Reading a saved record does not update either field.
+
+#### Computed Fields (4)
 
 | Field | Definition |
 |---|---|
-| `is_any_awake` | `is_session_active \|\| os_system_required == true \|\| os_display_required == true \|\| os_away_mode == true` |
+| `is_any_awake` | `is_session_active \|\| os_system_required == true \|\| os_display_required == true` |
 | `is_indefinite` | `is_session_active && target_end_time == null` |
-| `elapsed` | `now - started_at` if `is_session_active && started_at != null`, else `null` |
 | `remaining_formatted` | If `!is_session_active` -> `"-"`; else if `target_end_time == null` -> `"Indefinite"`; else `format_duration(remaining)` |
-| `prompt_badge` | If `is_session_active && session_mode == "System + Display"` -> `"[AWAKE+DISP]"`<br>Else if `is_session_active` -> `"[AWAKE]"`<br>Else if `os_display_required == true` -> `"[OS:AWAKE+DISP]"`<br>Else if `os_system_required == true \|\| os_away_mode == true` -> `"[OS:AWAKE]"`<br>Else `""` |
+| `prompt_badge` | If `is_session_active && session_mode == "System + Display"` -> `"[AWAKE+DISP]"`<br>Else if `is_session_active` -> `"[AWAKE]"`<br>Else if `os_display_required == true` -> `"[OS:AWAKE+DISP]"`<br>Else if `os_system_required == true` -> `"[OS:AWAKE]"`<br>Else `""` |
 
 ---
 
@@ -219,19 +221,19 @@ All parsing MUST be deterministic across locales/cultures (using invariant/Grego
 
 1. **Explicit Offset / ISO-8601 (`Z` or `[+-]HH:mm`):**
    - Parse as an unambiguous `DateTimeOffset`.
-   - Convert to `now`'s timezone/offset for display if desired, comparing by UTC instant.
+   - Compare by UTC instant and display the offset in effect in `tz` at that instant.
    - If `instant <= now`, throw `PastUntilTimestamp`.
    - Return `instant`.
 2. **Time-Only String** (e.g., `"17:00"`, `"21:30"`, `"17:00:00"`, `"5:30 PM"`, `"00:00"`):
    - Extract wall-clock `(hour, minute, second)`. Reject out-of-range values (`hour > 23`, `"13:30 PM"`, etc.) with `InvalidUntilFormat`.
    - Convert `now` into `tz` (`now_in_tz = convert_time(now, tz)`) and anchor to `now_in_tz.date` (NOT raw `now.date`, which could differ across UTC/local midnight boundaries).
-   - If a valid local candidate resolves to an instant `<= now`, add **1 calendar day** (preserving the wall-clock hour across DST transitions, leap years, and Dec 31 -> Jan 1). If today's candidate is nonexistent, roll forward only if the local clock has already passed it.
+   - If a candidate occurs twice, select the earliest instant `> now`. If no candidate is in the future, add **1 calendar day** (preserving the wall-clock hour across DST transitions, leap years, and Dec 31 -> Jan 1). If today's candidate is nonexistent, roll forward only if the local clock has already passed it.
    - If `tz.is_invalid_time(candidate)` (spring-forward DST gap), throw `InvalidDstUntilTime`.
    - Return `DateTimeOffset` with the timezone offset valid for that candidate date.
 3. **Full Local Date/Time** (no explicit offset, e.g., `"2027-02-01 17:00"`):
    - Parse date and time (reject invalid calendar dates such as `"2026-02-29 12:00"` with `InvalidUntilFormat`).
    - If `tz.is_invalid_time(candidate)`, throw `InvalidDstUntilTime`.
-   - Convert to `DateTimeOffset` in `tz`.
+   - Convert to `DateTimeOffset` in `tz`. Use standard time if the local clock time is ambiguous.
    - If `candidate <= now`, throw `PastUntilTimestamp` (NEVER roll forward full timestamps).
    - Return `candidate`.
 4. **Anything Else:** Throw `InvalidUntilFormat`.

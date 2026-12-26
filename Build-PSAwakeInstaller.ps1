@@ -61,23 +61,27 @@ $OutputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromP
 )
 if ($outputProvider.Name -ne 'FileSystem') { throw 'OutputPath must be a filesystem path.' }
 
-# 1. Validate source files exist and pass pre-flight checks
-$requiredFiles = @(
-    'PSAwake.psd1',
-    'PSAwake.Types.ps1xml',
-    'PSAwake.Format.ps1xml',
-    'PSAwake.psm1',
-    'en-US\about_PSAwake.help.txt'
-)
+# 1. Read the runtime payload inventory from the manifest, then validate each source.
+$psd1Path = Join-Path -Path $SourcePath -ChildPath 'PSAwake.psd1'
+$manifestData = Import-PowerShellDataFile -LiteralPath $psd1Path -ErrorAction Stop
+if (-not $manifestData.ContainsKey('FileList') -or -not $manifestData.FileList) {
+    throw 'PSAwake.psd1 must list its runtime payload in FileList.'
+}
+$requiredFiles = @($manifestData.FileList)
 
+if ('PSAwake.psd1' -cnotin $requiredFiles -or 'en-US/about_PSAwake.help.txt' -cnotin $requiredFiles) {
+    throw 'The payload inventory must include the manifest and conceptual help.'
+}
 foreach ($file in $requiredFiles) {
-    $full = Join-Path $SourcePath $file
+    if ($file -cnotmatch '\A[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*\z') {
+        throw "Invalid relative runtime payload path: '$file'."
+    }
+    $full = Join-Path -Path $SourcePath -ChildPath $file
     if (-not (Test-Path -LiteralPath $full -PathType Leaf)) {
         throw "Required source file missing: '$full'"
     }
 }
 
-$psd1Path = Join-Path $SourcePath 'PSAwake.psd1'
 $manifest = Test-ModuleManifest -Path $psd1Path -ErrorAction Stop
 $version = $manifest.Version.ToString()
 
@@ -156,8 +160,10 @@ $installerTemplate = @'
 
 .PARAMETER NoImport
     Skips importing PSAwake and running Get-AwakeStatus after installing files to disk.
-    Useful for silent provisioning and cross-edition staging. This does not skip manifest
-    validation or execution policy. Use the verified ZIP for managed AllSigned deployments.
+    Useful for silent provisioning and cross-edition staging. Without this switch, automatic
+    import is still deferred if the loaded module has a wake request on the calling thread
+    or cannot be queried. This switch does not skip manifest validation or execution policy.
+    Use the verified ZIP for managed AllSigned deployments.
 
 .PARAMETER Uninstall
     Removes all installed PSAwake versions for the selected editions and scope,
@@ -299,10 +305,10 @@ $promptEndMarker
         )
 
         $exists = [System.IO.File]::Exists($Path)
-        if ($Remove -and -not $exists) { return }
+        if ($Remove -and -not $exists) { return 'Unchanged' }
         if ($exists -and ([System.IO.File]::GetAttributes($Path) -band [System.IO.FileAttributes]::ReparsePoint)) {
             Write-Warning "PSAwake left the linked profile unchanged: $Path"
-            return
+            return 'Skipped'
         }
 
         [byte[]]$original = @()
@@ -325,13 +331,13 @@ $promptEndMarker
         }
         catch {
             Write-Warning "PSAwake left the profile unchanged because its encoding could not be decoded safely: $Path"
-            return
+            return 'Skipped'
         }
         $originalKey = [System.Convert]::ToBase64String($original)
         [byte[]]$roundTrip = $preamble + $encoding.GetBytes($text)
         if ($text.IndexOf([char]0) -ge 0 -or [System.Convert]::ToBase64String($roundTrip) -cne $originalKey) {
             Write-Warning "PSAwake left the profile unchanged because its encoding could not be preserved: $Path"
-            return
+            return 'Skipped'
         }
 
         # Match only complete standalone marker lines. Do not guess at damaged or duplicate blocks.
@@ -340,14 +346,14 @@ $promptEndMarker
         $starts = [regex]::Matches($text, $startLine)
         $ends = [regex]::Matches($text, $endLine)
         $hasMarkers = $starts.Count -gt 0 -or $ends.Count -gt 0
-        if ($Remove -and -not $hasMarkers) { return }
+        if ($Remove -and -not $hasMarkers) { return 'Unchanged' }
         if ($hasMarkers -and ($starts.Count -ne 1 -or $ends.Count -ne 1 -or $starts[0].Index -ge $ends[0].Index)) {
             Write-Warning "PSAwake left the profile unchanged because its prompt markers are ambiguous: $Path"
-            return
+            return 'Skipped'
         }
         if ($text -match '(?<![^\r\n])[ \t]*# SIG # Begin signature block(?=\r|\n|\z)') {
             Write-Warning "PSAwake left the signed profile unchanged: $Path"
-            return
+            return 'Skipped'
         }
 
         $newlinePattern = '\r\n|\n|\r'
@@ -372,7 +378,7 @@ $promptEndMarker
             if ($commentTokens.Count -ne 2 -or $commentTokens[0].Extent.StartOffset -ne $startOffset -or
                 $commentTokens[1].Extent.StartOffset -ne $endOffset) {
                 Write-Warning "PSAwake left the profile unchanged because its markers are not standalone comments: $Path"
-                return
+                return 'Skipped'
             }
             $prefix = $text.Substring(0, $start.Index)
             $afterEnd = $text.Substring($end.Index + $end.Length)
@@ -408,10 +414,10 @@ $promptEndMarker
             })
             if ($openingToken.Count -ne 1) {
                 Write-Warning "PSAwake left the profile unchanged because the new badge would not start at a standalone comment: $Path"
-                return
+                return 'Skipped'
             }
         }
-        if ($updated -ceq $text) { return }
+        if ($updated -ceq $text) { return 'Unchanged' }
 
         [byte[]]$replacement = $preamble + $encoding.GetBytes($updated)
         $parent = [System.IO.Path]::GetDirectoryName($Path)
@@ -439,6 +445,7 @@ $promptEndMarker
         finally {
             [System.IO.File]::Delete($temp)
         }
+        return 'Updated'
     }
 
     if ($Uninstall) {
@@ -465,7 +472,7 @@ $promptEndMarker
             }
             if ($Scope -eq 'CurrentUser' -and (Test-Path -LiteralPath $t.Profile -PathType Leaf) -and
                 (& $Approve $t.Profile 'Remove PSAwake prompt block if present') -and -not $IsWhatIf) {
-                Update-AwakeInstallerProfile -Path $t.Profile -Remove
+                $null = Update-AwakeInstallerProfile -Path $t.Profile -Remove
             }
         }
         return
@@ -474,13 +481,12 @@ $promptEndMarker
     $installedTargets = [System.Collections.Generic.List[pscustomobject]]::new()
     foreach ($t in $targets) {
         if ((& $Approve $t.VersionDir "Install PSAwake v$moduleVersion [$($t.Edition)]") -and -not $IsWhatIf) {
-            [void](New-Item -Path $t.ModuleRoot -ItemType Directory -Force -Confirm:$false)
-
             $stageId   = [guid]::NewGuid().ToString('N')
             $stageDir  = Join-Path $t.ModuleRoot ".staging-$moduleVersion-$stageId"
             $backupDir = Join-Path $t.ModuleRoot ".backup-$moduleVersion-$stageId"
 
             try {
+                [void](New-Item -Path $t.ModuleRoot -ItemType Directory -Force -Confirm:$false)
                 [void](New-Item -Path $stageDir -ItemType Directory -Force -Confirm:$false)
 
                 foreach ($fileName in $files.Keys) {
@@ -547,13 +553,32 @@ $promptEndMarker
                 if (Test-Path -LiteralPath $stageDir) {
                     Remove-Item -LiteralPath $stageDir -Recurse -Force -Confirm:$false -ErrorAction SilentlyContinue
                 }
+                Write-Warning -WarningAction Continue -Message "Module installation failed [$($t.Edition)]: $($t.VersionDir). Previously activated editions remain installed; no profile edits or automatic import were attempted."
                 throw
             }
         }
+        elseif (-not $IsWhatIf) {
+            Write-Information "Skipped module installation [$($t.Edition)]: $($t.VersionDir)" -InformationAction Continue
+        }
+    }
 
-        if ($AddPromptBadge -and $Scope -eq 'CurrentUser' -and ($IsWhatIf -or $installedTargets.Contains($t))) {
-            if ((& $Approve $t.Profile "Configure PSAwake prompt indicator [$($t.Edition)]") -and -not $IsWhatIf) {
-                Update-AwakeInstallerProfile -Path $t.Profile
+    # Optional profile edits must not interrupt module installation for another edition.
+    if ($AddPromptBadge -and $Scope -eq 'CurrentUser') {
+        foreach ($t in $targets) {
+            if ($IsWhatIf) {
+                $null = & $Approve $t.Profile "Configure PSAwake prompt indicator [$($t.Edition)]"
+                continue
+            }
+            if (-not $installedTargets.Contains($t) -or -not (& $Approve $t.Profile "Configure PSAwake prompt indicator [$($t.Edition)]")) {
+                Write-Information "Skipped profile [$($t.Edition)]: $($t.Profile)" -InformationAction Continue
+                continue
+            }
+            try {
+                $profileResult = Update-AwakeInstallerProfile -Path $t.Profile
+                Write-Information "Profile [$($t.Edition)] ${profileResult}: $($t.Profile)" -InformationAction Continue
+            }
+            catch {
+                Write-Warning -WarningAction Continue -Message "Profile [$($t.Edition)] failed: $($t.Profile). Module files remain installed. $($_.Exception.Message)"
             }
         }
     }
@@ -569,6 +594,20 @@ $promptEndMarker
         }
 
         $installedManifest = Join-Path -Path $preferredTarget.VersionDir -ChildPath 'PSAwake.psd1'
+        $loadedModules = @(Get-Module -Name PSAwake)
+        foreach ($loadedModule in $loadedModules) {
+            try {
+                $active = & $loadedModule { Get-AwakeStatus -Quiet -ErrorAction Stop }
+            }
+            catch {
+                Write-Warning -WarningAction Continue -Message 'PSAwake files were installed but automatic import was deferred: could not check the loaded module. Import the new version in a fresh PowerShell session.'
+                return
+            }
+            if ($active -isnot [bool] -or $active) {
+                Write-Warning -WarningAction Continue -Message 'PSAwake files were installed but automatic import was deferred: the loaded module may own a wake request. Import the new version in a fresh PowerShell session.'
+                return
+            }
+        }
         Remove-Module -Name PSAwake -Force -Confirm:$false -ErrorAction SilentlyContinue
         if (Get-TypeData -TypeName 'PSAwake.Status') {
             Remove-TypeData -TypeName 'PSAwake.Status' -Confirm:$false -ErrorAction SilentlyContinue
