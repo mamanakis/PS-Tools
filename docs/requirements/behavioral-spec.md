@@ -85,6 +85,7 @@ To support nested operations on the same thread, isolate concurrent threads/runs
 | `id` | `UUID` | Unique frame ownership token. |
 | `thread_id` | `int` | Managed/OS thread ID owning the lock. |
 | `previous_raw_state` | `uint32` | Exact Win32 mask returned by `SetThreadExecutionState` before this frame was applied. |
+| `restore_pending` | `bool` | Cleanup is unresolved; retry it on the owning thread before another acquisition. |
 | `effective_raw_state` | `uint32` | Active Win32 mask after bitwise-OR merging. |
 | `mode` | `string` | `"System + Display"` if `(effective_raw_state & 0x02) != 0`, else `"SystemOnly"`. |
 | `source_command` | `string` | Originating command name (e.g., `"start"` / `"Start-Awake"`, `"exec"` / `"Invoke-WithAwake"`). |
@@ -94,29 +95,15 @@ To support nested operations on the same thread, isolate concurrent threads/runs
 
 ### 2.2 Acquisition Algorithm (`enter_awake_state`)
 
-1. Let `tid = current_thread_id()`, `stack = get_or_create_thread_stack(tid)`.
-2. Compute `requested_flags`:
-   - `0x80000003` if `display_on == true`
-   - `0x80000001` if `display_on == false`
-3. If `stack` is **non-empty**:
-   - Let `parent = stack.peek()`.
-   - Compute `effective_flags = parent.effective_raw_state | requested_flags` (prevents inner `SystemOnly` from downgrading an outer `DisplayRequired` lock).
-   - Call `prev = SetThreadExecutionState(effective_flags)`.
-   - If `prev == 0`, fail immediately with `SetExecutionStateFailed`.
-   - Push frame (`id = new_uuid()`, `thread_id = tid`, `previous_raw_state = prev`, `effective_raw_state = effective_flags`) and return the frame token.
-4. If `stack` is **empty**:
-   - Call `prev = SetThreadExecutionState(requested_flags)`.
-   - If `prev == 0`, fail immediately with `SetExecutionStateFailed`.
-   - Compute `merged_flags = prev | requested_flags`.
-   - If `merged_flags != requested_flags` (an external caller already held a stronger flag such as `0x80000002` on this thread):
-     - Call `second = SetThreadExecutionState(merged_flags)`.
-     - If `second == 0`:
-       - Attempt best-effort rollback: `SetThreadExecutionState(prev)` (ignore return value).
-       - Fail immediately with `MergeExecutionStateFailed`.
-     - Set `effective_flags = merged_flags`.
-   - Else:
-     - Set `effective_flags = requested_flags`.
-   - Push frame (`id = new_uuid()`, `thread_id = tid`, `previous_raw_state = prev`, `effective_raw_state = effective_flags`) and return the frame token.
+1. Read the current thread's stack. While the top frame is `restore_pending`, release it using §2.3. If restoration still fails, report `RestoreExecutionStateFailed` and do not begin a new acquisition.
+2. Compute `requested_flags`: `0x80000003` if `display_on` is true, otherwise `0x80000001`.
+3. Compute `effective_flags = requested_flags | parent.effective_raw_state` when a parent frame exists, or `requested_flags` otherwise. This prevents an inner request from dropping its parent's display request.
+4. Call `prev = SetThreadExecutionState(effective_flags)`. If `prev == 0`, report `SetExecutionStateFailed` without adding a frame.
+5. Compute `merged_flags = effective_flags | (prev & 0x80000043)` to preserve the supported flags previously set on this thread. If this adds any flags, call `SetThreadExecutionState(merged_flags)`.
+   - If the merge fails, attempt rollback with `SetThreadExecutionState(prev | ES_CONTINUOUS)`.
+   - If rollback also fails, retain a `restore_pending` frame on this thread with `previous_raw_state = prev` and the flags from the first successful call. Status reports `Restore pending`; a later same-thread acquisition retries cleanup before asking for new flags.
+   - Report `MergeExecutionStateFailed` in either rollback outcome. Do not start the workload.
+6. On success, push a non-pending frame with a new ID, the owning thread ID, `previous_raw_state = prev`, and `effective_raw_state = merged_flags`. Return the frame token.
 
 ### 2.3 Release Algorithm (`exit_awake_state(frame)`)
 
@@ -220,7 +207,7 @@ Sample `elapsed` from the monotonic clock when the status is collected, sharing 
 All parsing MUST be deterministic across locales/cultures (using invariant/Gregorian parsing for ISO formats and standard `HH:mm`, `HH:mm:ss`, `h:mm tt` formats).
 
 1. **Explicit Offset / ISO-8601 (`Z` or `[+-]HH:mm`):**
-   - Parse as an unambiguous `DateTimeOffset`.
+   - Require a complete ISO-style date and clock time followed by the offset. Parse as an unambiguous `DateTimeOffset`; never fill in a missing date or time.
    - Compare by UTC instant and display the offset in effect in `tz` at that instant.
    - If `instant <= now`, throw `PastUntilTimestamp`.
    - Return `instant`.
@@ -231,7 +218,7 @@ All parsing MUST be deterministic across locales/cultures (using invariant/Grego
    - If `tz.is_invalid_time(candidate)` (spring-forward DST gap), throw `InvalidDstUntilTime`.
    - Return `DateTimeOffset` with the timezone offset valid for that candidate date.
 3. **Full Local Date/Time** (no explicit offset, e.g., `"2027-02-01 17:00"`):
-   - Parse date and time (reject invalid calendar dates such as `"2026-02-29 12:00"` with `InvalidUntilFormat`).
+   - Require both date and clock time. Accept ISO-style local timestamps (space or `T` separator) or standard full local date/time formats. Reject missing components or invalid calendar dates such as `"2026-02-29 12:00"` with `InvalidUntilFormat`.
    - If `tz.is_invalid_time(candidate)`, throw `InvalidDstUntilTime`.
    - Convert to `DateTimeOffset` in `tz`. Use standard time if the local clock time is ambiguous.
    - If `candidate <= now`, throw `PastUntilTimestamp` (NEVER roll forward full timestamps).
@@ -276,6 +263,7 @@ Any conforming reimplementation (Rust, Go, C#, etc.) MUST pass all vectors below
 | **Nested outer Display + inner System** | `0x80000000` | Outer `exec --display-on` -> Inner `exec` | `[0x80000003, 0x80000003, 0x80000003, 0x80000000]` |
 | **External pre-existing Display lock** | `0x80000002` | `exec` (SystemOnly) | `[0x80000001, 0x80000003, 0x80000002]` (3 calls: attempt, merge, restore) |
 | **External merge fails (`0` on 2nd call)** | `0x80000002` | `exec` (SystemOnly), 2nd call returns `0` | `[0x80000001, 0x80000003, 0x80000002]` + throws `MergeExecutionStateFailed` |
+| **External merge and rollback fail (`0` on 2nd and 3rd calls)** | `0x80000002` | `exec` (SystemOnly), then `exec --display-on` on the same thread | First: `[0x80000001, 0x80000003, 0x80000002]` + `MergeExecutionStateFailed` and `Restore pending`. Second: `[0x80000002, 0x80000003, 0x80000002]` (recover, acquire, release); status is then inactive. |
 | **Cross-thread frame exit** | Any | Thread B calls `exit_awake_state(frame_from_A)` | `[]` (0 calls) + throws `CrossThreadAwakeExit` |
 | **Non-top / orphan frame exit** | Any | Thread A calls `exit_awake_state(orphan_frame)` | `[]` (0 calls) + throws `InvalidAwakeFrameOwnership` |
 | **Dry-run (`--dry-run` / `-WhatIf`)** | Any | `start --minutes 30 --dry-run` | `[]` (0 calls; interop not initialized) |
@@ -294,6 +282,8 @@ Any conforming reimplementation (Rust, Go, C#, etc.) MUST pass all vectors below
 | `2028-02-28T23:00:00Z` | UTC | `"01:00"` | `2028-02-29T01:00:00Z` (leap year) |
 | `2026-02-28T23:00:00Z` | UTC | `"01:00"` | `2026-03-01T01:00:00Z` (non-leap year) |
 | `2026-02-01T10:00:00Z` | UTC | `"2026-02-29 12:00"` | Error: `InvalidUntilFormat` |
+| `2026-02-01T10:00:00Z` | UTC | `"2099-01-01"` | Error: `InvalidUntilFormat` (missing clock time) |
+| `2026-02-01T10:00:00Z` | UTC | `"17:00Z"` | Error: `InvalidUntilFormat` (missing date) |
 | `2026-02-01T10:00:00Z` | UTC | `"25:00"` | Error: `InvalidUntilFormat` |
 | `2026-02-01T10:00:00Z` | UTC | `"13:30 PM"` | Error: `InvalidUntilFormat` |
 | `2026-12-13T18:00:00-07:00` | UTC-7 | `"2026-12-14T02:00:00Z"` | `2026-12-13T19:00:00-07:00` (+1h) |

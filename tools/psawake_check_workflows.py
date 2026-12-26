@@ -31,7 +31,7 @@ LITERALS = frozenset({'true', 'false', 'null'})
 TOKEN_RE = re.compile(r'(?P<number>0[xX][0-9A-Fa-f]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)'
                       r'|(?P<identifier>[A-Za-z_][A-Za-z0-9_-]*)')
 KEY_RE = re.compile(r'^([A-Za-z0-9_.-]+)\s*:(?:\s+(.*))?$')
-IF_LINE_RE = re.compile(r'^(?:\s*-\s*|\s*)if\s*:\s*(.*)$')
+IF_LINE_RE = re.compile(r'^(?:\s*-\s*|\s*)(?P<key>if)\s*:\s*(?P<value>.*)$')
 BLOCK_SCALAR_RE = re.compile(r'^(?:&[^\s]+\s+)?[|>](?:[+-][1-9]?|[1-9][+-]?)?$')
 
 ALL_CONTEXTS = frozenset(VALID_CONTEXTS)
@@ -235,8 +235,8 @@ def iter_expressions(text):
             break
 
 
-def _mask_implicit_expr(expr):
-    """Mask single-quoted string literals and strip trailing YAML comments."""
+def _mask_implicit_expr(expr, *, strip_comment=True):
+    """Mask single-quoted string literals and optionally strip a YAML comment."""
     chars = []
     in_string = False
     i = 0
@@ -258,7 +258,7 @@ def _mask_implicit_expr(expr):
             chars.append(' ')
             i += 1
             continue
-        if ch == '#' and (i == 0 or expr[i - 1].isspace()):
+        if strip_comment and ch == '#' and (i == 0 or expr[i - 1].isspace()):
             break
         chars.append(ch)
         i += 1
@@ -266,20 +266,40 @@ def _mask_implicit_expr(expr):
 
 
 def iter_implicit_if_expressions(text, line_contexts):
-    """Yield (expr_start, expr_end, masked_expr) for `if:` lines without ${{ ... }}."""
+    """Yield implicit `if:` expressions, retaining offsets for diagnostics and fixes."""
+    lines = text.splitlines(keepends=True)
     offset = 0
-    for line_no, raw_line in enumerate(text.splitlines(keepends=True), 1):
-        line = raw_line.rstrip('\r\n')
-        location, _ = line_contexts.get(line_no, ('workflow', ALL_CONTEXTS))
-        if location in ('jobs.<id>.if', 'steps.if'):
-            match = IF_LINE_RE.match(line)
-            if match:
-                val = match.group(1)
-                if val and '${{' not in val and not BLOCK_SCALAR_RE.match(val.strip()):
-                    masked = _mask_implicit_expr(val)
-                    start = offset + match.start(1)
-                    yield start, start + len(masked), masked
+    block_end = 0
+    for index, raw_line in enumerate(lines):
+        line_offset = offset
         offset += len(raw_line)
+        if line_offset < block_end:
+            continue
+        location, _ = line_contexts.get(index + 1, ('workflow', ALL_CONTEXTS))
+        if location not in ('jobs.<id>.if', 'steps.if'):
+            continue
+        match = IF_LINE_RE.match(raw_line.rstrip('\r\n'))
+        if not match or not match['value'].strip():
+            continue
+        value = match['value']
+        is_block = bool(BLOCK_SCALAR_RE.fullmatch(value.strip()))
+        if is_block:
+            start = offset
+            end = start
+            for following in range(index + 1, len(lines)):
+                candidate = lines[following]
+                if candidate.strip() and len(candidate) - len(candidate.lstrip(' ')) <= match.start('key'):
+                    break
+                end += len(candidate)
+            # Line breaks and indentation outside literals are already token whitespace.
+            # Leave them in place rather than folding them and losing the source offsets.
+            block_end = end
+            value = text[start:end]
+        else:
+            start = line_offset + match.start('value')
+        if '${{' not in value:
+            masked = _mask_implicit_expr(value, strip_comment=not is_block)
+            yield start, start + len(masked), masked
 
 
 def find_issues(text):

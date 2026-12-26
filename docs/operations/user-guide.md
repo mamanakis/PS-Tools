@@ -48,6 +48,8 @@ Start-Awake -ProcessId 1234
 
 Fixed durations use elapsed time starting at acquisition; `-Until` instead tracks the specified wall-clock instant. `TargetEndTime` for a fixed duration is an estimate made at acquisition, while `Remaining` uses the elapsed timer.
 
+A full timestamp must include a date and a clock time. Use an ISO-style timestamp (use `Z` or a numeric offset when specifying an explicit offset) or a standard full local date/time in your culture. A date alone or a time plus offset without a date is rejected.
+
 When the local clock repeats an hour, a time-only `-Until` selects the first occurrence still in the future. A full local timestamp in the repeated hour uses standard time; specify an ISO 8601 offset to select the other occurrence. Banners display the local UTC offset at the deadline, not the offset at launch.
 
 Lock awareness is opt-in for `Start-Awake` only. It checks the current Windows session about once a second. Locking drops only this invocation’s display request, and unlocking restores it only while the invocation remains active. It does not force the monitor off, reset or pause a timer, change Windows lock policy, or override display requests held by an outer invocation or another application. If the initial lock state is unknown, the normal `-DisplayOn` behavior applies until a valid state is read; transient query failures retain the last known state.

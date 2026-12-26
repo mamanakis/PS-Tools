@@ -239,7 +239,7 @@ flowchart LR
         V2["Output AST Validation"]
     end
 
-    Art["dist/Install-PSAwake.ps1\n(UTF-8 No BOM, Self-Contained)"]
+    Art["dist/Install-PSAwake.ps1\n(UTF-8 with BOM, Self-Contained)"]
 
     subgraph Target["Target Windows Machine"]
         Iso["Isolated & { ... } Scope\n(installer variable isolation)"]

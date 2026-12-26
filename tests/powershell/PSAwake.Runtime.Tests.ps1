@@ -755,8 +755,13 @@ Describe '13. Time, Timezone, DST, and Culture Edge Cases' {
             }
         }
 
-        It 'Rejects invalid calendar date and out-of-range clock strings with InvalidUntilFormat (<BadInput>)' -TestCases @(
+        It 'Rejects incomplete and invalid calendar or clock strings with InvalidUntilFormat (<BadInput>)' -TestCases @(
             @{ BadInput = '2026-02-29 12:00' }
+            @{ BadInput = '2099-01-01' }
+            @{ BadInput = '2099-01-01Z' }
+            @{ BadInput = '17:00Z' }
+            @{ BadInput = '17:00 -07:00' }
+            @{ BadInput = 'February 14 17:00' }
             @{ BadInput = '25:00' }
             @{ BadInput = '13:30 PM' }
         ) {
@@ -946,6 +951,11 @@ Describe '13. Time, Timezone, DST, and Culture Edge Cases' {
                     $isoTarget.Month | Should -Be 2
                     $isoTarget.Day   | Should -Be 1
                     $isoTarget.Hour  | Should -Be 17
+
+                    $localDateTime = [datetime]::new(2027, 2, 14, 17, 30, 0)
+                    $localized = $localDateTime.ToString('g', [System.Globalization.CultureInfo]::CurrentCulture)
+                    $localizedTarget = Resolve-AwakeUntil -Until $localized -Now $refNow -TimeZone ([System.TimeZoneInfo]::Utc)
+                    $localizedTarget.DateTime | Should -Be $localDateTime
 
                     $ampmTarget = Resolve-AwakeUntil -Until '5:30 PM' -Now $refNow
                     $ampmTarget.Hour   | Should -Be 17

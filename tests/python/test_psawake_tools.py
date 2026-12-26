@@ -513,6 +513,30 @@ jobs:
             ('marix', 'steps.run'), ('matrix', 'steps.shell'),
         ])
 
+    def test_detects_and_fixes_folded_implicit_conditions(self):
+        text = textwrap.dedent("""\
+            jobs:
+              build:
+                if: >- # Folded job condition
+                  gibthub.ref == 'refs/heads/main'
+                steps:
+                  - if: &condition >-
+                      success() &&
+                      marix.os == 'Windows' &&
+                      contains('inside a string: marix.os', 'Windows')
+                    run: echo ok
+                  - if: >-
+                      ${{ matrix.os == 'Windows' }}
+                    run: echo explicit
+            """)
+        issues = cw.find_issues(text)
+        self.assertEqual([(i['line'], i['name'], i['suggestion']) for i in issues],
+                         [(4, 'gibthub', 'github'), (8, 'marix', 'matrix')])
+        updated, count = cw.apply_fixes(text, issues)
+        self.assertEqual(count, 2)
+        self.assertIn("contains('inside a string: marix.os', 'Windows')", updated)
+        self.assertEqual(cw.find_issues(updated), [])
+
     def test_yaml_comments_and_anchored_run_scalar(self):
         data = textwrap.dedent("""\
             jobs:

@@ -276,6 +276,35 @@ Not a PSAwake block.
         }
     }
 
+    It 'INS-05 Removes both editions and cleans the other profile when one profile is locked' {
+        & $InstallerPath -Edition All -Scope CurrentUser -DocumentsRoot $documents -NoImport -AddPromptBadge
+        $desktopProfile = Join-Path -Path $documents -ChildPath 'WindowsPowerShell/Microsoft.PowerShell_profile.ps1'
+        $coreProfile = Join-Path -Path $documents -ChildPath 'PowerShell/Microsoft.PowerShell_profile.ps1'
+        $before = (Get-FileHash -LiteralPath $desktopProfile -Algorithm SHA256).Hash
+        [System.IO.File]::ReadAllText($coreProfile) | Should -Match 'PSAwake Prompt Indicator'
+
+        # Allow reads but deny the delete sharing needed to replace the profile.
+        $profileLock = [System.IO.File]::Open($desktopProfile, [System.IO.FileMode]::Open,
+            [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+        try {
+            $warnings = & $InstallerPath -Edition All -Scope CurrentUser -DocumentsRoot $documents -Uninstall 3>&1
+        }
+        finally {
+            $profileLock.Dispose()
+        }
+
+        ($warnings -join ' ') | Should -Match 'Profile cleanup \[Desktop .*failed:'
+        foreach ($moduleDir in @('WindowsPowerShell', 'PowerShell')) {
+            Test-Path -LiteralPath (Join-Path -Path $documents -ChildPath "$moduleDir/Modules/PSAwake") | Should -BeFalse
+        }
+        (Get-FileHash -LiteralPath $desktopProfile -Algorithm SHA256).Hash | Should -BeExactly $before
+        [System.IO.File]::ReadAllText($coreProfile) | Should -Not -Match 'PSAwake Prompt Indicator'
+
+        # A retry can clean the remaining profile after the modules are already gone.
+        & $InstallerPath -Edition All -Scope CurrentUser -DocumentsRoot $documents -Uninstall
+        [System.IO.File]::ReadAllText($desktopProfile) | Should -Not -Match 'PSAwake Prompt Indicator'
+    }
+
     # WIN-01: FR-02.4, FR-06.7 (unadjusted timeout only)
     It 'WIN-01 Acquires and restores actual Win32 thread flags without mocks' {
         & $InstallerPath @install

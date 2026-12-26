@@ -71,6 +71,8 @@ Activation and rollback apply **per edition**, not to the entire `-Edition All` 
 
 Automatic import is deferred if a loaded PSAwake module has a wake request or pending restoration on the calling thread, or its status cannot be checked. Use `-NoImport` for explicit staging, and import the updated module in a fresh PowerShell session after the wake workload finishes.
 
+Uninstall removes approved module trees before editing approved profiles. If a profile cannot be updated, uninstall warns and continues with other eligible profiles. You can rerun `-Uninstall` after fixing the profile problem even if the module files are already gone.
+
 If rollback also fails, the error includes both failures and the expected backup path. Inspect and preserve the backup before retrying. Do not use `-Uninstall` to recover it: uninstall removes the selected PSAwake module tree, including any backup folders.
 
 ---

@@ -239,7 +239,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $commit -cne $env:GITHUB_SHA) { throw 'Acceptance checkout does not match the CI commit.' }
           "Commit: $commit; installer SHA-256: $hash; Windows build: $($os.BuildNumber); PowerShell: $($PSVersionTable.PSVersion); passed $($result.PassedCount)/$($result.TotalCount)." |
               Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
-          if ($result.Result -ne 'Passed' -or $result.TotalCount -lt 13 -or $result.PassedCount -ne $result.TotalCount) {
+          if ($result.Result -ne 'Passed' -or $result.TotalCount -lt 14 -or $result.PassedCount -ne $result.TotalCount) {
               throw 'Exact CI installer acceptance tests did not all pass.'
           }
       - name: Run installer lifecycle and native Win32 tests (Desktop)

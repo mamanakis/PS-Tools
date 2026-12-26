@@ -55,7 +55,7 @@ This specification defines the functional, non-functional, interface, packaging,
 - **FR-04.3:** When the current thread's stack is empty and a pre-existing non-PSAwake thread execution state (e.g., `ES_CONTINUOUS | ES_DISPLAY_REQUIRED = 0x80000002`) is returned by `SetThreadExecutionState`, `Enter-AwakeState` MUST detect and re-apply the merged flags (`0x80000003`) while saving the original `PreviousRawState` (`0x80000002`) for restoration on exit.
 - **FR-04.4:** If `SetThreadExecutionState` returns `0` during acquisition, merge, or restoration:
   - Acquisition failure throws terminating error (`SetExecutionStateFailed`).
-  - Merge failure attempts best-effort rollback to `PreviousRawState` before throwing terminating error (`MergeExecutionStateFailed`).
+  - Merge failure attempts best-effort rollback to `PreviousRawState` before throwing terminating error (`MergeExecutionStateFailed`). If rollback fails, retain a pending frame for recovery before a subsequent same-thread acquisition.
   - Restoration retries once on the initiating thread. If both attempts fail, retain recovery state, report `RestoreExecutionStateFailed` without masking workload errors, and allow a subsequent same-thread invocation or outer unwind to recover.
 - **FR-04.5:** Module unload (`$MyInvocation.MyCommand.ScriptBlock.Module.OnRemove`) MUST perform best-effort restoration of the executing thread's baseline state and remove only that thread’s stack entry after successful restoration.
 
@@ -91,14 +91,14 @@ This specification defines the functional, non-functional, interface, packaging,
   - `Invoke-WithAwake` / `iawake`: `-FilePath` (filtering to directories and supported executable/script extensions, quoting paths containing spaces).
 
 ### FR-09: Self-Contained Offline Installer (`Build-PSAwakeInstaller.ps1` -> `dist\Install-PSAwake.ps1`)
-- **FR-09.1:** `Build-PSAwakeInstaller.ps1` MUST validate the five runtime files listed in `PSAwake.psd1` `FileList` (`PSAwake.psd1`, `PSAwake.Types.ps1xml`, `PSAwake.Format.ps1xml`, `PSAwake.psm1`, and `en-US\about_PSAwake.help.txt`), verify manifest/XML/AST syntax, compute UTF-8 BOM SHA-256 hashes, embed payloads as single-quoted escaped PowerShell strings (immune to here-string collisions), AST-validate the generated output, and write `dist\Install-PSAwake.ps1` as UTF-8 without BOM.
+- **FR-09.1:** `Build-PSAwakeInstaller.ps1` MUST validate the five runtime files listed in `PSAwake.psd1` `FileList` (`PSAwake.psd1`, `PSAwake.Types.ps1xml`, `PSAwake.Format.ps1xml`, `PSAwake.psm1`, and `en-US\about_PSAwake.help.txt`), verify manifest/XML/AST syntax, compute UTF-8 BOM SHA-256 hashes, embed payloads as single-quoted escaped PowerShell strings (immune to here-string collisions), AST-validate the generated output, and write `dist\Install-PSAwake.ps1` as UTF-8 with BOM. The builder MUST reject a `FileList` that omits manifest-referenced runtime files, even if those files exist in the checkout.
 - **FR-09.2:** The generated `Install-PSAwake.ps1` MUST support:
   - `-Edition` (`All`, `Desktop`, `Core`)
   - `-Scope` (`CurrentUser`, `AllUsers` with elevation check)
   - `-DocumentsRoot` (CurrentUser sandbox override; relative paths resolve from the current PowerShell filesystem location)
   - `-AddPromptBadge` (idempotent `$PROFILE` wrapper using `# >>> PSAwake Prompt Indicator >>>` / `# <<< PSAwake Prompt Indicator <<<` markers, rendering the badge only when `IsSessionActive` is `$true` and preserving supported profile encoding and bytes outside the managed block, with a backup on replacement; linked, signed, undecodable, or ambiguous profiles are not overwritten)
   - `-NoImport` (installs files without importing or calling `Get-AwakeStatus`)
-  - `-Uninstall` (removes module directories and cleans only the managed `$PROFILE` block)
+  - `-Uninstall` (removes approved module directories before cleaning only the managed `$PROFILE` blocks; report a profile cleanup failure and continue with other eligible profiles)
   - `-WhatIf` / `-Confirm` (`SupportsShouldProcess = $true`)
 - **FR-09.3:** Installed module files MUST be staged transactionally in a unique `.staging-*` directory as UTF-8 with BOM (CRLF), verified against their embedded SHA-256 hashes and `Test-ModuleManifest`, and then activated with same-parent renames. On activation failure, restore any prior version from `.backup-*`; if restoration fails, report both errors and the backup path without deleting the backup. Each approved edition activates independently. Profile edits occur after activation and failures warn without rolling back modules. Automatic import MUST be deferred when a loaded module has an active or restore-pending frame on the calling thread or its status cannot be determined.
 - **FR-09.4:** `Install-PSAwake.ps1` MUST execute its body inside an isolated `& { ... }` scriptblock so dot-sourcing does not leak internal variables (`$files`, `$targets`, `$moduleVersion`) or modifies caller `$ErrorActionPreference`.
