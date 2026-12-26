@@ -604,6 +604,14 @@ jobs:
             self.assertEqual(wf.read_text(encoding='utf-8'), "jobs:\n  test:\n    env:\n      TAG: ${{ matrix.tag }}\n")
             self.assertEqual(cw.main([str(wf)]), 0)
 
+    def test_fix_preserves_bom_and_line_endings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'fidelity.yml'
+            original = b'\xef\xbb\xbfjobs:\r\n  test:\r\n    env:\r\n      KEY: ${{ marix.value }}'
+            path.write_bytes(original)
+            self.assertEqual(cw.main(['--fix', str(path)]), 0)
+            self.assertEqual(path.read_bytes(), original.replace(b'marix.value', b'matrix.value'))
+
 
 if __name__ == '__main__':
     unittest.main()

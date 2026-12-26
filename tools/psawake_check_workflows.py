@@ -8,6 +8,7 @@ Exit status: 0 on pass, 1 for findings/read failure, 2 for invalid arguments.
 """
 
 import argparse
+from codecs import BOM_UTF8
 import difflib
 from pathlib import Path
 import re
@@ -408,12 +409,14 @@ def main(argv=None):
     remaining_issues = 0
     for wf in workflows:
         try:
-            text = wf.read_text(encoding='utf-8-sig')
+            original = wf.read_bytes()
+            text = original.decode('utf-8-sig')
             issues = find_issues(text)
             if args.fix and issues and not any('message' in issue for issue in issues):
                 updated, fixed_count = apply_fixes(text, issues)
                 if fixed_count:
-                    wf.write_text(updated, encoding='utf-8', newline='\n')
+                    encoding = 'utf-8-sig' if original.startswith(BOM_UTF8) else 'utf-8'
+                    wf.write_bytes(updated.encode(encoding))
                     print(f'Fixed {fixed_count} issue(s) in {wf}')
                     issues = find_issues(updated)
         except (OSError, UnicodeError) as error:

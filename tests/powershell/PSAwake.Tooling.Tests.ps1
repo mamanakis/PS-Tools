@@ -816,3 +816,43 @@ Describe '17. Staged formatting is non-mutating' {
         }
     }
 }
+
+Describe 'Exact-installer acceptance runner' -Skip:($env:OS -ne 'Windows_NT') {
+    BeforeAll {
+        $script:acceptanceRunner = Join-Path -Path $script:repoRoot -ChildPath 'tools/Test-PSAwakeInstallerAcceptance.ps1'
+        $script:acceptanceInstaller = Join-Path -Path $TestDrive -ChildPath 'Install-PSAwake.ps1'
+        $script:acceptanceReport = Join-Path -Path $TestDrive -ChildPath 'installer-acceptance.xml'
+        [System.IO.File]::WriteAllText($script:acceptanceInstaller, "throw 'The fake installer must not run.'")
+    }
+
+    It 'Passes through the acceptance result and configures an NUnit report' {
+        Mock -CommandName Invoke-Pester {
+            [PSCustomObject]@{ Result = 'Passed'; PassedCount = 16; TotalCount = 16; SkippedCount = 0 }
+        }
+
+        $result = & $script:acceptanceRunner -InstallerPath $script:acceptanceInstaller -Version 1.0.0 -ReportPath $script:acceptanceReport
+        $result.PassedCount | Should -Be 16
+        Should -Invoke -CommandName Invoke-Pester -Times 1 -Exactly -Scope It -ParameterFilter {
+            $Configuration.TestResult.Enabled.Value -and $Configuration.TestResult.OutputFormat.Value -eq 'NUnitXml' -and
+            $Configuration.TestResult.OutputPath.Value -eq $script:acceptanceReport
+        }
+    }
+
+    It 'Rejects partial discovery even when all discovered cases pass' {
+        Mock -CommandName Invoke-Pester {
+            [PSCustomObject]@{ Result = 'Passed'; PassedCount = 15; TotalCount = 15; SkippedCount = 0 }
+        }
+
+        { & $script:acceptanceRunner -InstallerPath $script:acceptanceInstaller -Version 1.0.0 -ReportPath $script:acceptanceReport } |
+            Should -Throw '*15/15 passed*'
+    }
+
+    It 'Rejects a skip even when Pester reports a successful run' {
+        Mock -CommandName Invoke-Pester {
+            [PSCustomObject]@{ Result = 'Passed'; PassedCount = 15; TotalCount = 16; SkippedCount = 1 }
+        }
+
+        { & $script:acceptanceRunner -InstallerPath $script:acceptanceInstaller -Version 1.0.0 -ReportPath $script:acceptanceReport } |
+            Should -Throw '*15/16 passed*'
+    }
+}

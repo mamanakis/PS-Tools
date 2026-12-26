@@ -5,8 +5,8 @@
 .SYNOPSIS
     Exercises the exact generated offline installer in a Pester sandbox on Windows.
 .DESCRIPTION
-    Run with the pinned Pester version from PSAwake.BuildSettings.psd1. A Pester
-    container supplies all four inputs; CI and release each run one per edition.
+    Use tools/Test-PSAwakeInstallerAcceptance.ps1 to run this suite with the pinned
+    Pester version. CI and release each run the suite once per Windows edition.
     Includes real Win32 power requests and installer rollback/profile tests.
 .PARAMETER InstallerPath
     Absolute path to the exact generated Install-PSAwake.ps1 under test.
@@ -17,8 +17,7 @@
 .PARAMETER ModuleDirectory
     PowerShell for Core; WindowsPowerShell for Desktop.
 .EXAMPLE
-    $data = @{ InstallerPath = (Resolve-Path -LiteralPath '.\dist\Install-PSAwake.ps1').Path; Version = (Import-PowerShellDataFile -LiteralPath '.\PSAwake.psd1').ModuleVersion; Edition = 'Core'; ModuleDirectory = 'PowerShell' }
-    Invoke-Pester -Container (New-PesterContainer -Path '.\tests\acceptance\PSAwake.Installer.Tests.ps1' -Data $data)
+    .\tools\Test-PSAwakeInstallerAcceptance.ps1 -InstallerPath .\dist\Install-PSAwake.ps1 -Version 2.5.5 -ReportPath .\test-results-acceptance.xml
 .LINK
     docs/governance/repository-tools.md
 #>
@@ -40,14 +39,14 @@ param (
     [string]$ModuleDirectory
 )
 
-Describe 'Exact release installer acceptance' {
+Describe 'Exact installer acceptance' {
     BeforeAll {
         Set-StrictMode -Version Latest
         # Parse the exact generated installer; inject approval decisions into its private worker.
         $tokens = $null
         $parseErrors = $null
         $ast = [System.Management.Automation.Language.Parser]::ParseFile($InstallerPath, [ref]$tokens, [ref]$parseErrors)
-        if ($parseErrors.Count -ne 0) { throw 'The release installer could not be parsed.' }
+        if ($parseErrors.Count -ne 0) { throw 'The installer under test could not be parsed.' }
         $workerAst = $ast.EndBlock.Statements[-1].PipelineElements[0].CommandElements[0]
         $installerWorker = $workerAst.ScriptBlock.GetScriptBlock()
     }

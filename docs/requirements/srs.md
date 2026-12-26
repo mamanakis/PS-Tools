@@ -120,8 +120,8 @@ This specification defines the functional, non-functional, interface, packaging,
   3. `package`: Compile `dist\Install-PSAwake.ps1`, compute `.sha256`, smoke-test `-AddPromptBadge -WhatIf` and `-Edition Core`, and upload artifacts (30-day retention).
   4. `installer-acceptance`: Download the exact CI installer by artifact ID, check its SHA-256, run lifecycle and native cases in both editions, and retain test reports.
 - **FR-11.2:** `.github\workflows\release.yml` MUST run on `v*` tag pushes and support a verification-only manual rehearsal. It MUST use three stages:
-  1. `build` (`contents: read`): Match the version in the release tag to `PSAwake.psd1`, package the installer and versioned ZIP once, and produce a checksum manifest and release notes. Preserve the build artifact ID and checksum-manifest SHA-256 as job outputs.
-  2. `verify` (`contents: read`): Run pinned PSScriptAnalyzer on Core and pinned Pester on both PowerShell 7 and Windows PowerShell 5.1. Both legs MUST apply the shared coverage floor, verify the hashes and smoke-test the installer and ZIP downloaded by the build artifact ID, and run package lifecycle and real Win32 restoration checks.
+  1. `build` (`contents: read`): Match the version in the release tag to `PSAwake.psd1`, package the installer and versioned ZIP once, and produce a checksum manifest and release notes. The ZIP MUST use the same normalized runtime bytes as the installer. Preserve the build artifact ID and checksum-manifest SHA-256 as job outputs.
+  2. `verify` (`contents: read`): Run pinned PSScriptAnalyzer on Core and pinned Pester on both PowerShell 7 and Windows PowerShell 5.1. Both legs MUST apply the shared coverage floor, verify the hashes and smoke-test the installer and ZIP downloaded by the build artifact ID, compare the manifest-listed runtime files byte-for-byte by SHA-256, and run package lifecycle and real Win32 restoration checks.
   3. `publish` (`environment: release`, `contents: write`, `id-token: write`): On a tag push only, require both verification legs to pass, redownload that artifact, and fail closed on any mismatch. Sign and verify the exact checksum manifest using Cosign and publish without rebuilding or overwriting an existing release or draft.
 
 > **Repository tooling (informative):** Trivy, zizmor, Pinact, and Dependabot supplement `FR-11` with advisory findings and update PRs. They do not add runtime dependencies or modify the CI and release gates described above. See [Advisory Security Checks and Action Updates](../architecture/system-architecture.md#advisory-security-checks-and-action-updates).
@@ -135,7 +135,7 @@ This specification defines the functional, non-functional, interface, packaging,
 | **NFR-01** | Compatibility | 100% feature parity on Windows PowerShell 5.1 (`Desktop`) and PowerShell 7+ (`Core`). |
 | **NFR-02** | Zero Dependencies | Module runtime MUST NOT depend on third-party modules, external binaries, or NuGet packages. |
 | **NFR-03** | Least Privilege | All module cmdlets and `-Scope CurrentUser` installs MUST succeed as a standard unprivileged user. |
-| **NFR-04** | Security & Privacy | No raw `ScriptBlock` content in `-WhatIf`/transcripts; no `Invoke-Expression` in module/build code; SHA-256 verification on offline install. |
+| **NFR-04** | Security & Privacy | Do not echo raw `ScriptBlock` content in module-generated messages (this does not redact shell transcripts or workload output); no `Invoke-Expression` in module/build code; SHA-256 verification on offline install. |
 | **NFR-05** | Test Coverage | CI and release verification MUST require combined Pester command coverage to meet the shared floor for the targets defined in [`PSAwake.BuildSettings.psd1`](../../PSAwake.BuildSettings.psd1) on both Windows test legs, subject to the CI-only reuse policy in `FR-11.1`. |
 | **NFR-06** | Static Analysis | Zero `Error` or `Warning` findings across all 46 rules in `PSScriptAnalyzerSettings.psd1`. |
 | **NFR-07** | Manifest Hygiene | Explicit `FunctionsToExport` (4) and `AliasesToExport` (4); empty `CmdletsToExport`/`VariablesToExport`; zero `*` wildcards. |
@@ -149,6 +149,9 @@ This specification defines the functional, non-functional, interface, packaging,
 |---|---|---|---|
 | `PlatformNotSupported` | `Initialize-AwakeInterop` | Terminating | Running on non-Windows OS |
 | `InvalidUntilFormat` | `Resolve-AwakeUntil` | Terminating | Unparseable `-Until`, invalid calendar date, or out-of-range clock |
+| `AwakeFileNotFound` | `Resolve-AwakeFilePath` | Terminating | Literal path does not exist |
+| `AwakePathIsDirectory` | `Resolve-AwakeFilePath` | Terminating | Literal filesystem path is a directory |
+| `UnsupportedFileExtension` | `Resolve-AwakeFilePath` | Terminating | File extension is outside the supported set |
 | `AwakePathNotFile` | `Resolve-AwakeFilePath` | Terminating | Literal path refers to a non-filesystem item |
 | `PastUntilTimestamp` | `Resolve-AwakeUntil` | Terminating | Full date/time `-Until` is `<= $Now` |
 | `InvalidDstUntilTime` | `Resolve-AwakeUntil` | Terminating | `-Until` falls inside a DST spring-forward invalid gap |

@@ -281,8 +281,8 @@ flowchart TB
     end
 
     subgraph Release["release.yml: v* tags or manual verification rehearsal"]
-        ReleaseBuild["build<br/>Check version; package installer and ZIP once; record artifact ID and SHA-256"]
-        Verify["verify<br/>PowerShell 5.1 and 7: Pester and coverage, package hashes, installer lifecycle and native wake-lock tests"]
+        ReleaseBuild["build<br/>Check version; build installer and stage its runtime for the ZIP; record artifact ID and SHA-256"]
+        Verify["verify<br/>PowerShell 5.1 and 7: Pester and coverage, asset hashes and runtime byte parity, installer lifecycle and native wake-lock tests"]
         Publish["publish: tag push and release environment only<br/>Recheck the same files; sign the checksum manifest; create release"]
         ReleaseBuild --> Verify --> Publish
     end

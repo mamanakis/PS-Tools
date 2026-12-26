@@ -40,6 +40,23 @@ Describe '1. -WhatIf Safety & Secret Redaction' {
     }
 }
 
+Describe 'Native interop platform guard' {
+    # PLAT-01: FR-01.4
+    It 'PLAT-01 Rejects native requests on an unsupported platform without running the workload' {
+        Mock -ModuleName PSAwake Invoke-Win32SetExecutionState { return [uint32]2147483648 }
+        $originalOs = $env:OS
+        try {
+            $env:OS = 'PSAwake-Test-NonWindows'
+            { Invoke-WithAwake -Quiet -ScriptBlock { throw 'The workload must not run.' } } |
+                Should -Throw -ErrorId 'PlatformNotSupported*'
+            Should -Invoke -CommandName Invoke-Win32SetExecutionState -ModuleName PSAwake -Times 0 -Exactly -Scope It
+        }
+        finally {
+            $env:OS = $originalOs
+        }
+    }
+}
+
 Describe '2. Timed Operation & Single Win32 Acquisition' {
     BeforeEach {
         $script:timedNow = [datetimeoffset]'2026-12-13T12:00:00+00:00'

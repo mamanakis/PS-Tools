@@ -17,6 +17,7 @@
         'Install-PSAwakeVerified.ps1'
         'Invoke-Build.ps1'
         'tools/Test-PSAwakeStagedFormatting.ps1'
+        'tools/Test-PSAwakeInstallerAcceptance.ps1'
         'tools/Invoke-PSAwakeWorkflow.ps1'
         'tools/Invoke-PSAwakeWorkflowGuide.ps1'
         'tests/acceptance/PSAwake.Installer.Tests.ps1'
