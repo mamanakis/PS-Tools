@@ -1,10 +1,16 @@
 name: PSAwake Workflow Security Audit
 
 on:
-  push:
-    branches: [main, master]
-  pull_request:
-    branches: [main, master]
+  workflow_call:
+    inputs:
+      advisory:
+        type: boolean
+        default: false
+        description: Report scanner step failures without failing the calling CI run
+    outputs:
+      outcome:
+        description: Checkout failure or raw scanner step outcome
+        value: ${{ jobs.zizmor.outputs.outcome }}
   workflow_dispatch:
 
 permissions:
@@ -16,13 +22,20 @@ jobs:
     name: zizmor (advisory)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      outcome: ${{ steps.checkout.outcome == 'success' && steps.scan.outcome || steps.checkout.outcome }}
     steps:
       - name: Checkout repository
+        id: checkout
+        continue-on-error: ${{ inputs.advisory == true }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Audit GitHub Actions and Dependabot configuration
+        id: scan
+        if: steps.checkout.outcome == 'success'
+        continue-on-error: ${{ inputs.advisory == true }}
         uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:
           inputs: .

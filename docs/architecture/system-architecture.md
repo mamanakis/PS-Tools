@@ -277,7 +277,14 @@ flowchart TB
         Test["test: PowerShell 7 and Windows PowerShell 5.1<br/>Pester and 85% coverage threshold<br/>Fresh: upload reports and evidence; reuse: link originating job"]
         Package["package<br/>Build and smoke-test the offline installer<br/>Upload installer and its SHA-256 hash"]
         Accept["installer-acceptance: Core and Desktop<br/>Exact CI artifact; lifecycle and native tests"]
-        Lint --> Test --> Package --> Accept
+        Security["Trivy, zizmor, Pinact<br/>Reusable advisory audits"]
+        Report["PSAwake Required<br/>Consolidated report; CI lanes determine the verdict"]
+        Package --> Accept
+        Lint --> Report
+        Test --> Report
+        Package --> Report
+        Accept --> Report
+        Security -. reports only .-> Report
     end
 
     subgraph Release["release.yml: v* tags or manual verification rehearsal"]
@@ -290,12 +297,12 @@ flowchart TB
 
 ### Advisory Security Checks and Action Updates
 
-The three security workflows use GitHub-hosted Ubuntu runners with `contents: read`. They run on pushes to `main` or `master`, pull requests targeting either branch, and manual dispatch. They are independent of `ci.yml` and `release.yml`: keep them out of required status checks during the advisory rollout. Dependabot is separately scheduled by GitHub, not a workflow run.
+The three security workflows use GitHub-hosted Ubuntu runners with `contents: read`. `ci.yml` calls them in parallel with its Windows jobs, so a PR or a push to `main` or `master` produces one Actions run. They can still be dispatched individually and are not called by `release.yml`. `PSAwake Required` reports their scanner outcomes without using those outcomes for its verdict; keep the scan checks out of branch rules during the advisory rollout. Dependabot is separately scheduled by GitHub, not a workflow run.
 
 ```mermaid
 flowchart TB
-    Events["Push to main or master<br/>PR to either branch, or manual dispatch"]
-    subgraph Advisory["Independent advisory checks"]
+    Events["PSAwake CI: push to main or master<br/>PR to either branch, or manual dispatch"]
+    subgraph Advisory["Reusable advisory checks"]
         Trivy[".github/workflows/trivy.yaml<br/>Filesystem scan → Actions run summary"]
         Zizmor[".github/workflows/zizmor.yml<br/>CI security audit → check annotations"]
         Pinact[".github/workflows/pinact.yml<br/>Pin and age audit → Actions log"]
@@ -313,8 +320,8 @@ flowchart TB
 | File | Behavior |
 |---|---|
 | [`trivy.yaml`](../../.github/workflows/trivy.yaml) | Scans the tracked checkout archive for likely secrets only. Publishes an aggregate count, never filenames, matched text, or the raw report. Findings do not fail the job; scanner and reporting errors do. |
-| [`zizmor.yml`](../../.github/workflows/zizmor.yml) | Audits Actions and Dependabot configuration, including online audits. Reports through GitHub Actions annotations without uploading to GitHub Advanced Security. Findings or execution errors can make the check fail. |
-| [`pinact.yml`](../../.github/workflows/pinact.yml) | Checks full commit SHA pins, version comments against upstream tags, and a 14-day minimum age. Reports in the Actions log without rewriting files, committing, or pushing. Findings or execution errors can make the check fail. |
+| [`zizmor.yml`](../../.github/workflows/zizmor.yml) | Audits Actions and Dependabot configuration, including online audits. Reports through GitHub Actions annotations without uploading to GitHub Advanced Security. Findings or execution errors are reported in CI and can fail an individually dispatched run. |
+| [`pinact.yml`](../../.github/workflows/pinact.yml) | Checks full commit SHA pins, version comments against upstream tags, and a 14-day minimum age. Reports in the Actions log without rewriting files, committing, or pushing. Findings or execution errors are reported in CI and can fail an individually dispatched run. |
 | [`dependabot.yml`](../../.github/dependabot.yml) | Proposes routine GitHub Actions version updates with a 14-day cooldown. It does not delay security updates or update the separately downloaded Trivy binary. |
 
 None of these tools is installed with PSAwake. For triage, manual runs, and reviewing update PRs, see [Release Process](../governance/release-process.md#4-advisory-checks-and-action-update-review) and [Test Strategy](../verification/test-strategy.md#6-advisory-workflow-verification).

@@ -10,7 +10,30 @@ on:
 permissions:
   contents: read
 
+# Only runs from newer revisions of the same PR replace older ones.
+concurrency:
+  group: psawake-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  trivy:
+    name: Security scan
+    uses: ./.github/workflows/trivy.yaml
+    with:
+      advisory: true
+
+  zizmor:
+    name: Workflow security audit
+    uses: ./.github/workflows/zizmor.yml
+    with:
+      advisory: true
+
+  pinact:
+    name: Action pin audit
+    uses: ./.github/workflows/pinact.yml
+    with:
+      advisory: true
+
   lint:
     name: Format Check, PSScriptAnalyzer & Manifest Check
     runs-on: windows-latest
@@ -40,7 +63,6 @@ jobs:
 
   test:
     name: Pester & Coverage (${{ matrix.name }})
-    needs: lint
     permissions:
       contents: read
       actions: read
@@ -133,7 +155,6 @@ jobs:
     name: Build Offline Installer
     outputs:
       installer_id: ${{ steps.upload_installer.outputs.artifact-id }}
-    needs: [ lint, test ]
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -228,3 +249,57 @@ jobs:
           name: ci-installer-acceptance-${{ matrix.edition }}
           path: ${{ runner.temp }}/installer-acceptance-${{ matrix.edition }}.xml
           retention-days: 14
+
+  required:
+    name: PSAwake Required
+    if: ${{ always() }}
+    needs: [lint, test, package, installer-acceptance, trivy, zizmor, pinact]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Report CI and advisory scan results
+        shell: bash
+        env:
+          RUN_CANCELLED: ${{ cancelled() }}
+          LINT: ${{ needs.lint.result }}
+          PESTER: ${{ needs.test.result }}
+          PACKAGE: ${{ needs.package.result }}
+          ACCEPTANCE: ${{ needs.installer-acceptance.result }}
+          TRIVY: ${{ needs.trivy.outputs.outcome }}
+          TRIVY_JOB: ${{ needs.trivy.result }}
+          TRIVY_FINDINGS: ${{ needs.trivy.outputs.findings }}
+          ZIZMOR: ${{ needs.zizmor.outputs.outcome }}
+          ZIZMOR_JOB: ${{ needs.zizmor.result }}
+          PINACT: ${{ needs.pinact.outputs.outcome }}
+          PINACT_JOB: ${{ needs.pinact.result }}
+        run: |
+          set -euo pipefail
+          scan_status() {
+            if [[ "$2" != success ]]; then
+              printf '%s' "${2:-not reported}"
+            else
+              printf '%s' "${1:-not reported}"
+            fi
+          }
+          findings='not reported'
+          if [[ "$TRIVY_FINDINGS" =~ ^[0-9]+$ ]]; then
+            findings="$TRIVY_FINDINGS"
+          fi
+          {
+            printf '## PSAwake CI results\n\n'
+            printf '| Lane | Policy | Result |\n| --- | --- | --- |\n'
+            printf '| Format, lint, and repository tools | CI | %s |\n' "${LINT:-not reported}"
+            printf '| Pester and coverage (both editions) | CI | %s |\n' "${PESTER:-not reported}"
+            printf '| Offline installer build and smoke | CI | %s |\n' "${PACKAGE:-not reported}"
+            printf '| Exact installer acceptance (both editions) | CI | %s |\n' "${ACCEPTANCE:-not reported}"
+            printf '| Trivy | Advisory | %s (potential findings: %s) |\n' "$(scan_status "$TRIVY" "$TRIVY_JOB")" "$findings"
+            printf '| zizmor | Advisory | %s |\n' "$(scan_status "$ZIZMOR" "$ZIZMOR_JOB")"
+            printf '| Pinact | Advisory | %s |\n' "$(scan_status "$PINACT" "$PINACT_JOB")"
+            printf '\nScan status is not a security gate. Open the scan jobs for details.\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$RUN_CANCELLED" == true || "$LINT" != success || "$PESTER" != success ||
+                "$PACKAGE" != success || "$ACCEPTANCE" != success ]]; then
+            echo 'CI was cancelled or one or more CI lanes did not succeed.' >&2
+            exit 1
+          fi

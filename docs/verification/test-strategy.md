@@ -96,9 +96,9 @@ Run the repository tool fixtures with `python -B -m unittest discover -s tests/p
 
 ## 6. Advisory Workflow Verification
 
-Trivy, zizmor, and Pinact provide repository and workflow security feedback separately from the Windows test matrix. They do not satisfy Pester, coverage, linter, or release-verification requirements. Trivy scans the checkout archive for likely secrets only; it is not a substitute for PowerShell analysis or installer testing.
+Trivy, zizmor, and Pinact provide repository and workflow security feedback in the same `PSAwake CI` run as the Windows matrix, with separate advisory verdicts. They do not satisfy Pester, coverage, linter, or release-verification requirements. Trivy scans the checkout archive for likely secrets only; it is not a substitute for PowerShell analysis or installer testing.
 
-When validating a change to these workflows, review a pull-request run and, once the workflow is present on the default branch, a manual run. Confirm that Trivy produces only an aggregate secret-finding count without matched text or filenames, zizmor surfaces any findings as annotations, and Pinact logs any pin or age findings without changing files. Keep the checks optional during rollout. See [Release Process](../governance/release-process.md#4-advisory-checks-and-action-update-review) for result locations and dependency update review.
+When validating a change to these workflows, review a pull-request run and, once the workflow is present on the default branch, a manual run. Confirm that Trivy produces only an aggregate secret-finding count without matched text or filenames, zizmor surfaces any findings as annotations, and Pinact logs any pin or age findings without changing files. Confirm `PSAwake Required` reports all three outcomes but is determined only by lint, the Pester matrix, installer build, and the acceptance matrix. A scanner step failure must be visible even when this check passes. Verify that a newer push to the same open PR cancels the obsolete run; it must not cancel another PR's run or a push-to-`main` run. Keep existing required checks and leave the new aggregate check optional during rollout. See [Release Process](../governance/release-process.md#4-advisory-checks-and-action-update-review) for result locations and dependency update review.
 
 ---
 

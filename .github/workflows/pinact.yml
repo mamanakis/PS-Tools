@@ -1,10 +1,16 @@
 name: PSAwake Action Pin Audit
 
 on:
-  push:
-    branches: [main, master]
-  pull_request:
-    branches: [main, master]
+  workflow_call:
+    inputs:
+      advisory:
+        type: boolean
+        default: false
+        description: Report scanner step failures without failing the calling CI run
+    outputs:
+      outcome:
+        description: Checkout failure or raw scanner step outcome
+        value: ${{ jobs.pinact.outputs.outcome }}
   workflow_dispatch:
 
 permissions:
@@ -16,13 +22,20 @@ jobs:
     name: pinact (advisory)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      outcome: ${{ steps.checkout.outcome == 'success' && steps.scan.outcome || steps.checkout.outcome }}
     steps:
       - name: Checkout repository
+        id: checkout
+        continue-on-error: ${{ inputs.advisory == true }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Check SHA pins, version comments, and minimum age
+        id: scan
+        if: steps.checkout.outcome == 'success'
+        continue-on-error: ${{ inputs.advisory == true }}
         uses: suzuki-shunsuke/pinact-action@b1a1f46bb10f2908950d95f626ca8cc109e2cf7d # v3.1.0
         with:
           github_token: ${{ github.token }}
