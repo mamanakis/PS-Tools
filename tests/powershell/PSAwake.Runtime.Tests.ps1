@@ -1145,6 +1145,7 @@ Describe '18. Wake lifecycle: monotonic timing, lock-aware display and process b
     }
 
     It 'Restores state before attempting the final progress update' {
+        Mock -ModuleName PSAwake Write-Progress {}
         Mock -ModuleName PSAwake Write-Progress { throw 'Progress renderer failed' } -ParameterFilter { $Completed }
         { Start-Awake -Seconds 1 -Quiet } | Should -Throw '*Progress renderer failed*'
         ($script:awakeHistory -join ',') | Should -Be '2147483649,2147483648'
