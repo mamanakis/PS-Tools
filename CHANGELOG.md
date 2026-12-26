@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.5.6] - 2026-12-26
+
 ### Fixed
 - Cap each timed sleep to the remaining deadline at millisecond granularity, including in lock-aware mode.
 - Reject ambiguous Windows payload paths in the installer manifest before compilation.
@@ -174,7 +176,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial `PSAwake` module release featuring `Start-Awake` (`awake`), `Invoke-WithAwake` (`iawake`), strongly typed C# `[Flags] uint` `ExecutionState` interop, and argument tab-completers.
 
-[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.5.5...HEAD
+[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.5.6...HEAD
+[2.5.6]: https://github.com/mamanakis/PS-Tools/compare/v2.5.5...v2.5.6
 [2.5.5]: https://github.com/mamanakis/PS-Tools/compare/v2.5.4...v2.5.5
 [2.5.4]: https://github.com/mamanakis/PS-Tools/compare/v2.5.3...v2.5.4
 [2.5.3]: https://github.com/mamanakis/PS-Tools/compare/v2.5.2...v2.5.3
