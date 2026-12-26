@@ -18,19 +18,19 @@ concurrency:
 jobs:
   trivy:
     name: Security scan
-    uses: ./.github/workflows/trivy.yaml
+    uses: $/.github/workflows/trivy.yaml
     with:
       advisory: true
 
   zizmor:
     name: Workflow security audit
-    uses: ./.github/workflows/zizmor.yml
+    uses: $/.github/workflows/zizmor.yml
     with:
       advisory: true
 
   pinact:
     name: Action pin audit
-    uses: ./.github/workflows/pinact.yml
+    uses: $/.github/workflows/pinact.yml
     with:
       advisory: true
 
