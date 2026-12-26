@@ -19,6 +19,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  security:
+    name: Security checks
+    uses: $/.github/workflows/security.yml
+    permissions:
+      contents: read
+
   build:
     name: Build release assets once
     runs-on: windows-latest
@@ -354,8 +360,11 @@ jobs:
 
   publish:
     name: Sign and publish verified assets
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [build, verify]
+    if: >-
+      github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
+      needs.build.result == 'success' && needs.verify.result == 'success' &&
+      needs.security.result == 'success' && needs.security.outputs.verified == 'true'
+    needs: [build, verify, security]
     runs-on: windows-latest
     environment: release
     permissions:

@@ -76,12 +76,12 @@ Follow [draft-pr](../draft-pr/SKILL.md) to fill out [.github/pull_request_templa
 
 By default, hand off `v*` tag creation and push to the maintainer. Only the [contributor-workflow through-tag opt-in](../contributor-workflow/SKILL.md#through-tag-opt-in) can execute these actions under an approved plan. Keep the release environment approval with the maintainer in either mode. Walk the user through the final release gates:
 
-1. **Advisory workflow review:** Confirm recent Actions runs for Trivy (`trivy.yaml`), zizmor (`zizmor.yml`), and Pinact (`pinact.yml`), plus the 14-day Dependabot cooldown status.
+1. **CI and security review:** Confirm that post-merge CI and the required security gate passed on the release SHA. Review Pinact minimum age as advisory.
 2. **Required human-interactive checks:**
    - Test `.\dist\Install-PSAwake.ps1 -Confirm` interactively in a disposable `-DocumentsRoot` on both `pwsh` and `powershell`.
    - If wake-lock, session-lock, or process-binding code changed, prompt the maintainer to run the [interactive Windows wake lifecycle check](../../../docs/verification/test-strategy.md#interactive-windows-wake-lifecycle-check).
-3. **Non-publishing GitHub Actions rehearsal:**
-   - Guide the maintainer through [rehearse-without-publishing](../../../docs/governance/release-process.md#rehearse-without-publishing) (**Actions → PSAwake Release → Run workflow** with e.g. `vX.Y.Z-rc.1`) to verify `build` and both Windows `verify` legs on the intended commit before tagging. The optional contributor helper can dispatch and inspect rehearsals; it does not authorize or create tags.
+3. **Non-publishing GitHub Actions rehearsal when required or chosen:**
+   - Guide the maintainer through [rehearse-without-publishing](../../../docs/governance/release-process.md#rehearse-without-publishing) (**Actions → PSAwake Release → Run workflow** with e.g. `vX.Y.Z-rc.1`) to verify the security gate, `build`, and both Windows `verify` legs on the intended commit before tagging. For a routine release, record the reason if the maintainer omits the rehearsal; keep the tag verification and human checks. The optional contributor helper can dispatch and inspect rehearsals; it does not authorize or create tags.
 4. **Annotated tag & post-publish verification (after PR merges to `main`):**
    ```powershell
    git checkout main
@@ -89,4 +89,4 @@ By default, hand off `v*` tag creation and push to the maintainer. Only the [con
    git tag -a vX.Y.Z -m "Release vX.Y.Z"
    git push origin vX.Y.Z
    ```
-   Remind the maintainer to approve the `release` environment deployment in GitHub Actions and verify the published release via `.\Install-PSAwakeVerified.ps1 -Tag vX.Y.Z -VerifyOnly`.
+   Remind the maintainer to verify the `release` environment reviewer and tag rules before pushing, then review and approve the deployment in GitHub Actions and verify the published release via `.\Install-PSAwakeVerified.ps1 -Tag vX.Y.Z -VerifyOnly`.

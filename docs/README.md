@@ -21,7 +21,7 @@
   - [Software Requirements Specification (SRS)](requirements/srs.md) — Functional and non-functional requirements and the error contract.
   - [Language-Agnostic Behavioral Specification](requirements/behavioral-spec.md) — Win32 FFI bitmasks, state machine algorithms, time resolution rules, and test vectors.
 - **Architecture (`docs/architecture/`)**
-  - [System & Software Architecture](architecture/system-architecture.md) — Context, runtime layering, per-thread stack sequence, DST resolution, offline packaging, CI/CD, and advisory security workflows.
+  - [System & Software Architecture](architecture/system-architecture.md) — Context, runtime layering, per-thread stack sequence, DST resolution, offline packaging, CI/CD, and shared security workflows.
   - [Detailed Design & Testability Rationale](architecture/detailed-design.md) — PowerShell file relationships, function allocation, Pester mock seams, and test suite structure.
   - [Architecture Decision Records (`adr/`)](architecture/adr/README.md) — Index of architecture decisions and rationale.
 - **Verification (`docs/verification/`)**
@@ -49,7 +49,7 @@ Use this map to distinguish installed files, contributor tooling, and generated 
 | **Source checkout wrappers** | [`PSAwake.ps1`](../PSAwake.ps1) and [`Export-AwakeAgentSkills.ps1`](../Export-AwakeAgentSkills.ps1) wrap module functions; neither is an installed module file. |
 | **Build and contributor configuration** | [`Invoke-Build.ps1`](../Invoke-Build.ps1) runs the gates. [`PSAwake.BuildSettings.psd1`](../PSAwake.BuildSettings.psd1) defines pinned tool versions, quality targets, contributor test targets, coverage targets, and the default coverage floor. [`PSScriptAnalyzerSettings.psd1`](../PSScriptAnalyzerSettings.psd1) defines analyzer and formatter rules. [Repository Tools](governance/repository-tools.md) covers helper scripts, Python tooling, and the optional Git hook. |
 | **Tests** | [`tests/powershell/`](../tests/powershell/) contains the runtime, status, and tooling suites selected explicitly by the normal build; [`tests/acceptance/PSAwake.Installer.Tests.ps1`](../tests/acceptance/PSAwake.Installer.Tests.ps1) runs separately against the exact installer; [`tests/python/test_psawake_tools.py`](../tests/python/test_psawake_tools.py) exercises contributor tools. |
-| **Automation** | The [workflow map](architecture/system-architecture.md#6-local-build--cicd-pipeline-architecture) distinguishes CI, release, and advisory jobs. |
+| **Automation** | The [workflow map](architecture/system-architecture.md#6-local-build--cicd-pipeline-architecture) distinguishes CI, release, and shared security jobs. |
 | **Installer and release assets** | [`Build-PSAwakeInstaller.ps1`](../Build-PSAwakeInstaller.ps1) generates `dist/Install-PSAwake.ps1`; [`Install-PSAwakeVerified.ps1`](../Install-PSAwakeVerified.ps1) verifies and runs the stable release download. [`PACKAGE-README.md`](../PACKAGE-README.md) supplies the release ZIP readme; [`CHANGELOG.md`](../CHANGELOG.md) supplies release notes. See [Release Process](governance/release-process.md) for the archive and signed checksum manifest. |
 | **Agent guidance** | [`AGENTS.md`](../AGENTS.md) and [`.agents/skills/`](../.agents/skills/) guide repository work. `Export-AwakeAgentSkills` uses embedded templates in [`PSAwake.psm1`](../PSAwake.psm1); the export is not a copy of the repository's full skill set. |
 

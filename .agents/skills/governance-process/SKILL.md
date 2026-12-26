@@ -41,7 +41,7 @@ Pinned tool versions and coverage targets live in `PSAwake.BuildSettings.psd1` (
 - **Cutting a release:** Use [cut-release](../cut-release/SKILL.md) for interactive SemVer triage, version/changelog/`SECURITY.md` boilerplate updates, commit message generation, PR template population, and rehearsal/tag handoff:
   1. Update `ModuleVersion` and `PrivateData.PSData.ReleaseNotes` in `PSAwake.psd1`.
   2. Move `## [Unreleased]` items in `CHANGELOG.md` under `## [X.Y.Z] - YYYY-MM-DD` (stable tag builds reject `TBD` or empty sections) and update bottom comparison links.
-  3. Run the [docs-coherency](../docs-coherency/SKILL.md) pass (including `Get-Help` rendering checks) and review advisory Actions results (Trivy, zizmor, Pinact; 14-day Dependabot cooldown).
+  3. Run the [docs-coherency](../docs-coherency/SKILL.md) pass (including `Get-Help` rendering checks) and review the required security gate and the advisory Pinact age and Dependabot cooldown results.
 
 For a routine commit message, use [draft-commit](../draft-commit/SKILL.md); keep AI drafting separate from publication.
 

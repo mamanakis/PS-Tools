@@ -2,40 +2,38 @@ name: PSAwake Action Pin Audit
 
 on:
   workflow_call:
-    inputs:
-      advisory:
-        type: boolean
-        default: false
-        description: Report scanner step failures without failing the calling CI run
     outputs:
       outcome:
         description: Checkout failure or raw scanner step outcome
         value: ${{ jobs.pinact.outputs.outcome }}
+      age_outcome:
+        description: Raw outcome of the advisory minimum-age scan
+        value: ${{ jobs.pinact.outputs.age_outcome }}
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Advisory: do not add this job to required status checks during rollout.
 jobs:
   pinact:
-    name: pinact (advisory)
+    name: pinact
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 12
     outputs:
       outcome: ${{ steps.checkout.outcome == 'success' && steps.scan.outcome || steps.checkout.outcome }}
+      age_outcome: ${{ steps.age.outcome }}
     steps:
       - name: Checkout repository
         id: checkout
-        continue-on-error: ${{ inputs.advisory == true }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Check SHA pins, version comments, and minimum age
+      - name: Verify SHA pins and version comments
         id: scan
+        timeout-minutes: 5
         if: steps.checkout.outcome == 'success'
-        continue-on-error: ${{ inputs.advisory == true }}
         uses: suzuki-shunsuke/pinact-action@b1a1f46bb10f2908950d95f626ca8cc109e2cf7d # v3.1.0
         with:
           github_token: ${{ github.token }}
@@ -43,5 +41,19 @@ jobs:
           skip_push: 'true'
           update: 'false'
           verify: 'true'
+          verify_min_age: 'false'
+
+      - name: Report the 14-day action minimum age (advisory)
+        id: age
+        timeout-minutes: 2
+        if: steps.scan.outcome == 'success'
+        continue-on-error: true
+        uses: suzuki-shunsuke/pinact-action@b1a1f46bb10f2908950d95f626ca8cc109e2cf7d # v3.1.0
+        with:
+          github_token: ${{ github.token }}
+          fix: 'false'
+          skip_push: 'true'
+          update: 'false'
+          verify: 'false'
           verify_min_age: 'true'
           min_age: '14'

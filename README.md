@@ -120,7 +120,7 @@ Get-Help Start-Awake -Full
 
 ## Documentation Index
 
-Full systems engineering, architecture, verification, operations, and governance documentation lives under [`docs/`](docs/README.md). Start with the [PowerShell file map](docs/architecture/detailed-design.md#powershell-file-relationships), the [repository file map](docs/README.md#documentation-and-repository-support-files), or the [CI/CD and advisory security overview](docs/architecture/system-architecture.md#6-local-build--cicd-pipeline-architecture).
+Full systems engineering, architecture, verification, operations, and governance documentation lives under [`docs/`](docs/README.md). Start with the [PowerShell file map](docs/architecture/detailed-design.md#powershell-file-relationships), the [repository file map](docs/README.md#documentation-and-repository-support-files), or the [CI/CD and security gate overview](docs/architecture/system-architecture.md#6-local-build--cicd-pipeline-architecture).
 
 ---
 

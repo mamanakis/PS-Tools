@@ -49,6 +49,6 @@ Mark `[x]` **only** for gates and PowerShell editions actually executed and veri
 ## Guardrails
 
 - **Never fabricate validation:** Do not claim `5.1` or `7+` testing, coverage numbers, interactive Windows wake-lifecycle checks, or `Invoke-Build.ps1` passes that were not run; state which edition(s) and flags were actually executed.
-- **Align with `CHANGELOG.md` and advisory checks:** User-visible changes in `## Summary` must match `## [Unreleased]` in `CHANGELOG.md`. When GitHub Actions or packaging files change, note any relevant Trivy, zizmor, or Pinact checks (`CONTRIBUTING.md`).
+- **Align with `CHANGELOG.md` and security checks:** User-visible changes in `## Summary` must match `## [Unreleased]` in `CHANGELOG.md`. When GitHub Actions or packaging files change, note any relevant Trivy, zizmor, or Pinact checks (`CONTRIBUTING.md`).
 
 Return reviewed draft text only. The optional [contributor helper](../../../docs/governance/contributor-workflow.md) takes just the title and summary; it leaves checklist items unchecked and requires an explicit issue number and relationship. Do not create or update a PR as part of drafting.

@@ -94,11 +94,11 @@ Run the repository tool fixtures with `python -B -m unittest discover -s tests/p
 
 ---
 
-## 6. Advisory Workflow Verification
+## 6. Security Workflow Verification
 
-Trivy, zizmor, and Pinact provide repository and workflow security feedback in the same `PSAwake CI` run as the Windows matrix, with separate advisory verdicts. They do not satisfy Pester, coverage, linter, or release-verification requirements. Trivy scans the checkout archive for likely secrets only; it is not a substitute for PowerShell analysis or installer testing.
+Trivy, zizmor, and Pinact run alongside the Windows matrix. The aggregate check fails on required scan failures, skipped/cancelled results, and missing evidence. Pinact age is advisory. Trivy reports only an aggregate secret-finding count; it is not a substitute for PowerShell analysis or installer testing.
 
-When validating a change to these workflows, review a pull-request run and, once the workflow is present on the default branch, a manual run. Confirm that Trivy produces only an aggregate secret-finding count without matched text or filenames, zizmor surfaces any findings as annotations, and Pinact logs any pin or age findings without changing files. Confirm `PSAwake Required` reports all three outcomes but is determined only by lint, the Pester matrix, installer build, and the acceptance matrix. A scanner step failure must be visible even when this check passes. Verify that a newer push to the same open PR cancels the obsolete run; it must not cancel another PR's run or a push-to-`main` run. Keep existing required checks and leave the new aggregate check optional during rollout. See [Release Process](../governance/release-process.md#4-advisory-checks-and-action-update-review) for result locations and dependency update review.
+Verify a clean PR and run a no-publish rehearsal. Check that both use the same revision for security and Windows verification. Use [offline report and gate fixtures](../../tests/python/test_psawake_security.py) for malformed reports, nonzero findings, missing/skipped jobs, and minimum-age failures; no real credential is needed. On an isolated test branch verify that a controlled gate failure turns `PSAwake Required` red and that Windows results still report. If a merge queue is enabled verify `merge_group` also reports the check. Follow the [branch rule rollout](../governance/release-process.md#4-security-gates-and-action-update-review) before replacing existing requirements.
 
 ---
 
