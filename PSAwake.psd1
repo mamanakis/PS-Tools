@@ -3,7 +3,7 @@
     RootModule           = 'PSAwake.psm1'
 
     # Version number of this module
-    ModuleVersion        = '2.5.4'
+    ModuleVersion        = '2.5.5'
 
     # Supported PSEditions (Windows PowerShell 5.1 Desktop & PowerShell 7+ Core)
     CompatiblePSEditions = @('Desktop', 'Core')
@@ -82,7 +82,7 @@
             )
             LicenseUri   = 'https://github.com/mamanakis/PS-Tools/blob/main/LICENSE'
             ProjectUri   = 'https://github.com/mamanakis/PS-Tools'
-            ReleaseNotes = 'v2.5.4: Fix deadline resolution, wrapped workload arguments, wake-state recovery, and installer/CI checks'
+            ReleaseNotes = 'v2.5.5: Fix deadline parsing, uninstall profile cleanup, 5.1 installer non-ASCII payloads, and workflow checks.'
         }
     }
 }
