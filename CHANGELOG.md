@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+- A small documentation change to test the test reuse on ci.
+
 ## [2.5.6] - 2026-12-26
 
 ### Fixed
