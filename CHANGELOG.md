@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.5.3] - 2026-12-25
+
 ### Fixed
 - Checkout wrappers no longer force-reload PSAwake while a wake request is active.
 - Time-only `-Until` rolls past an elapsed spring-forward gap. A gap on the selected date still produces `InvalidDstUntilTime`.
@@ -132,7 +134,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial `PSAwake` module release featuring `Start-Awake` (`awake`), `Invoke-WithAwake` (`iawake`), strongly typed C# `[Flags] uint` `ExecutionState` interop, and argument tab-completers.
 
-[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.5.2...HEAD
+[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.5.3...HEAD
+[2.5.3]: https://github.com/mamanakis/PS-Tools/compare/v2.5.2...v2.5.3
 [2.5.2]: https://github.com/mamanakis/PS-Tools/compare/v2.5.1...v2.5.2
 [2.5.1]: https://github.com/mamanakis/PS-Tools/compare/v2.5.0...v2.5.1
 [2.5.0]: https://github.com/mamanakis/PS-Tools/compare/v2.4.0...v2.5.0
