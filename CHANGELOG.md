@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Cap each timed sleep to the remaining deadline at millisecond granularity, including in lock-aware mode.
+- Reject ambiguous Windows payload paths in the installer manifest before compilation.
 - Stage the release ZIP from the offline installer's verified runtime payload, preserving UTF-8 BOM and CRLF for Windows PowerShell 5.1. Compare the runtime bytes in both release verification legs.
 - Preserve UTF-8 BOMs and line endings when applying workflow context-name fixes.
 - Defer uninstall for an edition whose loaded module still owns a wake request on the calling thread or cannot be checked.
@@ -19,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Align `Get-AwakeStatus` output metadata with its documented typed object and boolean return forms.
 
 ### Changed
+- Retain fresh release verification NUnit and JaCoCo reports by PowerShell edition and workflow attempt.
 - Use the same exact-installer acceptance runner in CI, release verification, and local testing.
 
 ### Documentation

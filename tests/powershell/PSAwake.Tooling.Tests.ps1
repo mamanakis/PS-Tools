@@ -121,6 +121,28 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
             Test-Path -LiteralPath $script:fixtureInstaller | Should -BeFalse
         }
 
+        # PKG-01: FR-09.1
+        It 'PKG-01 Rejects an ambiguous Windows payload entry (<Entry>) before compiling' -TestCases @(
+            @{ Entry = 'PSAwake.psm1'; ErrorPattern = '*FileList*duplicate*' }
+            @{ Entry = 'PSAWAKE.PSM1'; ErrorPattern = '*FileList*duplicate*' }
+            @{ Entry = 'PSAWAKE.PSM1/extra.txt'; ErrorPattern = '*FileList*overlapping*' }
+            @{ Entry = 'en-US./about_PSAwake.help.txt'; ErrorPattern = '*Invalid*FileList*' }
+            @{ Entry = 'PSAwake.psm1.'; ErrorPattern = '*Invalid*FileList*' }
+            @{ Entry = 'en-US/aux.txt'; ErrorPattern = '*Invalid*FileList*' }
+        ) {
+            param($Entry, $ErrorPattern)
+            $manifest = Join-Path -Path $script:fixtureSource -ChildPath 'PSAwake.psd1'
+            $raw = [System.IO.File]::ReadAllText($manifest)
+            $opening = [regex]::Match($raw, '(?m)^[ \t]*FileList[ \t]*=[ \t]*@\(')
+            $opening.Success | Should -BeTrue
+            $updated = $raw.Insert($opening.Index + $opening.Length, "`r`n        '$Entry'")
+            [System.IO.File]::WriteAllText($manifest, $updated, [System.Text.UTF8Encoding]::new($false))
+
+            { & $script:buildScriptPath -SourcePath $script:fixtureSource -OutputPath $script:fixtureInstaller } |
+                Should -Throw $ErrorPattern
+            Test-Path -LiteralPath $script:fixtureInstaller | Should -BeFalse
+        }
+
         It 'Round-trips non-ASCII help and typographic apostrophes from the saved installer' -Skip:($env:OS -ne 'Windows_NT') {
             $relativeHelp = 'en-US/about_PSAwake.help.txt'
             $helpPath = Join-Path -Path $script:fixtureSource -ChildPath $relativeHelp

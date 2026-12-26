@@ -81,10 +81,27 @@ foreach ($reference in $manifestReferences) {
         throw "The payload inventory (FileList) is missing '$reference'."
     }
 }
+# FileList describes Windows destinations, even when the builder runs elsewhere.
+$payloadPaths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 foreach ($file in $requiredFiles) {
-    if ($file -cnotmatch '\A[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*\z') {
-        throw "Invalid relative runtime payload path: '$file'."
+    if ($file -isnot [string] -or $file -cnotmatch '\A[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*\z' -or
+        $file -match '\.(?:/|\z)' -or $file -match '(?:\A|/)(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?=\.|/|\z)') {
+        throw "Invalid relative runtime payload path in FileList: '$file'."
     }
+    if (-not $payloadPaths.Add($file)) {
+        throw "FileList contains a duplicate runtime payload path (Windows case-insensitive): '$file'."
+    }
+}
+foreach ($file in $requiredFiles) {
+    $ancestor = $file
+    while ($ancestor.Contains('/')) {
+        $ancestor = $ancestor.Substring(0, $ancestor.LastIndexOf('/'))
+        if ($payloadPaths.Contains($ancestor)) {
+            throw "FileList contains overlapping file and directory paths: '$ancestor' and '$file'."
+        }
+    }
+}
+foreach ($file in $requiredFiles) {
     $full = Join-Path -Path $SourcePath -ChildPath $file
     if (-not (Test-Path -LiteralPath $full -PathType Leaf)) {
         throw "Required source file missing: '$full'"

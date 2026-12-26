@@ -61,7 +61,7 @@ Pushing a `v*` tag triggers `.github/workflows/release.yml`. The workflow builds
 - Creates `SHA256SUMS.txt` and release notes from the matching changelog section, source commit, workflow run link, and package hashes. Uploads them with the two packages as one artifact retained for 30 days and exposes the artifact ID and checksum-manifest hash as build outputs.
 
 ### Stage 2: `verify` (`contents: read`)
-- Runs shared format, manifest and analyzer gates on Core, and the shared pinned Pester and coverage gate on **PowerShell 7** and **Windows PowerShell 5.1**. `PSAwake.BuildSettings.psd1` defines the versions and threshold.
+- Runs shared format, manifest and analyzer gates on Core, and the shared pinned Pester and coverage gate on **PowerShell 7** and **Windows PowerShell 5.1**. `PSAwake.BuildSettings.psd1` defines the versions and threshold. Each leg retains its fresh NUnit and JaCoCo reports for 30 days in `release-pester-<edition>-attempt-<n>`; a passing verification leg requires both reports.
 - Both legs download by the same build artifact ID and fail if the manifest hash or either package hash differs. They preview and stage the installer in a temporary Documents folder, compare SHA-256 for each manifest-listed file with the extracted ZIP, then import both copies. They verify version, help-file presence, and both the full `Get-AwakeStatus` object and the `-Quiet` Boolean. The job summary reports the engine and the tested hashes. A separate runner process checks same-version replacement, side-by-side version preservation, relative Documents paths, successful rollback after an injected activation failure, retained backup files and diagnostics after an injected rollback failure, and profile preservation through uninstall. A native test verifies real Win32 acquisition and prior-state restoration. The acceptance summary records the Windows build and PowerShell version and labels injected decisions versus native checks. Each edition retains a separate NUnit acceptance report. Test `-Confirm` interactively on each engine in a disposable Documents root before release; the approval fixtures do not exercise the console prompt UI.
 
 To run the [shared acceptance runner](../../tools/Test-PSAwakeInstallerAcceptance.ps1) locally in either Windows edition, see [Repository Tools](repository-tools.md#run-installer-acceptance-locally).
@@ -94,6 +94,8 @@ For the rehearsal and again for the tag-triggered release, review and record:
   for failed or skipped steps; a missing success summary is not a pass.
   Reused CI Pester evidence links to the original fresh job and cannot satisfy
   either release verification leg. Release verification always runs fresh.
+  Match the report artifact names to each verification job's workflow attempt;
+  re-running selected jobs can leave valid evidence from different attempts.
 - **Manual results and outstanding checks:** In the release-prep PR or review
   note linked to the run, record what was tested, edition/version and Windows
   build, source SHA or asset hash, and pass/fail/not-run with reason. Record

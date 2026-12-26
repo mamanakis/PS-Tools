@@ -1139,14 +1139,15 @@ function Start-Awake {
         $refreshLock = $false
         while ($true) {
             if ($null -ne $processHandle -and (Test-AwakeProcessExited -Handle $processHandle)) { break }
-            $waitSeconds = 60
+            $waitMilliseconds = if ($AllowDisplayOffWhileLocked -or $null -ne $processHandle) { 1000 }
+            elseif ($isTimed) { 5000 }
+            else { 60000 }
             if ($isTimed) {
-                $remainingSpan = if ($null -ne $frame.DeadlineSeconds) {
-                    [timespan]::FromSeconds($frame.DeadlineSeconds - (Get-AwakeMonotonicTime))
+                $remainingSeconds = if ($null -ne $frame.DeadlineSeconds) {
+                    $frame.DeadlineSeconds - (Get-AwakeMonotonicTime)
                 }
-                else { $endTime.UtcDateTime - (Get-AwakeNow).UtcDateTime }
-                if ($remainingSpan -le [timespan]::Zero) { break }
-                $waitSeconds = [math]::Min(5, [math]::Ceiling($remainingSpan.TotalSeconds))
+                else { ($endTime.UtcDateTime - (Get-AwakeNow).UtcDateTime).TotalSeconds }
+                if ($remainingSeconds -le 0) { break }
             }
 
             if ($AllowDisplayOffWhileLocked -and $refreshLock) {
@@ -1165,15 +1166,23 @@ function Start-Awake {
                 }
             }
             $refreshLock = $true
-            if ($AllowDisplayOffWhileLocked -or $null -ne $processHandle) { $waitSeconds = 1 }
 
             if ($isTimed -and -not $NoProgress) {
-                $elapsed = $totalSeconds - $remainingSpan.TotalSeconds
+                $elapsed = $totalSeconds - $remainingSeconds
                 $percent = [math]::Min(100, [math]::Max(0, [int](($elapsed / $totalSeconds) * 100)))
-                $fmtRem = Format-AwakeDuration -Duration $remainingSpan
+                $fmtRem = Format-AwakeDuration -Duration ([timespan]::FromSeconds($remainingSeconds))
                 Write-Progress -Activity 'Awake' -Status "$fmtRem remaining [$($frame.Mode)]" -PercentComplete $percent
             }
-            Start-Sleep -Seconds $waitSeconds
+            if ($isTimed) {
+                # Query/formatting time consumes the wait budget too. Round only to milliseconds.
+                $millisecondsLeft = if ($null -ne $frame.DeadlineSeconds) {
+                    ($frame.DeadlineSeconds - (Get-AwakeMonotonicTime)) * 1000
+                }
+                else { ($endTime.UtcDateTime - (Get-AwakeNow).UtcDateTime).TotalMilliseconds }
+                if ($millisecondsLeft -le 0) { break }
+                $waitMilliseconds = [int][math]::Min($waitMilliseconds, [math]::Ceiling($millisecondsLeft))
+            }
+            Start-Sleep -Milliseconds $waitMilliseconds
         }
         $waitCompleted = $true
     }

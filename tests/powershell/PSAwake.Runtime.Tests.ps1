@@ -1282,6 +1282,35 @@ Describe '18. Wake lifecycle: monotonic timing, lock-aware display and process b
         Should -Invoke -ModuleName PSAwake Get-AwakeSessionLockState -Times 2 -Exactly -Scope It
     }
 
+    # TIM-07: FR-02.4, FR-06.7
+    It 'TIM-07 Caps a fractional -Until sleep with lock-aware display <LockAware>' -TestCases @(
+        @{ LockAware = $false }
+        @{ LockAware = $true }
+    ) {
+        param($LockAware)
+        Mock -ModuleName PSAwake Get-AwakeSessionLockState { return 1 }
+        Mock -ModuleName PSAwake Start-Sleep { $script:awakeClock = $script:awakeClock.AddSeconds(1) }
+
+        Start-Awake -Until '2026-12-21T12:00:00.250Z' -DisplayOn -AllowDisplayOffWhileLocked:$LockAware -Quiet -NoProgress
+
+        Should -Invoke -ModuleName PSAwake Start-Sleep -Times 1 -Exactly -Scope It
+        Should -Invoke -ModuleName PSAwake Start-Sleep -Times 1 -Exactly -Scope It -ParameterFilter { $Milliseconds -eq 250 }
+        ($script:awakeHistory -join ',') | Should -Be '2147483651,2147483648'
+    }
+
+    # TIM-08: FR-02.4
+    It 'TIM-08 Does not sleep when progress rendering consumes the rest of a fixed duration' {
+        Mock -ModuleName PSAwake Write-Progress {
+            if (-not $Completed) { $script:awakeElapsed = 1 }
+        }
+
+        Start-Awake -Seconds 1 -Quiet
+
+        Should -Invoke -ModuleName PSAwake Start-Sleep -Times 0 -Exactly -Scope It
+        Should -Invoke -ModuleName PSAwake Write-Progress -Times 1 -Exactly -Scope It -ParameterFilter { $Completed }
+        ($script:awakeHistory -join ',') | Should -Be '2147483649,2147483648'
+    }
+
     It 'Restores the original flags when Windows rejects a lock-triggered display change' {
         Mock -ModuleName PSAwake Get-AwakeSessionLockState { return [int]($script:awakeElapsed -eq 0) }
         Mock -ModuleName PSAwake Invoke-Win32SetExecutionState {

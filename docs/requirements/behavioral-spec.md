@@ -141,7 +141,7 @@ On module unload or graceful thread teardown, inspect **only the executing threa
 **Execution Rules:**
 - If neither `until` nor `process_id` is specified and duration components are all zero, run until canceled (`Ctrl+C`).
 - Acquire the Win32 execution state before waiting. In lock-aware mode query at startup and during the wait. Unknown state at startup defaults to the normal display request; later unknown results retain the last known state. Write the execution state on the owner thread only if the effective mask changes. Do not reapply after completion.
-- For a fixed duration, measure elapsed time from acquisition with a monotonic clock and report a projected wall-clock `target_end_time`. Use the monotonic deadline for remaining status and progress. For `until`, compare wall-clock UTC directly with the resolved instant.
+- For a fixed duration, measure elapsed time from acquisition with a monotonic clock and report a projected wall-clock `target_end_time`. Use the monotonic deadline for remaining status and progress. For `until`, compare wall-clock UTC directly with the resolved instant. Before sleeping, re-sample the applicable clock and request no more than the earlier of the next poll and the remaining time rounded up to a millisecond. Do not sleep if the deadline has already passed.
 - Call `exit_awake_state(frame)` in a `finally` / `defer` / `Drop` block, before progress teardown.
 
 ### 3.2 Scoped Workload Execution (`Invoke-WithAwake` / `exec`)
