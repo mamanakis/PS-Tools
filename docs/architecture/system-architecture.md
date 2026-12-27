@@ -13,7 +13,7 @@ flowchart LR
         ETS["ETS, Formatting & Help\nPSAwake.Types.ps1xml\nPSAwake.Format.ps1xml\nen-US/about_PSAwake.help.txt"]
         Core["State & Time Engine\nAwakeStacks | Resolve-AwakeUntil | Format-AwakeDuration"]
         Seams["Interop Mock Seams\nInitialize-AwakeInterop\nInvoke-Win32SetExecutionState\nInvoke-Win32GetSystemExecutionState"]
-        Cs["Inline C# P/Invoke\nAwakeInteropV2.PowerManagement"]
+        Cs["Inline C# P/Invoke\nAwakeInteropV3.PowerManagement"]
     end
     subgraph OS["Windows OS"]
         K32["kernel32.dll\nSetThreadExecutionState\nOpenProcess / WaitForSingleObject"]

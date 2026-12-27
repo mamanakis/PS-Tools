@@ -49,7 +49,7 @@ publish.
 
 ## 3. Mock Seam & Isolation Architecture
 
-Because Pester cannot mock static .NET methods (`[AwakeInteropV2.PowerManagement]::SetThreadExecutionState` or `[datetimeoffset]::Now`), `PSAwake.psm1` exposes thin private PowerShell functions specifically for Pester interception (detailed in [Detailed Design](../architecture/detailed-design.md)):
+Because Pester cannot mock static .NET methods (`[AwakeInteropV3.PowerManagement]::SetThreadExecutionState` or `[datetimeoffset]::Now`), `PSAwake.psm1` exposes thin private PowerShell functions specifically for Pester interception (detailed in [Detailed Design](../architecture/detailed-design.md)):
 
 | Mock Seam / Injection Point | Verified Behaviors |
 |---|---|

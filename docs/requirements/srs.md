@@ -23,7 +23,7 @@ This specification defines the functional, non-functional, interface, packaging,
 - **FR-01.2:** The module MUST NOT use synthetic input mechanisms (`SendKeys`, mouse jigglers, or UI automation).
 - **FR-01.3:** The module MUST use `powrprof.dll!CallNtPowerInformation` (`InformationLevel = 16 / SystemExecutionState`) to query OS-wide execution state without requiring Administrator elevation.
 - **FR-01.4:** On non-Windows operating systems (`$env:OS -ne 'Windows_NT'`), native interop initialization MUST throw a terminating `PlatformNotSupportedException` with `FullyQualifiedErrorId = 'PlatformNotSupported'`.
-- **FR-01.5:** Native C# interop types (`AwakeInteropV2.PowerManagement`) MUST be loaded lazily via `Add-Type` only when an actual power state operation or status query executes—never during `-WhatIf` dry runs.
+- **FR-01.5:** Native C# interop types (`AwakeInteropV3.PowerManagement`) MUST be loaded lazily via `Add-Type` only when an actual power state operation or status query executes—never during `-WhatIf` dry runs.
 
 ### FR-02: Timed & Indefinite Keep-Alive (`Start-Awake` / Alias `awake`)
 - **FR-02.1:** `Start-Awake` MUST support three parameter sets:
