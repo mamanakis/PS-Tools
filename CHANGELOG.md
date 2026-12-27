@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.5.7] - 2026-12-26
+
+### Security
+- Require Trivy, zizmor, and Pinact SHA/version integrity checks in CI (`PSAwake Required`) and release verification via a shared security workflow, keeping the 14-day Pinact minimum-age check advisory.
+
+### Fixed
+- Clear inherited `PSModulePath` when fingerprinting Windows PowerShell 5.1 CI Pester evidence from Python so Desktop rebuilds its default module path instead of inheriting PowerShell 7 module paths.
+
+### Documentation
+- Clarify the FR-11.1 CI job/gate layout and document the per-edition Pester evidence reuse decision flow.
+
 ## [2.5.6] - 2026-12-26
 
 ### Fixed
@@ -176,7 +187,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial `PSAwake` module release featuring `Start-Awake` (`awake`), `Invoke-WithAwake` (`iawake`), strongly typed C# `[Flags] uint` `ExecutionState` interop, and argument tab-completers.
 
-[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.5.6...HEAD
+[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.5.7...HEAD
+[2.5.7]: https://github.com/mamanakis/PS-Tools/compare/v2.5.6...v2.5.7
 [2.5.6]: https://github.com/mamanakis/PS-Tools/compare/v2.5.5...v2.5.6
 [2.5.5]: https://github.com/mamanakis/PS-Tools/compare/v2.5.4...v2.5.5
 [2.5.4]: https://github.com/mamanakis/PS-Tools/compare/v2.5.3...v2.5.4
