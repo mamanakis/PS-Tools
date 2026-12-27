@@ -79,7 +79,7 @@ Substitute a real candidate version matching the committed manifest and changelo
 
 ## Pester evidence reuse on pushes to main
 
-PSAwake CI runs on PRs, pushes to `main`/`master`, merge queue check requests, and manual dispatch. The GitHub Actions workflow uses Python's standard library and GitHub's API for evidence and does not depend on the contributor helper or `gh`. The Pester matrix still reports both existing check names. Lint, Markdown links, installer build/smoke, and release verification always execute as before. PR, merge queue, and manually dispatched CI runs always run Pester fresh, as do pushes to `master`.
+PSAwake CI runs on PRs, pushes to `main`/`master`, merge queue check requests, and manual dispatch. The evidence steps use Python, GitHub's API, and runner-provided `gh`; they do not use the contributor helper. The Pester matrix still reports both existing check names. Lint, Markdown links, installer build/smoke, and release verification always execute as before. PR, merge queue, and manually dispatched CI runs always run Pester fresh, as do pushes to `master`.
 
 A fresh test run uploads its normal NUnit and JaCoCo reports and a separate small JSON receipt (14-day retention). `git rev-parse 'HEAD^{tree}'` after checkout identifies the tracked snapshot. An exact evidence key also includes each leg's Windows image/build/architecture, PowerShell and pinned Pester versions, and coverage floor. The tree covers committed test scripts, tooling, settings, and the workflow. Changes to these inputs, a missing receipt, bad digest, ambiguous provenance, a skipped/failed test, or an API error cause a retest. Reuse does not create a new fresh receipt. An accepted receipt gets a link to the original Pester job and coverage in the `main` run summary.
 
@@ -91,7 +91,7 @@ PSAwake CI makes this decision separately for `pwsh7` and `winps51`.
 flowchart TD
     Trigger{"Push to main?"}
     Lookup["Look up the exact tree and toolchain key"]
-    Verified{"Trusted PR receipt verified?"}
+    Verified{"Signed recorder proof verified?"}
     OptIn{"PSAWAKE_CI_REUSE is true?"}
     Report["Would reuse<br/>Link the original fresh job"]
     Reuse["Link the original job<br/>Skip Pester for this edition only"]
@@ -107,15 +107,39 @@ flowchart TD
     OptIn -->|Yes| Reuse
 ```
 
-A matching key locates candidates; it does not establish PR provenance. A source
-run with an empty `pull_requests` list cannot supply a reusable receipt. During
-report-only validation, record the source run ID, attempt, and `pull_requests`
-field while the PR is open. Check the same run again when the merge push starts.
+A matching key only locates receipts. The separate **PSAwake Pester Evidence**
+workflow runs after successful PR CI. It checks out its own revision of `main`,
+not PR code. While the same-repository PR is open, it checks the exact run
+attempt and both fresh jobs, then attests each original receipt ZIP (not the
+extracted JSON) with the PR, base, tested tree, and receipt details.
+
+On a push to `main`, the verifier checks the recorder workflow and its revision
+against the push's previous `main` tip (`before`). It checks that the signed
+open PR base was that tip, the PR merged to the actual push commit, and the
+original receipt still matches the run, job, ZIP digest, tree, and toolchain.
+It does not require `pull_requests` to survive on the source run and does not
+need a manually maintained recorder revision variable. If `main` moved, the
+recorder did not finish before merge, or the original tested commit or receipt
+is gone, the job runs Pester fresh. There is no unsigned fallback.
 
 ### Maintainer rollout
 
-1. In GitHub **Settings → Secrets and variables → Actions → Variables**, set `PSAWAKE_CI_TRUSTED_ACTORS` to the GitHub login(s) of maintainers who control the source branches (comma or space separated). Do not add bots or general contributors. Without this variable, all Pester jobs run fresh. Receipts are accepted only from same-repository, successful `pull_request` runs to `main` by allowlisted original and triggering actors; only grant access to branches trusted maintainers control. Do not enable reuse if those branches or accounts are not a suitable trust boundary.
-2. Leave `PSAWAKE_CI_REUSE` unset or `false`. After this workflow is on `main`, merge a test PR and inspect both Windows summaries for `Would reuse` and their original job links. Try an exact-tree merge and an intentionally changed tree or expired/missing receipt. Both should still execute Pester in report-only mode.
-3. Set `PSAWAKE_CI_REUSE` to `true` only after confirming the evidence and checking live branch protection names. An exact match reuses only the corresponding Pester leg on the post-merge run. Unset the variable to disable reuse immediately for subsequent runs. Use manual dispatch for a fresh comparison.
+1. In **Settings → Secrets and variables → Actions → Variables**, leave
+   `PSAWAKE_CI_REUSE` unset or `false`. Set `PSAWAKE_CI_TRUSTED_ACTORS` to the
+   login(s) of maintainers who control the source branches (comma or space
+   separated). Both the original and triggering actors must be listed. Without
+   eligible actors or GitHub artifact attestations, CI runs Pester fresh.
+2. Once the recorder is on `main`, run a normal same-repository PR and let the
+   recorder finish before squash-merging it. On the actual `main` push, check
+   both editions for `Would reuse (recorder attestation)`, links to the original
+   jobs, and fresh Pester passes. Also check a different-tree `main` push with
+   no proof: both editions should run fresh. The recorder is not a required
+   merge check; merging early is fine if you do not need reuse on that push.
+3. Once those checks pass, set `PSAWAKE_CI_REUSE` to `true` when ready. Confirm
+   the first hit skips only the corresponding Pester step(s), links to the
+   original job(s), and still passes `PSAwake Required`. On a miss, confirm
+   Pester runs as normal. Unset the variable or set it to `false` to return to
+   report-only behavior on subsequent runs.
 
-A source run's synthetic merge commit can become unavailable after the PR closes; that is a cache miss, not a failure. Evidence reuse is not a release control and is not a claim that a Windows configuration outside the recorded runner image was tested.
+CI attestations are only for avoiding duplicate Pester work. Release Pester,
+exact-asset verification, and Cosign release signing are unchanged.

@@ -3,7 +3,7 @@
     RootModule           = 'PSAwake.psm1'
 
     # Version number of this module
-    ModuleVersion        = '2.5.7'
+    ModuleVersion        = '2.5.8'
 
     # Supported PSEditions (Windows PowerShell 5.1 Desktop & PowerShell 7+ Core)
     CompatiblePSEditions = @('Desktop', 'Core')
@@ -82,7 +82,7 @@
             )
             LicenseUri   = 'https://github.com/mamanakis/PS-Tools/blob/main/LICENSE'
             ProjectUri   = 'https://github.com/mamanakis/PS-Tools'
-            ReleaseNotes = 'v2.5.7: Require Trivy, zizmor, and Pinact CI/release security gates, isolate Windows PowerShell 5.1 PSModulePath in Python tooling, and clarify CI/Pester-reuse docs.' 
+            ReleaseNotes = 'v2.5.8: Add signed Pester receipts for opt-in reuse on main when the PR passed on the same Git tree and toolchain. Run Pester fresh when no matching receipt can be verified.'
         }
     }
 }
