@@ -57,6 +57,34 @@ class EvidenceTests(unittest.TestCase):
                             run_id=9, run_attempt=2, coverage_percent=87.4)
         self.api.receipt.return_value = self.receipt
 
+    def test_fingerprint_isolates_desktop_module_path_only(self):
+        environment = dict(GITHUB_SHA=self.tested, ImageOS='win-image', ImageVersion='v1',
+                           RUNNER_ARCH='X64', RUNNER_OS='Windows', PsModulePath='core-modules')
+        for leg, edition, version, executable in (
+            ('winps51', 'Desktop', '5.1.26100.1', 'powershell'),
+            ('pwsh7', 'Core', '7.6.0', 'pwsh'),
+        ):
+            with self.subTest(leg=leg), patch.dict(os.environ, environment, clear=True):
+                parent_env = dict(os.environ)
+                child_output = json.dumps(dict(edition=edition, ps=version, pester='6.0.0', min_coverage=85))
+                with (
+                    patch.object(ev.platform, 'version', return_value='10.0.26100'),
+                    patch.object(ev.subprocess, 'check_output', side_effect=[
+                        self.identity['tree'] + '\n', self.tested + '\n', child_output,
+                    ]) as check_output,
+                ):
+                    identity, commit = ev.fingerprint(leg)
+                self.assertEqual(commit, self.tested)
+                self.assertEqual((identity['leg'], identity['edition'], identity['ps']), (leg, edition, version))
+                self.assertEqual(check_output.call_args.args[0][0], executable)
+                child_env = check_output.call_args.kwargs.get('env')
+                if leg == 'winps51':
+                    self.assertEqual(child_env, {key: value for key, value in parent_env.items()
+                                                 if key.upper() != 'PSMODULEPATH'})
+                else:
+                    self.assertIsNone(child_env)
+                self.assertEqual(dict(os.environ), parent_env)
+
     def match(self):
         return ev.find_evidence(self.api, self.identity, 1, {'maintainer'}, 99)
 

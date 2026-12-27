@@ -109,8 +109,16 @@ def fingerprint(leg):
         "@{ edition = $PSVersionTable.PSEdition; ps = $PSVersionTable.PSVersion.ToString(); "
         "pester = $settings.PesterVersion; min_coverage = [int]$settings.MinCoverage } | ConvertTo-Json -Compress"
     )
+    child_env = None
+    if leg == 'winps51':
+        # PowerShell 7 only removes its module paths when it launches Desktop directly.
+        # Python is an intermediary here, so let Desktop rebuild its default path.
+        child_env = {name: value for name, value in os.environ.items()
+                     if name.upper() != 'PSMODULEPATH'}
     shell = json.loads(subprocess.check_output(
-        [LEGS[leg][0], '-NoProfile', '-NonInteractive', '-Command', command], text=True, timeout=30))
+        [LEGS[leg][0], '-NoProfile', '-NonInteractive', '-Command', command],
+        text=True, timeout=30, env=child_env,
+    ))
     identity = dict(shell, schema=1, tree=tree, leg=leg, image=os.environ['ImageOS'],
                     image_version=os.environ['ImageVersion'], windows=platform.version(),
                     architecture=os.environ['RUNNER_ARCH'], os=os.environ['RUNNER_OS'])
