@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-27
+
+### Added
+- `Invoke-WithAwake -LaunchTarget` opens Windows shortcuts (`.lnk`, `.url`, `.appref-ms`), registered protocol URIs, and detached `.exe` launchers while keeping the machine awake for the selected process identities in the caller's Windows session.
+- Added bounded `-ProcessNameRegex` matching, discovery timeout and polling controls, and an opt-in graphical or console picker for ambiguous and reused instances. Tracking process exit does not guarantee detection of Remote Desktop disconnect.
+
 ## [2.5.9] - 2026-12-26
 
 ### Fixed
@@ -205,7 +211,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial `PSAwake` module release featuring `Start-Awake` (`awake`), `Invoke-WithAwake` (`iawake`), strongly typed C# `[Flags] uint` `ExecutionState` interop, and argument tab-completers.
 
-[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.5.9...HEAD
+[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.6.0...HEAD
+[2.6.0]: https://github.com/mamanakis/PS-Tools/compare/v2.5.9...v2.6.0
 [2.5.9]: https://github.com/mamanakis/PS-Tools/compare/v2.5.8...v2.5.9
 [2.5.8]: https://github.com/mamanakis/PS-Tools/compare/v2.5.7...v2.5.8
 [2.5.7]: https://github.com/mamanakis/PS-Tools/compare/v2.5.6...v2.5.7

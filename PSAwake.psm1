@@ -218,6 +218,433 @@ function Test-AwakeProcessExited {
     return [AwakeInteropV2.PowerManagement]::HasProcessExited($Handle)
 }
 
+function Get-AwakeLaunchError {
+    [CmdletBinding()]
+    [OutputType([System.Management.Automation.ErrorRecord])]
+    param([string]$Id, [string]$Message, [System.Management.Automation.ErrorCategory]$Category)
+
+    return [System.Management.Automation.ErrorRecord]::new(
+        [System.InvalidOperationException]::new($Message), $Id, $Category, $null)
+}
+
+function Resolve-AwakeLaunchTarget {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([string]$Target)
+
+    $invalid = 'Specify an existing .lnk, .url, .appref-ms, or .exe file, or an absolute non-file URI.'
+    if ($Target -match '[\p{Cc}]') {
+        throw (Get-AwakeLaunchError -Id 'AwakeInvalidLaunchTarget' -Message $invalid -Category InvalidArgument)
+    }
+    $uri = $null
+    # Do not interpret drive/provider paths as URIs. Do not use Uri.AbsoluteUri to launch.
+    if ($Target -match '^[a-z][a-z0-9+.-]+:(?![\\:])') {
+        if ([uri]::TryCreate($Target, [System.UriKind]::Absolute, [ref]$uri) -and -not $uri.IsFile) {
+            return [pscustomobject]@{ Value = $Target; IsExecutable = $false }
+        }
+        throw (Get-AwakeLaunchError -Id 'AwakeInvalidLaunchTarget' -Message $invalid -Category InvalidArgument)
+    }
+    try {
+        $item = Get-Item -LiteralPath $Target -ErrorAction Stop
+    }
+    catch [System.Management.Automation.PipelineStoppedException] { throw }
+    catch { $item = $null }
+    if ($item -is [System.IO.FileInfo] -and $item.Extension -in '.lnk', '.url', '.appref-ms', '.exe') {
+        return [pscustomobject]@{ Value = $item.FullName; IsExecutable = ($item.Extension -eq '.exe') }
+    }
+    throw (Get-AwakeLaunchError -Id 'AwakeInvalidLaunchTarget' -Message $invalid -Category InvalidArgument)
+}
+
+function ConvertTo-AwakeProcessRegex {
+    [CmdletBinding()]
+    [OutputType([regex])]
+    param([string]$Pattern)
+
+    try {
+        $options = [System.Text.RegularExpressions.RegexOptions]::IgnoreCase -bor
+        [System.Text.RegularExpressions.RegexOptions]::CultureInvariant
+        return [regex]::new($Pattern, $options, [timespan]::FromMilliseconds(50))
+    }
+    catch [System.ArgumentException] {
+        throw (Get-AwakeLaunchError -Id 'AwakeInvalidProcessNameRegex' -Message 'Invalid -ProcessNameRegex pattern.' -Category InvalidArgument)
+    }
+}
+
+function Get-AwakeLaunchSessionId {
+    [CmdletBinding()]
+    [OutputType([int])]
+    param()
+
+    $process = [System.Diagnostics.Process]::GetCurrentProcess()
+    try { return $process.SessionId }
+    finally { $process.Dispose() }
+}
+
+function Get-AwakeLocalProcessList {
+    [CmdletBinding()]
+    [OutputType([System.Diagnostics.Process])]
+    param()
+    return [System.Diagnostics.Process]::GetProcesses()
+}
+
+function Get-AwakeLocalProcess {
+    [CmdletBinding()]
+    [OutputType([System.Diagnostics.Process])]
+    param([int]$ProcessId)
+    return [System.Diagnostics.Process]::GetProcessById($ProcessId)
+}
+
+function Read-AwakeLaunchProcessIdentity {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([object]$Process, [int]$SessionId, [regex]$NameRegex)
+
+    $ErrorActionPreference = 'Stop' # Function-local: property errors must be catchable.
+    try {
+        if ($Process.SessionId -ne $SessionId -or $Process.Id -eq $PID) { return }
+        $processName = $Process.ProcessName
+        if ($null -ne $NameRegex -and -not $NameRegex.IsMatch($processName)) { return }
+        $startTime = $Process.StartTime
+        if ($startTime -isnot [datetime]) { return }
+        $started = $startTime.ToUniversalTime()
+        return [pscustomobject]@{
+            Id          = $Process.Id
+            SessionId   = $SessionId
+            ProcessName = $processName
+            StartUtc    = $started
+            Key         = '{0}:{1}' -f $Process.Id, $started.Ticks
+        }
+    }
+    catch [System.Text.RegularExpressions.RegexMatchTimeoutException] {
+        throw (Get-AwakeLaunchError -Id 'AwakeProcessNameRegexTimeout' -Message 'The process name regex exceeded its match timeout. Use a simpler pattern.' -Category OperationTimeout)
+    }
+    catch [System.ComponentModel.Win32Exception], [System.UnauthorizedAccessException], [System.InvalidOperationException], [System.ArgumentException], [System.Management.Automation.GetValueInvocationException] {
+        Write-Verbose 'Skipped a process whose session or identity could not be read.'
+    }
+}
+
+function Get-AwakeLaunchSnapshot {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([int]$SessionId, [regex]$NameRegex)
+
+    $processes = @(Get-AwakeLocalProcessList)
+    try {
+        foreach ($process in $processes) {
+            Read-AwakeLaunchProcessIdentity -Process $process -SessionId $SessionId -NameRegex $NameRegex
+        }
+    }
+    finally {
+        foreach ($process in $processes) { $process.Dispose() }
+    }
+}
+
+function Test-AwakeLaunchIdentity {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([pscustomobject]$Candidate, [int]$SessionId)
+
+    if ($Candidate.SessionId -ne $SessionId -or $Candidate.Id -eq $PID) { return $false }
+    $process = $null
+    try {
+        $process = Get-AwakeLocalProcess -ProcessId $Candidate.Id
+        $actual = Read-AwakeLaunchProcessIdentity -Process $process -SessionId $SessionId
+        return ($null -ne $actual -and $actual.StartUtc -eq $Candidate.StartUtc)
+    }
+    catch [System.ArgumentException], [System.ComponentModel.Win32Exception], [System.UnauthorizedAccessException], [System.InvalidOperationException] {
+        return $false
+    }
+    finally {
+        if ($null -ne $process) { $process.Dispose() }
+    }
+}
+
+function Open-AwakeLaunchProcessHandle {
+    [CmdletBinding()]
+    [OutputType([Microsoft.Win32.SafeHandles.SafeWaitHandle])]
+    param([pscustomobject]$Candidate, [int]$SessionId)
+
+    $handle = $null
+    $accepted = $false
+    try {
+        if (-not (Test-AwakeLaunchIdentity -Candidate $Candidate -SessionId $SessionId)) { return }
+        $handle = Open-AwakeProcessHandle -ProcessId $Candidate.Id
+        # Close a raced handle before querying it if the PID no longer identifies the candidate.
+        if ((Test-AwakeLaunchIdentity -Candidate $Candidate -SessionId $SessionId) -and
+            -not (Test-AwakeProcessExited -Handle $handle)) {
+            $accepted = $true
+            return $handle
+        }
+    }
+    catch [System.ComponentModel.Win32Exception], [System.UnauthorizedAccessException], [System.InvalidOperationException], [System.ArgumentException] {
+        Write-Verbose 'A selected process could not be opened for waiting.'
+    }
+    finally {
+        if (-not $accepted -and $null -ne $handle) { $handle.Dispose() }
+    }
+}
+
+function Invoke-AwakeShellLaunch {
+    [CmdletBinding()]
+    [OutputType([void])]
+    param([string]$Target, [AllowEmptyString()][string]$Arguments)
+
+    $info = [System.Diagnostics.ProcessStartInfo]::new()
+    $info.FileName = $Target
+    $info.UseShellExecute = $true
+    $info.Arguments = $Arguments
+    $process = $null
+    try { $process = [System.Diagnostics.Process]::Start($info) }
+    catch [System.ComponentModel.Win32Exception], [System.InvalidOperationException], [System.ArgumentException], [System.UnauthorizedAccessException] {
+        # The native exception may include the URI or arguments. Never forward it.
+        throw (Get-AwakeLaunchError -Id 'AwakeShellLaunchFailed' -Message 'Windows could not open the launch target. Check the file, protocol handler, and application policy.' -Category OpenError)
+    }
+    finally {
+        if ($null -ne $process) { $process.Dispose() }
+    }
+}
+
+function Test-AwakeLaunchPickerHost {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param()
+
+    if ($Host.Name -ne 'ConsoleHost' -or -not [System.Environment]::UserInteractive -or
+        [Console]::IsInputRedirected -or [Console]::IsOutputRedirected -or [Console]::IsErrorRedirected) {
+        return $false
+    }
+    # Be conservative: even an attached console can have been started with -NonInteractive.
+    foreach ($argument in [System.Environment]::GetCommandLineArgs()) {
+        if ($argument -match '^[-/\u2013\u2014\u2015\u2212]non' -and 'noninteractive'.StartsWith($argument.Substring(1), [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $false
+        }
+    }
+    return $true
+}
+
+function Read-AwakePickerText {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([object]$Process, [ValidateSet('MainWindowTitle', 'Path')][string]$Field)
+
+    $ErrorActionPreference = 'Stop'
+    try {
+        # Picker metadata is optional. Guard each member before reading its value in strict mode.
+        $propertyName = if ($Field -eq 'Path') { 'MainModule' } else { 'MainWindowTitle' }
+        $property = $Process.PSObject.Properties[$propertyName]
+        if ($null -eq $property) { return '' }
+        $value = $property.Value
+        if ($Field -eq 'Path') {
+            if ($null -eq $value) { return '' }
+            $fileNameProperty = $value.PSObject.Properties['FileName']
+            if ($null -eq $fileNameProperty) { return '' }
+            $value = $fileNameProperty.Value
+        }
+        return (([string]$value) -replace '[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]', ' ')
+    }
+    catch [System.ComponentModel.Win32Exception], [System.UnauthorizedAccessException], [System.InvalidOperationException], [System.Management.Automation.GetValueInvocationException] {
+        return ''
+    }
+}
+
+function Get-AwakeLaunchPickerRow {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([pscustomobject]$Candidate, [int]$SessionId)
+
+    if ($Candidate.SessionId -ne $SessionId) { return }
+    $process = $null
+    try {
+        $process = Get-AwakeLocalProcess -ProcessId $Candidate.Id
+        $actual = Read-AwakeLaunchProcessIdentity -Process $process -SessionId $SessionId
+        if ($null -eq $actual -or $actual.StartUtc -ne $Candidate.StartUtc) { return }
+        $title = Read-AwakePickerText -Process $process -Field MainWindowTitle
+        $path = Read-AwakePickerText -Process $process -Field Path
+        if (Test-AwakeLaunchIdentity -Candidate $Candidate -SessionId $SessionId) {
+            return [pscustomobject]@{
+                Id              = $actual.Id
+                ProcessName     = $actual.ProcessName -replace '[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]', ' '
+                StartTime       = $actual.StartUtc.ToLocalTime()
+                MainWindowTitle = $title
+                Path            = $path
+            }
+        }
+    }
+    catch [System.ArgumentException], [System.ComponentModel.Win32Exception], [System.UnauthorizedAccessException], [System.InvalidOperationException] {
+        Write-Verbose 'Skipped a process that changed before it could be displayed.'
+    }
+    finally {
+        if ($null -ne $process) { $process.Dispose() }
+    }
+}
+
+function Select-AwakeLaunchRow {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([pscustomobject[]]$Rows)
+
+    $grid = Get-Command -Name 'Out-GridView' -CommandType Cmdlet -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -ne $grid) {
+        try {
+            $picked = @($Rows | & $grid -Title 'PSAwake: choose local processes to track' -PassThru -ErrorAction Stop)
+            return $picked
+        }
+        catch [System.Management.Automation.PipelineStoppedException] { throw }
+        catch { Write-Verbose 'Grid picker unavailable; using the console picker.' }
+    }
+    for ($index = 0; $index -lt $Rows.Count; $index++) {
+        $row = $Rows[$index]
+        $Host.UI.WriteLine(('{0}) {1}  PID {2}  {3:g}  {4}  {5}' -f ($index + 1),
+                $row.ProcessName, $row.Id, $row.StartTime, $row.MainWindowTitle, $row.Path))
+    }
+    $reply = [string](Read-Host -Prompt 'Enter row numbers separated by commas (Enter to go back)' -ErrorAction Stop)
+    if ($reply -notmatch '^\s*\d+(?:\s*,\s*\d+)*\s*$') { return }
+    $indices = [System.Collections.Generic.HashSet[int]]::new()
+    foreach ($token in ($reply -split ',')) {
+        $number = 0
+        if (-not [int]::TryParse($token, [ref]$number) -or $number -lt 1 -or $number -gt $Rows.Count) {
+            Write-Warning 'No processes selected: a row number was out of range.'
+            return
+        }
+        [void]$indices.Add($number - 1)
+    }
+    foreach ($index in $indices) { $Rows[$index] }
+}
+
+function Show-AwakeLaunchPicker {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([pscustomobject[]]$New, [pscustomobject[]]$Existing, [int]$SessionId)
+
+    while ($true) {
+        $choice = ([string](Read-Host -Prompt "PSAwake: [N] New ($($New.Count)), [E] Existing ($($Existing.Count)), [R] Rescan, [C] Cancel (default)" -ErrorAction Stop)).Trim()
+        if ($choice -eq 'R') { return [pscustomobject]@{ Action = 'Retry'; Candidates = @() } }
+        if ($choice -in '', 'C') { return [pscustomobject]@{ Action = 'Cancel'; Candidates = @() } }
+        if ($choice -notin 'N', 'E') { continue }
+        $source = if ($choice -eq 'N') { $New } else { $Existing }
+        $byId = @{}
+        $rows = @(
+            foreach ($candidate in $source) {
+                $row = Get-AwakeLaunchPickerRow -Candidate $candidate -SessionId $SessionId
+                if ($null -ne $row) {
+                    $byId[$row.Id] = $candidate
+                    $row
+                }
+            }
+        )
+        if ($rows.Count -eq 0) {
+            Write-Warning 'No eligible processes in that list. Rescan, choose the other list, or cancel.'
+            continue
+        }
+        $chosen = @(Select-AwakeLaunchRow -Rows $rows | ForEach-Object { $byId[$_.Id] } | Where-Object { $null -ne $_ })
+        if ($chosen.Count -gt 0) { return [pscustomobject]@{ Action = 'Track'; Candidates = $chosen } }
+    }
+}
+
+function Get-AwakeLaunchCandidateSet {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([int]$SessionId, [regex]$NameRegex, [System.Collections.Generic.HashSet[string]]$Baseline,
+        [datetime]$LaunchFloor, [int]$StartupTimeoutSeconds, [int]$PollIntervalMilliseconds)
+
+    $deadline = (Get-AwakeMonotonicTime) + $StartupTimeoutSeconds
+    do {
+        $snapshot = @(Get-AwakeLaunchSnapshot -SessionId $SessionId -NameRegex $NameRegex | Where-Object { $_.SessionId -eq $SessionId })
+        $remaining = ($deadline - (Get-AwakeMonotonicTime)) * 1000
+        if ($remaining -le 0) { break }
+        Start-Sleep -Milliseconds ([int][math]::Min($PollIntervalMilliseconds, [math]::Ceiling($remaining)))
+    } while ($true)
+
+    $new = @($snapshot | Where-Object { $_.StartUtc -ge $LaunchFloor -and -not $Baseline.Contains($_.Key) })
+    $newKeys = [System.Collections.Generic.HashSet[string]]::new()
+    foreach ($candidate in $new) { [void]$newKeys.Add($candidate.Key) }
+    if ($null -eq $NameRegex) {
+        $new = @($new | Where-Object { $_.ProcessName -notin 'conhost', 'RuntimeBroker', 'msedgewebview2' })
+    }
+    return [pscustomobject]@{
+        New      = $new
+        Existing = @($snapshot | Where-Object { -not $newKeys.Contains($_.Key) })
+    }
+}
+
+function Invoke-AwakeLaunchTracking {
+    [CmdletBinding()]
+    [OutputType([void])]
+    param([string]$Target, [AllowEmptyString()][string]$LaunchArguments, [regex]$NameRegex,
+        [int]$StartupTimeoutSeconds, [int]$PollIntervalMilliseconds, [string]$PickerMode)
+
+    $session = Get-AwakeLaunchSessionId
+    if ($session -le 0) {
+        throw (Get-AwakeLaunchError -Id 'AwakeLaunchRequiresUserSession' -Message 'Launch tracking requires a local Windows user session.' -Category ResourceUnavailable)
+    }
+    $canPick = $PickerMode -ne 'Never' -and (Test-AwakeLaunchPickerHost)
+    if ($PickerMode -eq 'Always' -and -not $canPick) {
+        throw (Get-AwakeLaunchError -Id 'AwakeLaunchPickerUnavailable' -Message 'Always requires an interactive console. Use Never for unattended launches.' -Category ResourceUnavailable)
+    }
+    $baseline = [System.Collections.Generic.HashSet[string]]::new()
+    foreach ($candidate in (Get-AwakeLaunchSnapshot -SessionId $session -NameRegex $NameRegex)) {
+        if ($candidate.SessionId -eq $session) { [void]$baseline.Add($candidate.Key) }
+    }
+    $launchFloor = (Get-AwakeNow).UtcDateTime.AddSeconds(-1)
+    Invoke-AwakeShellLaunch -Target $Target -Arguments $LaunchArguments
+
+    $handles = [System.Collections.Generic.List[Microsoft.Win32.SafeHandles.SafeWaitHandle]]::new()
+    $forcePick = $PickerMode -eq 'Always'
+    try {
+        while ($handles.Count -eq 0) {
+            $found = Get-AwakeLaunchCandidateSet -SessionId $session -NameRegex $NameRegex -Baseline $baseline `
+                -LaunchFloor $launchFloor -StartupTimeoutSeconds $StartupTimeoutSeconds -PollIntervalMilliseconds $PollIntervalMilliseconds
+            if (-not $forcePick -and $null -ne $NameRegex -and $found.New.Count -eq 1) {
+                $selection = $found.New
+            }
+            elseif ($canPick) {
+                $choice = Show-AwakeLaunchPicker -New $found.New -Existing $found.Existing -SessionId $session
+                if ($choice.Action -eq 'Cancel') { return }
+                if ($choice.Action -eq 'Retry') { $forcePick = $true; continue }
+                $selection = $choice.Candidates
+            }
+            else {
+                throw (Get-AwakeLaunchError -Id 'AwakeLaunchUnresolved' -Message 'No unique new process identified. The application may be open. Supply a precise -ProcessNameRegex or use -PickerMode Auto in an interactive console.' -Category ObjectNotFound)
+            }
+
+            $seen = [System.Collections.Generic.HashSet[string]]::new()
+            foreach ($candidate in $selection) {
+                if ($candidate.SessionId -ne $session -or -not $seen.Add($candidate.Key)) { continue }
+                $handle = Open-AwakeLaunchProcessHandle -Candidate $candidate -SessionId $session
+                if ($null -ne $handle) { $handles.Add($handle) }
+            }
+            if ($handles.Count -ne $seen.Count -or $handles.Count -eq 0) {
+                foreach ($handle in $handles) { $handle.Dispose() }
+                $handles.Clear()
+                if (-not $canPick) {
+                    throw (Get-AwakeLaunchError -Id 'AwakeLaunchUnresolved' -Message 'A selected process exited or was inaccessible. The application may be open.' -Category ResourceUnavailable)
+                }
+                Write-Warning 'A selected process changed or could not be opened. Rescanning without reopening the app.'
+                $forcePick = $true
+            }
+        }
+
+        while ($handles.Count -gt 0) {
+            for ($index = $handles.Count - 1; $index -ge 0; $index--) {
+                $handle = $handles[$index]
+                try { $exited = Test-AwakeProcessExited -Handle $handle }
+                catch [System.ComponentModel.Win32Exception], [System.UnauthorizedAccessException], [System.InvalidOperationException] {
+                    Write-Warning 'A tracked process could no longer be monitored.'
+                    $exited = $true
+                }
+                if ($exited) {
+                    $handle.Dispose()
+                    $handles.RemoveAt($index)
+                }
+            }
+            if ($handles.Count -gt 0) { Start-Sleep -Milliseconds 1000 }
+        }
+    }
+    finally {
+        foreach ($handle in $handles) { $handle.Dispose() }
+    }
+}
+
 function Format-AwakeDuration {
     [CmdletBinding()]
     [OutputType([string])]
@@ -822,6 +1249,13 @@ If you want to keep the current session open for interactive tasks:
 Start-Awake -Until '17:00' -DisplayOn
 ```
 
+#### Example D: Tracking a Windows shortcut from the local PC
+Use this only for an approved launch. The request follows the selected process, not the remote connection. Keep the default `-PickerMode Never` in unattended automation.
+
+```powershell
+iawake -LaunchTarget '.\Cloud PC.lnk' -ProcessNameRegex '^msrdc$' -PickerMode Auto
+```
+
 ## __ICON_SHIELD__ Fault Tolerance & Safety
 - **Cancellation:** If `Ctrl+C` unwinds the call, cleanup attempts to restore the prior Win32 state on the owning thread and retries once if Windows reports failure.
 - **Pending restoration:** If both attempts fail, `RestoreExecutionStateFailed` is reported. On the owning thread, `Get-AwakeStatus` can show `Restore pending`; the next wake acquisition on that thread tries to recover first. If the request persists, close the PowerShell host.
@@ -1217,7 +1651,7 @@ function Start-Awake {
 function Invoke-WithAwake {
     <#
 .SYNOPSIS
-    Executes a PowerShell scriptblock or script/executable file while keeping Windows awake.
+    Runs a workload or tracks a Windows shell launch while keeping Windows awake.
 
 .DESCRIPTION
     Saves the calling thread's current Win32 execution state, applies a continuous wake lock
@@ -1226,7 +1660,10 @@ function Invoke-WithAwake {
     attempts fail, the command reports RestoreExecutionStateFailed and retains the frame for
     recovery without masking the original workload error. -WhatIf previews without running the
     workload; -Confirm prompts and runs it if approved. PSAwake's messages do not echo the
-    scriptblock contents; this does not redact shell transcripts or workload output.
+    scriptblock contents or launch URI; this does not redact shell transcripts or workload output.
+    Use -LaunchTarget for shortcuts, protocol URIs, or detached launchers. The request lasts
+    through launch, discovery, and the lifetime of all selected processes in your Windows
+    session. Process exit does not necessarily coincide with Remote Desktop disconnect.
 
 .PARAMETER ScriptBlock
     ScriptBlock to execute while keeping the session awake.
@@ -1234,9 +1671,33 @@ function Invoke-WithAwake {
 .PARAMETER FilePath
     Literal path to an existing .ps1, .cmd, .bat, .exe, or .com file to execute while awake.
 
+.PARAMETER LaunchTarget
+    Literal path to an existing .lnk, .url, .appref-ms, or .exe file, or an absolute
+    non-file URI. PSAwake asks Windows to open it through the shell and does not request elevation.
+
+.PARAMETER LaunchArguments
+    Optional native argument string for a .exe LaunchTarget only. Quote arguments as the
+    executable expects. Not accepted for shortcut or URI launches.
+
+.PARAMETER ProcessNameRegex
+    Optional case-insensitive, culture-invariant regex matched against ProcessName without
+    .exe, with a 50 ms per-match timeout. Only a unique new match can be chosen automatically.
+
+.PARAMETER StartupTimeoutSeconds
+    Discovery window after shell activation, 1 to 120 seconds. Default: 15.
+
+.PARAMETER PollIntervalMilliseconds
+    Discovery polling interval, 250 to 2000 milliseconds. Default: 750.
+
+.PARAMETER PickerMode
+    Never (default) does not prompt. Auto offers a picker when no unique new match can be
+    tracked. Always requires an interactive ConsoleHost and always opens the picker after
+    discovery. The picker can select new or existing processes, rescan without relaunching,
+    or cancel. Cancel releases Awake without closing the application.
+
 .PARAMETER Name
     Friendly non-sensitive label displayed in -WhatIf / -Confirm prompts and status output.
-    Defaults to the leaf filename for -FilePath, or a generic label for -ScriptBlock.
+    Defaults to the leaf filename for -FilePath, or a generic label for other modes.
 
 .PARAMETER ArgumentList
     Optional positional arguments passed to the ScriptBlock or FilePath.
@@ -1250,6 +1711,10 @@ function Invoke-WithAwake {
 .EXAMPLE
     iawake -Name 'Nightly Backup' { .\Backup.ps1 } -DisplayOn
     Runs Backup.ps1 with system and display kept awake, using a safe label for transcripts.
+
+.EXAMPLE
+    iawake -LaunchTarget '.\Cloud PC.lnk' -ProcessNameRegex '^msrdc$' -PickerMode Auto
+    Launches the shortcut on your local PC and tracks the selected client process, not the connection itself.
 
 .LINK
     about_PSAwake
@@ -1276,11 +1741,35 @@ function Invoke-WithAwake {
         [ValidateNotNullOrEmpty()]
         [string]$FilePath,
 
+        [Parameter(ParameterSetName = 'LaunchTarget', Mandatory = $true)]
+        [ValidateNotNullOrEmpty()]
+        [string]$LaunchTarget,
+
+        [Parameter(ParameterSetName = 'LaunchTarget')]
+        [string]$LaunchArguments = '',
+
+        [Parameter(ParameterSetName = 'LaunchTarget')]
+        [ValidateNotNullOrEmpty()]
+        [string]$ProcessNameRegex,
+
+        [Parameter(ParameterSetName = 'LaunchTarget')]
+        [ValidateRange(1, 120)]
+        [int]$StartupTimeoutSeconds = 15,
+
+        [Parameter(ParameterSetName = 'LaunchTarget')]
+        [ValidateRange(250, 2000)]
+        [int]$PollIntervalMilliseconds = 750,
+
+        [Parameter(ParameterSetName = 'LaunchTarget')]
+        [ValidateSet('Never', 'Auto', 'Always')]
+        [string]$PickerMode = 'Never',
+
         [Parameter()]
         [ValidateNotNullOrEmpty()]
         [string]$Name = 'Supplied ScriptBlock',
 
-        [Parameter(Position = 1, ValueFromRemainingArguments = $true)]
+        [Parameter(ParameterSetName = 'ScriptBlock', Position = 1, ValueFromRemainingArguments = $true)]
+        [Parameter(ParameterSetName = 'FilePath', Position = 1, ValueFromRemainingArguments = $true)]
         [Alias('Args')]
         [object[]]$ArgumentList,
 
@@ -1294,6 +1783,8 @@ function Invoke-WithAwake {
     )
 
     $resolvedFilePath = $null
+    $resolvedLaunch = $null
+    $nameRegex = $null
     if ($PSCmdlet.ParameterSetName -eq 'FilePath') {
         try {
             $resolvedFilePath = Resolve-AwakeFilePath -FilePath $FilePath
@@ -1302,9 +1793,26 @@ function Invoke-WithAwake {
             $PSCmdlet.ThrowTerminatingError($_)
         }
     }
+    elseif ($PSCmdlet.ParameterSetName -eq 'LaunchTarget') {
+        try {
+            $resolvedLaunch = Resolve-AwakeLaunchTarget -Target $LaunchTarget
+            if ($PSBoundParameters.ContainsKey('ProcessNameRegex')) {
+                $nameRegex = ConvertTo-AwakeProcessRegex -Pattern $ProcessNameRegex
+            }
+            if ($PSBoundParameters.ContainsKey('LaunchArguments') -and -not $resolvedLaunch.IsExecutable) {
+                throw (Get-AwakeLaunchError -Id 'AwakeInvalidLaunchArguments' -Message '-LaunchArguments is supported only for an executable launch target.' -Category InvalidArgument)
+            }
+        }
+        catch {
+            $PSCmdlet.ThrowTerminatingError($_)
+        }
+    }
 
     $operationLabel = if ($PSCmdlet.ParameterSetName -eq 'FilePath' -and -not $PSBoundParameters.ContainsKey('Name')) {
         [System.IO.Path]::GetFileName($resolvedFilePath)
+    }
+    elseif ($PSCmdlet.ParameterSetName -eq 'LaunchTarget' -and -not $PSBoundParameters.ContainsKey('Name')) {
+        'Windows shell launch'
     }
     else {
         $Name
@@ -1332,6 +1840,10 @@ function Invoke-WithAwake {
 
         if ($PSCmdlet.ParameterSetName -eq 'ScriptBlock') {
             if ($null -ne $ArgumentList -and $ArgumentList.Count -gt 0) { & $ScriptBlock @ArgumentList } else { & $ScriptBlock }
+        }
+        elseif ($PSCmdlet.ParameterSetName -eq 'LaunchTarget') {
+            Invoke-AwakeLaunchTracking -Target $resolvedLaunch.Value -LaunchArguments $LaunchArguments -NameRegex $nameRegex `
+                -StartupTimeoutSeconds $StartupTimeoutSeconds -PollIntervalMilliseconds $PollIntervalMilliseconds -PickerMode $PickerMode
         }
         else {
             if ($null -ne $ArgumentList -and $ArgumentList.Count -gt 0) { & $resolvedFilePath @ArgumentList } else { & $resolvedFilePath }

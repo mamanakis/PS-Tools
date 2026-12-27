@@ -1367,3 +1367,275 @@ Describe '18. Wake lifecycle: monotonic timing, lock-aware display and process b
         (Get-AwakeStatus).IsSessionActive | Should -BeFalse
     }
 }
+
+Describe '19. Brokered launch tracking' {
+    BeforeAll {
+        function Get-LaunchTestProcess {
+            param([int]$ProcessId, [int]$SessionId, [string]$ProcessName, [datetime]$StartUtc)
+            $process = [pscustomobject]@{
+                Id = $ProcessId; SessionId = $SessionId; ProcessName = $ProcessName; StartTime = $StartUtc
+                Disposed = $false; MainWindowTitle = ''; MainModule = [pscustomobject]@{ FileName = 'C:\Example\client.exe' }
+            }
+            $process | Add-Member -MemberType ScriptMethod -Name Dispose -Value { $this.Disposed = $true }
+            return $process
+        }
+    }
+
+    BeforeEach {
+        $script:launchClock = 0.0
+        $script:launchTime = [datetimeoffset]'2026-12-27T16:00:00Z'
+        $script:launchUri = 'ms-cloudpc:connect?authorigin=https%3A%2F%2Fexample.invalid&resource=example'
+        $script:scopeId = 42
+        $script:launchCount = 0
+        $script:launchFlags = [System.Collections.Generic.List[uint32]]::new()
+        $script:launchNative = [uint32]2147483648
+        $script:launchFakeHandle = [Microsoft.Win32.SafeHandles.SafeWaitHandle]::new([IntPtr]1, $false)
+        $script:launchSecondHandle = [Microsoft.Win32.SafeHandles.SafeWaitHandle]::new([IntPtr]2, $false)
+        $baseId = $PID + 200
+        $script:oldClient = Get-LaunchTestProcess -ProcessId $baseId -SessionId $script:scopeId -ProcessName 'msrdc' -StartUtc ($script:launchTime.UtcDateTime.AddMinutes(-3))
+        $script:newClient = Get-LaunchTestProcess -ProcessId ($baseId + 1) -SessionId $script:scopeId -ProcessName 'MSRDC' -StartUtc ($script:launchTime.UtcDateTime.AddMilliseconds(500))
+        $script:secondClient = Get-LaunchTestProcess -ProcessId ($baseId + 2) -SessionId $script:scopeId -ProcessName 'msrdc' -StartUtc ($script:launchTime.UtcDateTime.AddMilliseconds(750))
+        $script:launchProcesses = @($script:newClient)
+        $script:launchExitChecks = 0
+
+        Mock -ModuleName PSAwake Initialize-AwakeInterop {}
+        Mock -ModuleName PSAwake Invoke-Win32SetExecutionState {
+            $script:launchFlags.Add($RawFlags)
+            $prior = $script:launchNative
+            $script:launchNative = $RawFlags
+            return $prior
+        }
+        Mock -ModuleName PSAwake Get-AwakeLaunchSessionId { return $script:scopeId }
+        Mock -ModuleName PSAwake Get-AwakeNow { return $script:launchTime }
+        Mock -ModuleName PSAwake Get-AwakeMonotonicTime { return $script:launchClock }
+        Mock -ModuleName PSAwake Start-Sleep { $script:launchClock += $Milliseconds / 1000.0 }
+        Mock -ModuleName PSAwake Invoke-AwakeShellLaunch { $script:launchCount++ }
+        Mock -ModuleName PSAwake Test-AwakeLaunchPickerHost { return $false }
+        Mock -ModuleName PSAwake Get-AwakeLocalProcessList {
+            $script:oldClient
+            if ($script:launchCount -gt 0 -and $script:launchClock -ge 0.5) { $script:launchProcesses }
+        }
+        Mock -ModuleName PSAwake Get-AwakeLocalProcess {
+            @($script:oldClient, $script:newClient, $script:secondClient) | Where-Object { $_.Id -eq $ProcessId }
+        }
+        Mock -ModuleName PSAwake Open-AwakeProcessHandle { return $script:launchFakeHandle }
+        Mock -ModuleName PSAwake Test-AwakeProcessExited {
+            $script:launchExitChecks++
+            return ($script:launchExitChecks -gt 2)
+        }
+        Mock -ModuleName PSAwake Show-AwakeLaunchPicker { throw 'Unexpected picker' }
+    }
+
+    AfterEach {
+        $script:launchFakeHandle.Dispose()
+        $script:launchSecondHandle.Dispose()
+    }
+
+    It 'LCH-01 Validates regex and launch arguments before any wake or shell activity' {
+        { Invoke-WithAwake -LaunchTarget $script:launchUri -ProcessNameRegex '[' } | Should -Throw -ErrorId 'AwakeInvalidProcessNameRegex*'
+        { Invoke-WithAwake -LaunchTarget $script:launchUri -LaunchArguments '/S' } | Should -Throw -ErrorId 'AwakeInvalidLaunchArguments*'
+        { Invoke-WithAwake -LaunchTarget 'file:///C:/example.lnk' } | Should -Throw -ErrorId 'AwakeInvalidLaunchTarget*'
+        Should -Invoke -ModuleName PSAwake Initialize-AwakeInterop -Times 0 -Exactly
+        Should -Invoke -ModuleName PSAwake Invoke-AwakeShellLaunch -Times 0 -Exactly
+        Should -Invoke -ModuleName PSAwake Get-AwakeLocalProcessList -Times 0 -Exactly
+    }
+
+    It 'LCH-02 Previews literal shortcuts, a detached exe, and a protocol without side effects' {
+        foreach ($leaf in 'Example [1].lnk', 'Example.url', 'Example.appref-ms', 'Example.exe') {
+            $path = Join-Path -Path $TestDrive -ChildPath $leaf
+            [System.IO.File]::WriteAllText($path, '')
+            Invoke-WithAwake -LaunchTarget $path -WhatIf
+        }
+        Invoke-WithAwake -LaunchTarget $script:launchUri -ProcessNameRegex '^msrdc$' -PickerMode Always -WhatIf
+        Should -Invoke -ModuleName PSAwake Initialize-AwakeInterop -Times 0 -Exactly
+        Should -Invoke -ModuleName PSAwake Test-AwakeLaunchPickerHost -Times 0 -Exactly
+        Should -Invoke -ModuleName PSAwake Invoke-AwakeShellLaunch -Times 0 -Exactly
+    }
+
+    It 'LCH-03 Finds only a delayed new matching process in the local session across 26 other sessions' {
+        $script:foreignReads = [int[]]@(0)
+        $foreign = @(foreach ($index in 1..26) {
+                $process = Get-LaunchTestProcess -ProcessId ($script:newClient.Id + 30 + $index) -SessionId ($script:scopeId + $index) `
+                    -ProcessName 'msrdc' -StartUtc $script:newClient.StartTime
+                $reads = $script:foreignReads
+                $process | Add-Member -Force -MemberType ScriptProperty -Name ProcessName -Value ({ $reads[0]++; return 'msrdc' }.GetNewClosure())
+                $process
+            })
+        $noise = Get-LaunchTestProcess -ProcessId ($script:newClient.Id + 5) -SessionId $script:scopeId `
+            -ProcessName 'OtherClient' -StartUtc $script:newClient.StartTime
+        $script:launchProcesses = @($script:newClient, $noise) + $foreign
+        Invoke-WithAwake -LaunchTarget $script:launchUri -ProcessNameRegex '^msrdc$' -StartupTimeoutSeconds 1 -Quiet
+        $script:foreignReads[0] | Should -Be 0
+        @($foreign | Where-Object { -not $_.Disposed }).Count | Should -Be 0
+        $script:newClient.Disposed | Should -BeTrue
+        Should -Invoke -ModuleName PSAwake Open-AwakeProcessHandle -Times 1 -Exactly
+        Should -Invoke -ModuleName PSAwake Open-AwakeProcessHandle -Times 1 -Exactly -ParameterFilter { $ProcessId -eq $script:newClient.Id }
+        Should -Invoke -ModuleName PSAwake Invoke-AwakeShellLaunch -Times 1 -Exactly -ParameterFilter { $Target -ceq $script:launchUri }
+        Should -Invoke -ModuleName PSAwake Show-AwakeLaunchPicker -Times 0 -Exactly
+        $script:launchFakeHandle.IsClosed | Should -BeTrue
+        ($script:launchFlags -join ',') | Should -Be '2147483649,2147483648'
+    }
+
+    It 'LCH-04 Rejects PID reuse across handle acquisition and disposes without waiting' {
+        Mock -ModuleName PSAwake Open-AwakeProcessHandle {
+            $script:newClient.StartTime = $script:newClient.StartTime.AddTicks(1)
+            return $script:launchFakeHandle
+        }
+        { Invoke-WithAwake -LaunchTarget $script:launchUri -ProcessNameRegex '^msrdc$' -StartupTimeoutSeconds 1 -Quiet } |
+            Should -Throw -ErrorId 'AwakeLaunchUnresolved*'
+        $script:launchFakeHandle.IsClosed | Should -BeTrue
+        Should -Invoke -ModuleName PSAwake Test-AwakeProcessExited -Times 0 -Exactly
+        ($script:launchFlags -join ',') | Should -Be '2147483649,2147483648'
+    }
+
+    It 'LCH-05 Skips a denied or exited process without aborting other candidates' {
+        $denied = Get-LaunchTestProcess -ProcessId ($script:newClient.Id + 20) -SessionId $script:scopeId `
+            -ProcessName 'msrdc' -StartUtc $script:newClient.StartTime
+        $denied | Add-Member -Force -MemberType ScriptProperty -Name StartTime -Value { throw [System.UnauthorizedAccessException]::new() }
+        $exited = Get-LaunchTestProcess -ProcessId ($script:newClient.Id + 21) -SessionId $script:scopeId `
+            -ProcessName 'msrdc' -StartUtc $script:newClient.StartTime
+        $exited | Add-Member -Force -MemberType ScriptProperty -Name StartTime -Value { throw [System.InvalidOperationException]::new() }
+        $script:launchProcesses = @($denied, $exited, $script:newClient)
+        Invoke-WithAwake -LaunchTarget $script:launchUri -ProcessNameRegex '^msrdc$' -StartupTimeoutSeconds 1 -Quiet
+        $denied.Disposed | Should -BeTrue
+        $exited.Disposed | Should -BeTrue
+        Should -Invoke -ModuleName PSAwake Open-AwakeProcessHandle -Times 1 -Exactly
+    }
+
+    It 'LCH-06 Does not prompt or open a process when non-interactive and <Kind>' -ForEach @(
+        @{ Kind = 'no new match'; Case = 'empty' }
+        @{ Kind = 'ambiguous'; Case = 'many' }
+        @{ Kind = 'no name hint'; Case = 'unfiltered' }
+    ) {
+        $options = @{ ProcessNameRegex = '^msrdc$' }
+        if ($Case -eq 'empty') { $script:launchProcesses = @() }
+        if ($Case -eq 'many') { $script:launchProcesses = @($script:newClient, $script:secondClient) }
+        if ($Case -eq 'unfiltered') { $options.Clear() }
+        { Invoke-WithAwake -LaunchTarget $script:launchUri @options -PickerMode Auto -StartupTimeoutSeconds 1 -Quiet } |
+            Should -Throw -ErrorId 'AwakeLaunchUnresolved*'
+        Should -Invoke -ModuleName PSAwake Show-AwakeLaunchPicker -Times 0 -Exactly
+        Should -Invoke -ModuleName PSAwake Open-AwakeProcessHandle -Times 0 -Exactly
+        ($script:launchFlags -join ',') | Should -Be '2147483649,2147483648'
+    }
+
+    It 'LCH-07 Passes only session-local candidates to the picker and cancels without opening a process' {
+        $foreign = Get-LaunchTestProcess -ProcessId ($script:newClient.Id + 25) -SessionId ($script:scopeId + 1) `
+            -ProcessName 'msrdc' -StartUtc $script:newClient.StartTime
+        $script:launchProcesses = @($script:newClient, $script:secondClient, $foreign)
+        Mock -ModuleName PSAwake Test-AwakeLaunchPickerHost { return $true }
+        Mock -ModuleName PSAwake Show-AwakeLaunchPicker {
+            $New.Count | Should -Be 2
+            $Existing.Count | Should -Be 1
+            @(@($New) + @($Existing) | Where-Object { $_.SessionId -ne $SessionId }).Count | Should -Be 0
+            return [pscustomobject]@{ Action = 'Cancel'; Candidates = @() }
+        }
+        Invoke-WithAwake -LaunchTarget $script:launchUri -ProcessNameRegex '^msrdc$' -PickerMode Auto -StartupTimeoutSeconds 1 -Quiet
+        Should -Invoke -ModuleName PSAwake Show-AwakeLaunchPicker -Times 1 -Exactly
+        Should -Invoke -ModuleName PSAwake Open-AwakeProcessHandle -Times 0 -Exactly
+        ($script:launchFlags -join ',') | Should -Be '2147483649,2147483648'
+    }
+
+    It 'LCH-08 Rescans without relaunching and can bind an existing process explicitly' {
+        $script:launchProcesses = @()
+        $script:launchPickerCalls = 0
+        Mock -ModuleName PSAwake Test-AwakeLaunchPickerHost { return $true }
+        Mock -ModuleName PSAwake Show-AwakeLaunchPicker {
+            $New.Count | Should -Be 0
+            $Existing.Count | Should -Be 1
+            $script:launchPickerCalls++
+            if ($script:launchPickerCalls -eq 1) { return [pscustomobject]@{ Action = 'Retry'; Candidates = @() } }
+            return [pscustomobject]@{ Action = 'Track'; Candidates = $Existing }
+        }
+        Invoke-WithAwake -LaunchTarget $script:launchUri -ProcessNameRegex '^msrdc$' -PickerMode Auto -StartupTimeoutSeconds 1 -Quiet
+        Should -Invoke -ModuleName PSAwake Invoke-AwakeShellLaunch -Times 1 -Exactly
+        Should -Invoke -ModuleName PSAwake Open-AwakeProcessHandle -Times 1 -Exactly -ParameterFilter { $ProcessId -eq $script:oldClient.Id }
+        $script:launchFakeHandle.IsClosed | Should -BeTrue
+    }
+
+    It 'LCH-09 Keeps the outer wake frame and holds multiple selected processes until the last exit' {
+        $script:launchProcesses = @($script:newClient, $script:secondClient)
+        Mock -ModuleName PSAwake Test-AwakeLaunchPickerHost { return $true }
+        Mock -ModuleName PSAwake Show-AwakeLaunchPicker { return [pscustomobject]@{ Action = 'Track'; Candidates = $New } }
+        Mock -ModuleName PSAwake Open-AwakeProcessHandle { return $script:launchSecondHandle } -ParameterFilter { $ProcessId -eq $script:secondClient.Id }
+        Mock -ModuleName PSAwake Test-AwakeProcessExited {
+            if ($script:launchClock -lt 2) { return $false }
+            if ($Handle -eq $script:launchSecondHandle) { return $true }
+            return ($script:launchClock -ge 3)
+        }
+        Invoke-WithAwake -DisplayOn -Quiet -ArgumentList $script:launchUri -ScriptBlock {
+            param($target)
+            Invoke-WithAwake -LaunchTarget $target -PickerMode Always -StartupTimeoutSeconds 1 -Quiet
+        }
+        $script:launchClock | Should -Be 3
+        $script:launchFakeHandle.IsClosed | Should -BeTrue
+        $script:launchSecondHandle.IsClosed | Should -BeTrue
+        ($script:launchFlags -join ',') | Should -Be '2147483651,2147483651,2147483651,2147483648'
+    }
+
+    It 'LCH-10 Restores after an interrupted discovery or steady-state sleep' -ForEach @(
+        @{ Phase = 'discovery'; Delay = 750; ShouldClose = $false }
+        @{ Phase = 'waiting'; Delay = 1000; ShouldClose = $true }
+    ) {
+        $script:launchInterruptDelay = $Delay
+        Mock -ModuleName PSAwake Start-Sleep { throw 'Simulated interruption' } -ParameterFilter { $Milliseconds -eq $script:launchInterruptDelay }
+        { Invoke-WithAwake -LaunchTarget $script:launchUri -ProcessNameRegex '^msrdc$' -StartupTimeoutSeconds 1 -Quiet } |
+            Should -Throw '*Simulated interruption*'
+        $script:launchFakeHandle.IsClosed | Should -Be $ShouldClose
+        ($script:launchFlags -join ',') | Should -Be '2147483649,2147483648'
+    }
+
+    It 'LCH-11 Enforces a regex match budget and restores after a discovery error' {
+        $script:newClient.ProcessName = ('a' * 5000) + '!'
+        { Invoke-WithAwake -LaunchTarget $script:launchUri -ProcessNameRegex '^(a+)+$' -StartupTimeoutSeconds 1 -Quiet } |
+            Should -Throw -ErrorId 'AwakeProcessNameRegexTimeout*'
+        Should -Invoke -ModuleName PSAwake Open-AwakeProcessHandle -Times 0 -Exactly
+        ($script:launchFlags -join ',') | Should -Be '2147483649,2147483648'
+    }
+
+    It 'LCH-12 Rejects an unavailable Always picker before shell activation' {
+        { Invoke-WithAwake -LaunchTarget $script:launchUri -PickerMode Always -Quiet } |
+            Should -Throw -ErrorId 'AwakeLaunchPickerUnavailable*'
+        Should -Invoke -ModuleName PSAwake Invoke-AwakeShellLaunch -Times 0 -Exactly
+        ($script:launchFlags -join ',') | Should -Be '2147483649,2147483648'
+    }
+
+    It 'LCH-13 Restores on shell failure without starting a discovery wait' {
+        Mock -ModuleName PSAwake Invoke-AwakeShellLaunch { throw 'Simulated shell failure' }
+        { Invoke-WithAwake -LaunchTarget $script:launchUri -StartupTimeoutSeconds 1 -Quiet } |
+            Should -Throw '*Simulated shell failure*'
+        Should -Invoke -ModuleName PSAwake Start-Sleep -Times 0 -Exactly
+        Should -Invoke -ModuleName PSAwake Open-AwakeProcessHandle -Times 0 -Exactly
+        ($script:launchFlags -join ',') | Should -Be '2147483649,2147483648'
+    }
+
+    It 'LCH-14 Enriches only verified picker rows when path metadata is <PathState>' -ForEach @(
+        @{ PathState = 'denied'; ExpectedPath = '' }
+        @{ PathState = 'null'; ExpectedPath = '' }
+        @{ PathState = 'missing'; ExpectedPath = '' }
+        @{ PathState = 'incomplete'; ExpectedPath = '' }
+        @{ PathState = 'readable'; ExpectedPath = 'C:\Example\client.exe' }
+    ) {
+        $script:newClient.MainWindowTitle = 'Client' + [char]27 + ' Title'
+        switch ($PathState) {
+            'denied' {
+                $script:newClient | Add-Member -Force -MemberType ScriptProperty -Name MainModule -Value { throw [System.UnauthorizedAccessException]::new() }
+            }
+            'null' { $script:newClient.MainModule = $null }
+            'missing' { $script:newClient.PSObject.Properties.Remove('MainModule') }
+            'incomplete' { $script:newClient.MainModule = [pscustomobject]@{ ModuleName = 'client.exe' } }
+        }
+        $candidate = [pscustomobject]@{ Id = $script:newClient.Id; SessionId = $script:scopeId; StartUtc = $script:newClient.StartTime }
+        $foreign = [pscustomobject]@{ Id = $script:secondClient.Id; SessionId = $script:scopeId + 1; StartUtc = $script:secondClient.StartTime }
+        $rows = @(& (Get-Module -Name PSAwake) {
+                param($Local, $Other, $LocalSession)
+                Get-AwakeLaunchPickerRow -Candidate $Other -SessionId $LocalSession
+                Get-AwakeLaunchPickerRow -Candidate $Local -SessionId $LocalSession
+            } $candidate $foreign $script:scopeId)
+        $rows.Count | Should -Be 1
+        $rows[0].Id | Should -Be $candidate.Id
+        $rows[0].MainWindowTitle | Should -BeExactly 'Client  Title'
+        $rows[0].Path | Should -BeExactly $ExpectedPath
+        $rows[0].PSObject.Properties.Name | Should -Not -Contain 'CommandLine'
+        Should -Invoke -ModuleName PSAwake Get-AwakeLocalProcess -Times 0 -Exactly -ParameterFilter { $ProcessId -eq $script:secondClient.Id }
+    }
+}

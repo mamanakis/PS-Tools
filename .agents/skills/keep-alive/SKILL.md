@@ -51,6 +51,13 @@ If you want to keep the current session open for interactive tasks:
 Start-Awake -Until '17:00' -DisplayOn
 ```
 
+#### Example D: Tracking a Windows shortcut from the local PC
+Use this only for an approved launch. The request follows the selected process, not the remote connection. Keep the default `-PickerMode Never` in unattended automation.
+
+```powershell
+iawake -LaunchTarget '.\Cloud PC.lnk' -ProcessNameRegex '^msrdc$' -PickerMode Auto
+```
+
 ## 🛡 Fault Tolerance & Safety
 - **Cancellation:** If `Ctrl+C` unwinds the call, cleanup attempts to restore the prior Win32 state on the owning thread and retries once if Windows reports failure.
 - **Pending restoration:** If both attempts fail, `RestoreExecutionStateFailed` is reported. On the owning thread, `Get-AwakeStatus` can show `Restore pending`; the next wake acquisition on that thread tries to recover first. If the request persists, close the PowerShell host.

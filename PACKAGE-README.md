@@ -8,9 +8,18 @@ This ZIP contains the versioned Windows PowerShell 5.1 / PowerShell 7 module. It
    ```powershell
    Import-Module .\PSAwake.psd1 -ErrorAction Stop
    Get-Help about_PSAwake
+   Get-Help Invoke-WithAwake -Full
    Get-AwakeStatus
    ```
 
 3. For persistent installation or managed endpoints, follow the [deployment guide for this source revision](https://github.com/mamanakis/PS-Tools/blob/__PSAWAKE_SOURCE_REF__/docs/operations/installation-and-deployment.md). Cosign verification does not replace Authenticode under `AllSigned`.
+
+On the local Windows PC, open a shortcut and track the client process:
+
+```powershell
+iawake -LaunchTarget '.\Cloud PC.lnk' -ProcessNameRegex '^msrdc$' -PickerMode Auto
+```
+
+This waits on processes, not connection state. See the [user guide](https://github.com/mamanakis/PS-Tools/blob/__PSAWAKE_SOURCE_REF__/docs/operations/user-guide.md#tracking-a-shortcut-uri-or-detached-launcher).
 
 See the included [PowerShell help](en-US/about_PSAwake.help.txt), [changelog](CHANGELOG.md), and [license](LICENSE). For source tools or the verified-install bootstrap, use the [source checkout](https://github.com/mamanakis/PS-Tools/tree/__PSAWAKE_SOURCE_REF__).

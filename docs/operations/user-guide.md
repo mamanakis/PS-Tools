@@ -61,14 +61,20 @@ Process binding requests only permission to wait for the target. The command doe
 
 ### 1.2 `Invoke-WithAwake` (Alias: `iawake`)
 
-Holds a wake lock while a `ScriptBlock` or validated script/executable runs. A `finally` block attempts to restore the prior state and retries once if Windows reports failure. If both attempts fail, PSAwake reports `RestoreExecutionStateFailed` without masking an original workload error. A restoration message confirms cleanup, not workload success. See [Troubleshooting](troubleshooting.md#3-common-error-reference-fullyqualifiederrorid).
+Holds a wake lock while a `ScriptBlock` or validated script/executable runs, or while tracking a Windows shell launch. A `finally` block attempts to restore the prior state and retries once if Windows reports failure. If both attempts fail, PSAwake reports `RestoreExecutionStateFailed` without masking an original workload error. A restoration message confirms cleanup, not workload success. See [Troubleshooting](troubleshooting.md#3-common-error-reference-fullyqualifiederrorid).
 
 | Parameter | Type | Default | Parameter Set | Description |
 |---|---|---|---|---|
 | `-ScriptBlock` | `scriptblock` (Pos 0, Mandatory) | — | `ScriptBlock` | Inline PowerShell workload to execute. |
 | `-FilePath` | `string` (Mandatory) | — | `FilePath` | Literal path to an existing `.ps1`, `.cmd`, `.bat`, `.exe`, or `.com` file. |
-| `-Name` | `string` | Auto | All | Label for status, messages, and `-WhatIf`. Defaults to the leaf filename for `-FilePath` or a generic label for `-ScriptBlock`; PSAwake does not echo the script block's source. |
-| `-ArgumentList` | `object[]` | `@()` | All | Positional arguments passed to the script block or file. |
+| `-LaunchTarget` | `string` (Mandatory) | — | `LaunchTarget` | Existing literal `.lnk`, `.url`, `.appref-ms`, `.exe`, or absolute non-file URI. |
+| `-LaunchArguments` | `string` | Empty | `LaunchTarget` | Native argument string for `.exe` only; passed without splitting. |
+| `-ProcessNameRegex` | `string` | None | `LaunchTarget` | Case-insensitive, culture-invariant regex over process names without `.exe`; 50 ms timeout per match. |
+| `-StartupTimeoutSeconds` | `int` | `15` | `LaunchTarget` | Discovery window after activation, 1–120 seconds. |
+| `-PollIntervalMilliseconds` | `int` | `750` | `LaunchTarget` | Discovery interval, 250–2,000 ms. |
+| `-PickerMode` | `string` | `Never` | `LaunchTarget` | `Never` disables the picker, `Auto` offers it on unresolved attribution in a supported console, `Always` requires a supported console and always offers the picker. |
+| `-Name` | `string` | Auto | All | Label for status, messages, and `-WhatIf`. Defaults to the leaf filename for `-FilePath` or a generic script or launch label; PSAwake does not echo script-block source or the URI in its own messages. |
+| `-ArgumentList` | `object[]` | `@()` | `ScriptBlock`, `FilePath` | Positional arguments passed to the script block or file. |
 | `-DisplayOn` (`-d`) | `switch` | `false` | All | Also prevents the monitor from turning off. |
 | `-Quiet` | `switch` | `false` | All | Suppresses Stream 6 (`Write-Information`) status messages. |
 | `-WhatIf` | `switch` | `false` | All | Validates inputs and displays the label without acquiring the wake request or running the workload. |
@@ -189,6 +195,25 @@ iawake -Name 'Vendor Setup' -DisplayOn {
     Start-Process -FilePath .\installer.exe -ArgumentList '/S' -Wait
 }
 ```
+
+#### Tracking a shortcut, URI, or detached launcher
+
+```powershell
+# Track the Windows App worker on the local PC
+iawake -LaunchTarget '.\Cloud PC.lnk' -ProcessNameRegex '^msrdc$' -PickerMode Auto
+
+# Pass the complete, unchanged protocol URI from a variable
+iawake -LaunchTarget $cloudPcUri -ProcessNameRegex '^msrdc$' -PickerMode Auto
+
+# Track a detached worker from a vendor setup program
+iawake -LaunchTarget '.\setup.exe' -LaunchArguments '/S' -ProcessNameRegex '^vendorworker$'
+```
+
+PSAwake does not request elevation; targets that require elevation are outside this workflow. The Windows shell may return before the worker starts, so PSAwake holds the request through discovery. Only a single live, new regex match in the calling Windows session is selected automatically. A name match is a heuristic, not proof of attribution. For overlapping launches with the same process name, use `Always` and select distinguishable workers. An already-running instance is not selected automatically. Increase the startup timeout for a slow sign-in.
+
+The picker offers new or existing processes (both honor the regex), rescan without relaunching, or cancel. It accepts multiple rows via `Out-GridView` when available, otherwise via comma-separated console row numbers. Metadata can be blank; command lines are not collected. `Auto` and `Always` need an interactive PowerShell console without redirected standard streams. For scripts and jobs, use `Never` (the default); unresolved attribution produces a terminating error after launch. Cancel or press `Ctrl+C` to release the request without closing the app. The launch mode emits no workload objects or exit code.
+
+For Windows App, `msrdc` is a useful candidate, not a guarantee: one process may survive disconnect, be reused, or represent more than one connection. Do not track both the Windows App hub and the Remote Desktop worker if you need the request to end when the worker exits. Run the command on the local PC; running inside Azure Virtual Desktop or the Cloud PC affects only that host's idle power request and never overrides Remote Desktop session policies.
 
 ### 2.4 Interactive Tab Completion & Built-In Help
 

@@ -41,7 +41,7 @@ For [manual verification, offline installation, and `AllSigned` deployment](docs
 | Command | Aliases | Purpose |
 |---|---|---|
 | `Start-Awake` | `awake` | Keeps Windows awake indefinitely, for a duration, until a target time, or while an existing local process runs. |
-| `Invoke-WithAwake` | `iawake` | Wraps a `{ ScriptBlock }` or `.ps1`/`.exe`/`.cmd`/`.bat`/`.com` file and restores prior state on exit. |
+| `Invoke-WithAwake` | `iawake` | Wraps a `{ ScriptBlock }` or script/executable, or tracks processes started via a Windows shortcut, URI, or detached launcher. |
 | `Get-AwakeStatus` | `awakestatus`, `gawake` | Reports session nesting depth, computed ETS properties, and OS-wide `powrprof.dll` flags. |
 | `Export-AwakeAgentSkills` | — | Exports `AGENTS.md`, `CLAUDE.md`, and `.agents/skills/keep-alive/SKILL.md` for AI coding tools. |
 
@@ -96,6 +96,14 @@ iawake -Quiet { Get-ChildItem C:\Logs -Recurse } | Export-Csv .\logs.csv -NoType
 # Preview a validated script file without running it
 iawake -FilePath .\Invoke-Build.ps1 -WhatIf
 ```
+
+Use `-LaunchTarget` (v2.6.0 or later) on the **local Windows client** for a Windows App shortcut:
+
+```powershell
+iawake -LaunchTarget '.\Cloud PC.lnk' -ProcessNameRegex '^msrdc$' -PickerMode Auto
+```
+
+This tracks the selected client process, not the Remote Desktop connection itself. Use the picker if the client reuses a process. If the selected process stays open after disconnecting, release Awake with `Ctrl+C`. See [Tracking a shortcut, URI, or detached launcher](docs/operations/user-guide.md#tracking-a-shortcut-uri-or-detached-launcher).
 
 ### 3. Inspecting Status & ETS Properties (`Get-AwakeStatus` / `awakestatus`)
 
@@ -159,7 +167,7 @@ $workspace = '..\awake-workspace' # Replace with your intended workspace.
 
 - **Idle Sleep Only:** `SetThreadExecutionState` prevents *idle-triggered* system sleep and display power-off under the active Windows power plan. It does not block manual user sleep, hardware lid-close actions, or critical battery hibernation.
 - **GPO Inactivity Lock Screens:** On enterprise/STIG-hardened endpoints, Group Policy (`Interactive logon: Machine inactivity limit`) monitors physical HID input separately from `SetThreadExecutionState`. Even if the lock screen engages, `PSAwake` keeps the underlying Windows session and background tasks awake and running.
-- **Detached Child Processes:** When wrapping a launcher that spawns a background GUI process and exits immediately, pass `-Wait` (e.g., `iawake { Start-Process .\setup.exe -Wait }`) so the wake lock persists until the child process exits. See [Troubleshooting](docs/operations/troubleshooting.md) for details.
+- **Detached or Brokered Launches:** `Start-Process -Wait` can work for ordinary descendant trees. Use `iawake -LaunchTarget` when the shell broker or launcher breaks that tree. The wake request affects local idle power only; it does not change Remote Desktop idle or disconnect policy.
 
 ---
 

@@ -36,10 +36,11 @@ This specification defines the functional, non-functional, interface, packaging,
 - **FR-02.5:** `Start-Awake` MUST declare `[OutputType([void])]`.
 
 ### FR-03: Scoped Workload Execution (`Invoke-WithAwake` / Alias `iawake`)
-- **FR-03.1:** `Invoke-WithAwake` MUST support two parameter sets:
+- **FR-03.1:** `Invoke-WithAwake` MUST support three parameter sets:
   - `ScriptBlock` (default): `-ScriptBlock [scriptblock]` (Mandatory, Position 0).
   - `FilePath`: `-FilePath [string]` (Mandatory).
-- **FR-03.2:** Common parameters: `-Name [string]`, `-ArgumentList [object[]]`, `-DisplayOn`, `-Quiet`, plus `SupportsShouldProcess = $true`.
+  - `LaunchTarget`: Mandatory literal `.lnk`, `.url`, `.appref-ms`, `.exe`, or absolute non-file URI; optional native arguments for `.exe` only.
+- **FR-03.2:** Common parameters: `-Name [string]`, `-DisplayOn`, `-Quiet`, plus `SupportsShouldProcess = $true`. `-ArgumentList [object[]]` applies to the direct `ScriptBlock` and `FilePath` sets only.
 - **FR-03.3:** `-FilePath` MUST strictly validate that:
   1. The path exists (throws `*Cannot find*` otherwise).
   2. The path is not a directory (throws `*directory*` otherwise).
@@ -48,6 +49,9 @@ This specification defines the functional, non-functional, interface, packaging,
 - **FR-03.5:** Native executable exit codes (`$LASTEXITCODE`) MUST be preserved without assigning to automatic variables.
 - **FR-03.6:** Terminating exceptions thrown by the workload MUST propagate unchanged to the caller. Even if state restoration fails under `$ErrorActionPreference = 'Stop'`, the cleanup failure MUST NOT mask the primary workload exception.
 - **FR-03.7:** During `-WhatIf` and stream-6 logging, `Invoke-WithAwake` MUST use `-Name` (or filename for `-FilePath`, or a generic label) and MUST NOT echo raw `ScriptBlock` source in PSAwake-generated messages. This requirement does not cover the caller's input or workload output captured by other logging.
+- **FR-03.8:** Launch mode MUST validate targets and regex before activation, hold an independent wake frame through discovery and waiting, and use generic launch labels without echoing raw URIs or native arguments in module-generated diagnostics. `-WhatIf` MUST NOT enumerate, launch, prompt in the picker, or acquire a frame.
+- **FR-03.9:** Launch discovery MUST be bounded by a monotonic window, filter strictly to the calling Windows session, and require a unique live new regex match for automatic binding. The optional picker MUST support explicit multi-selection, existing processes, rescan and cancellation, and MUST NOT prompt in unattended or unsupported console contexts.
+- **FR-03.10:** Launch tracking MUST revalidate session and `(PID, start time)` around handle acquisition and wait only on retained handles. Cleanup MUST dispose handles and restore the invocation frame on completion, cancellation, or failure without terminating target processes. Tracking does not promise connection-state detection.
 
 ### FR-04: Composable & Thread-Safe State Stack
 - **FR-04.1:** Active wake locks MUST be tracked on per-thread LIFO stacks keyed by `CurrentManagedThreadId` (`$script:AwakeStacks`), enforcing thread and frame-token ownership in `Exit-AwakeState` (`CrossThreadAwakeExit` / `InvalidAwakeFrameOwnership`).
@@ -163,6 +167,14 @@ This specification defines the functional, non-functional, interface, packaging,
 | `MergeExecutionStateFailed` | `Enter-AwakeState` | Terminating | Re-applying merged external thread flags returns `0` (after best-effort rollback) |
 | `CrossThreadAwakeExit` | `Exit-AwakeState` | Terminating | Exiting a wake-lock frame from a thread other than its owner |
 | `InvalidAwakeFrameOwnership` | `Exit-AwakeState` | Terminating | Exiting a wake-lock frame that is not the active top frame on the thread |
+| `AwakeInvalidLaunchTarget` | `Resolve-AwakeLaunchTarget` | Terminating | Target is not a supported literal file or non-file absolute URI. |
+| `AwakeInvalidLaunchArguments` | `Invoke-WithAwake` | Terminating | Launch arguments supplied for a shortcut or URI. |
+| `AwakeInvalidProcessNameRegex` | `ConvertTo-AwakeProcessRegex` | Terminating | Invalid process-name regex. |
+| `AwakeProcessNameRegexTimeout` | `Read-AwakeLaunchProcessIdentity` | Terminating | Process-name regex exceeds 50 ms per match. |
+| `AwakeShellLaunchFailed` | `Invoke-AwakeShellLaunch` | Terminating | Windows could not open the target. |
+| `AwakeLaunchRequiresUserSession` | `Invoke-AwakeLaunchTracking` | Terminating | No local Windows user session. |
+| `AwakeLaunchPickerUnavailable` | `Invoke-AwakeLaunchTracking` | Terminating | Always was requested without a supported interactive console. |
+| `AwakeLaunchUnresolved` | `Invoke-AwakeLaunchTracking` | Terminating | No unique eligible match, or the selected identity could not be opened, and no picker is available. |
 | `RestoreExecutionStateFailed` | `Restore-AwakeNativeState` via `Exit-AwakeState` | Non-terminating during public command cleanup | Restoring the prior state is unsuccessful after two attempts; the frame is retained for recovery |
 
 ---

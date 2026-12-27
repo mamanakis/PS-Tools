@@ -13,6 +13,8 @@
 | **Architects & Porters** | [System Architecture](architecture/system-architecture.md)<br>[Behavioral Specification](requirements/behavioral-spec.md)<br>[ADR Index](architecture/adr/README.md) | Runtime views, per-thread lock stack lifecycle, language-agnostic Win32 FFI contracts, conformance vectors, and design trade-offs. |
 | **QA, Security & Release** | [Software Requirements (SRS)](requirements/srs.md)<br>[Traceability Matrix (RTM)](verification/traceability-matrix.md)<br>[Release Process](governance/release-process.md) | Requirements, test mapping, and tag-triggered release gates. |
 
+For the launcher design, see [ADR-005: Brokered Launch Tracking](architecture/adr/ADR-005-brokered-launch-tracking.md).
+
 ---
 
 ## Documentation Tree Overview
