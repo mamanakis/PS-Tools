@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.5.8] - 2026-12-26
+
+### Fixed
+- Preserve Pester evidence for post-merge CI when GitHub drops the source run’s PR association. A separate workflow attests the original receipt ZIPs before merge so pushes to `main` can verify the results without a manually pinned recorder revision.
+- Keep reuse opt-in and evaluate each PowerShell edition separately. Skip Pester only when the signed receipt matches the original job, exact Git tree, and toolchain. Run Pester fresh if verification fails or no matching receipt is available. Release verification is unchanged.
+
+### Documentation
+- Document the report-only rollout and how to verify both reuse and fresh-run behavior before enabling reuse.
+
 ## [2.5.7] - 2026-12-26
 
 ### Security
@@ -187,7 +196,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial `PSAwake` module release featuring `Start-Awake` (`awake`), `Invoke-WithAwake` (`iawake`), strongly typed C# `[Flags] uint` `ExecutionState` interop, and argument tab-completers.
 
-[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.5.7...HEAD
+[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.5.8...HEAD
+[2.5.8]: https://github.com/mamanakis/PS-Tools/compare/v2.5.7...v2.5.8
 [2.5.7]: https://github.com/mamanakis/PS-Tools/compare/v2.5.6...v2.5.7
 [2.5.6]: https://github.com/mamanakis/PS-Tools/compare/v2.5.5...v2.5.6
 [2.5.5]: https://github.com/mamanakis/PS-Tools/compare/v2.5.4...v2.5.5
