@@ -1024,6 +1024,44 @@ function Get-AwakeTrackedProcessIdentity {
     finally { if ($null -ne $process) { $process.Dispose() } }
 }
 
+function Wait-AwakeWorkerIo {
+    [CmdletBinding()]
+    [OutputType([void])]
+    param(
+        [System.Threading.Tasks.Task]$Operation,
+        [System.Diagnostics.Stopwatch]$Clock,
+        [int]$ReadyTimeoutSeconds,
+        [string]$TimeoutMessage
+    )
+
+    while (-not $Operation.Wait(100)) {
+        if ($Clock.Elapsed.TotalSeconds -ge $ReadyTimeoutSeconds) { throw $TimeoutMessage }
+    }
+}
+
+function Send-AwakeWorkerRequest {
+    [CmdletBinding()]
+    [OutputType([void])]
+    param(
+        [System.IO.Stream]$Stream,
+        [hashtable]$Spec,
+        [System.Diagnostics.Stopwatch]$Clock,
+        [int]$ReadyTimeoutSeconds
+    )
+
+    $payload = ConvertTo-AwakeRequestWire -Value $Spec
+    $bytes = [Text.Encoding]::ASCII.GetBytes("$payload`n")
+    $waitArgs = @{
+        Clock = $Clock
+        ReadyTimeoutSeconds = $ReadyTimeoutSeconds
+        TimeoutMessage = 'Timed out sending the Awake request to the worker.'
+    }
+    Wait-AwakeWorkerIo @waitArgs -Operation ($Stream.WriteAsync($bytes, 0, $bytes.Length))
+    # Writing through StandardInput.BaseStream bypasses StreamWriter.AutoFlush.
+    # Flush small frames before waiting for a reply so the worker can read the line.
+    Wait-AwakeWorkerIo @waitArgs -Operation ($Stream.FlushAsync())
+}
+
 function Invoke-AwakeDetachedWorker {
     [CmdletBinding()]
     [OutputType('PSAwake.Request')]
@@ -1047,16 +1085,10 @@ function Invoke-AwakeDetachedWorker {
     try {
         $null = $worker.StandardError.ReadToEndAsync()
         $reply = $worker.StandardOutput.ReadLineAsync()
-        $payload = ConvertTo-AwakeRequestWire -Value $Spec
-        $bytes = [Text.Encoding]::ASCII.GetBytes("$payload`n")
-        $send = $worker.StandardInput.BaseStream.WriteAsync($bytes, 0, $bytes.Length)
         $clock = [System.Diagnostics.Stopwatch]::StartNew()
-        while (-not $send.Wait(100)) {
-            if ($clock.Elapsed.TotalSeconds -ge $ReadyTimeoutSeconds) { throw 'Timed out sending the Awake request to the worker.' }
-        }
-        while (-not $reply.Wait(100)) {
-            if ($clock.Elapsed.TotalSeconds -ge $ReadyTimeoutSeconds) { throw 'Timed out waiting for the background Awake worker.' }
-        }
+        Send-AwakeWorkerRequest -Stream $worker.StandardInput.BaseStream -Spec $Spec -Clock $clock -ReadyTimeoutSeconds $ReadyTimeoutSeconds
+        Wait-AwakeWorkerIo -Operation $reply -Clock $clock -ReadyTimeoutSeconds $ReadyTimeoutSeconds `
+            -TimeoutMessage 'Timed out waiting for the background Awake worker.'
         if ([string]::IsNullOrWhiteSpace($reply.Result)) {
             throw 'The Awake worker exited before acquisition. Check execution policy and the module installation.'
         }

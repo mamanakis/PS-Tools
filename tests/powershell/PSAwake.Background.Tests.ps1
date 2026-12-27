@@ -388,6 +388,49 @@ Describe 'Awake launch picker input' {
     }
 }
 
+Describe 'Awake worker startup transport' {
+    It 'Flushes a small request frame without waiting for the input stream to close' {
+        $sink = [System.IO.MemoryStream]::new()
+        try {
+            $buffered = [System.IO.BufferedStream]::new($sink, 4096)
+            try {
+                $result = & (Get-Module -Name PSAwake) {
+                    param($Stream, $Sink)
+                    $spec = @{ Command = 'Start-Awake'; Options = @{ Seconds = 4 } }
+                    $clock = [System.Diagnostics.Stopwatch]::StartNew()
+                    Send-AwakeWorkerRequest -Stream $Stream -Spec $spec -Clock $clock -ReadyTimeoutSeconds 5
+                    $wire = [Text.Encoding]::ASCII.GetString($Sink.ToArray())
+                    [pscustomobject]@{
+                        EndsWithNewline = $wire.EndsWith("`n", [System.StringComparison]::Ordinal)
+                        Request = ConvertFrom-AwakeRequestWire -Line $wire.TrimEnd([char]10)
+                    }
+                } $buffered $sink
+
+                $buffered.CanWrite | Should -BeTrue
+                $result.EndsWithNewline | Should -BeTrue
+                $result.Request.Command | Should -BeExactly 'Start-Awake'
+                $result.Request.Options.Seconds | Should -Be 4
+            }
+            finally { $buffered.Dispose() }
+        }
+        finally { $sink.Dispose() }
+    }
+
+    It 'Reports the supplied timeout when worker I/O does not complete' {
+        $pending = [System.Threading.Tasks.TaskCompletionSource[bool]]::new()
+        try {
+            {
+                & (Get-Module -Name PSAwake) {
+                    param($Operation)
+                    $clock = [System.Diagnostics.Stopwatch]::StartNew()
+                    Wait-AwakeWorkerIo -Operation $Operation -Clock $clock -ReadyTimeoutSeconds 0 -TimeoutMessage 'Fixture I/O timeout.'
+                } $pending.Task
+            } | Should -Throw '*Fixture I/O timeout*'
+        }
+        finally { [void]$pending.TrySetCanceled() }
+    }
+}
+
 Describe 'Awake background failure paths' {
     It 'Propagates a failed startup acknowledgement without returning a request' -Skip:($env:OS -ne 'Windows_NT') {
         {
