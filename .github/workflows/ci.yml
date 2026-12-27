@@ -56,6 +56,8 @@ jobs:
     permissions:
       contents: read
       actions: read
+      attestations: read
+      pull-requests: read
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -88,7 +90,10 @@ jobs:
 
       - name: Run Pester Suite & Enforce Coverage
         id: pester
-        if: steps.evidence.outcome != 'success' || steps.evidence.outputs.reuse != 'true'
+        if: >-
+          github.event_name != 'push' || github.ref != 'refs/heads/main' ||
+          vars.PSAWAKE_CI_REUSE != 'true' || steps.evidence.outcome != 'success' ||
+          steps.evidence.outputs.reuse != 'true'
         shell: pwsh
         env:
           MATRIX_SHELL: ${{ matrix.shell }}
