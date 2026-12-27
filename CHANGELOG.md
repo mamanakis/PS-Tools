@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.5.9] - 2026-12-26
+
 ### Fixed
 - Require both NUnit and JaCoCo reports from passing fresh CI Pester jobs, retain the reports by PowerShell edition and attempt, and record optional reuse receipts only after report upload succeeds.
 - Run the POSIX security regression fixtures on Ubuntu and require their result in `PSAwake Required`, without moving Windows verification off Windows.
@@ -203,7 +205,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial `PSAwake` module release featuring `Start-Awake` (`awake`), `Invoke-WithAwake` (`iawake`), strongly typed C# `[Flags] uint` `ExecutionState` interop, and argument tab-completers.
 
-[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.5.8...HEAD
+[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.5.9...HEAD
+[2.5.9]: https://github.com/mamanakis/PS-Tools/compare/v2.5.8...v2.5.9
 [2.5.8]: https://github.com/mamanakis/PS-Tools/compare/v2.5.7...v2.5.8
 [2.5.7]: https://github.com/mamanakis/PS-Tools/compare/v2.5.6...v2.5.7
 [2.5.6]: https://github.com/mamanakis/PS-Tools/compare/v2.5.5...v2.5.6

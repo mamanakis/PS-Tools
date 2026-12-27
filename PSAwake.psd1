@@ -3,7 +3,7 @@
     RootModule           = 'PSAwake.psm1'
 
     # Version number of this module
-    ModuleVersion        = '2.5.8'
+    ModuleVersion        = '2.5.9'
 
     # Supported PSEditions (Windows PowerShell 5.1 Desktop & PowerShell 7+ Core)
     CompatiblePSEditions = @('Desktop', 'Core')
@@ -82,7 +82,7 @@
             )
             LicenseUri   = 'https://github.com/mamanakis/PS-Tools/blob/main/LICENSE'
             ProjectUri   = 'https://github.com/mamanakis/PS-Tools'
-            ReleaseNotes = 'v2.5.8: Add signed Pester receipts for opt-in reuse on main when the PR passed on the same Git tree and toolchain. Run Pester fresh when no matching receipt can be verified.'
+            ReleaseNotes = 'v2.5.9: Require fresh CI Pester reports before recording reuse receipts and run the POSIX security fixtures on Ubuntu.'
         }
     }
 }
