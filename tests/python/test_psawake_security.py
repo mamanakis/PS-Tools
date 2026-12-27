@@ -125,14 +125,23 @@ class SecurityGateTests(unittest.TestCase):
                     else:
                         self.assertFalse(output.exists())
 
-    def test_ci_rejects_missing_security_verification(self):
+    def test_ci_requires_security_verification_and_successful_fixtures(self):
         ci = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
         report = ci.split('      - name: Report required CI and security results\n', 1)[1]
         shell = textwrap.dedent(report.split('        run: |\n', 1)[1].split('\n      - name:', 1)[0])
+        cases = [({}, 0), ({'SECURITY_VERIFIED': ''}, 1), ({'SECURITY': 'failure'}, 1)]
+        cases.extend(({'SECURITY_FIXTURES': result}, 1) for result in ('failure', 'cancelled', 'skipped', ''))
         with tempfile.TemporaryDirectory() as work:
+            summary = Path(work) / 'summary'
             env = os.environ | dict(LINT='success', PESTER='success', PACKAGE='success', ACCEPTANCE='success',
-                                    GITHUB_STEP_SUMMARY=str(Path(work) / 'summary'))
-            for status, verified, expected in (('success', 'true', 0), ('success', '', 1), ('failure', 'true', 1)):
-                run = subprocess.run(['bash', '-s'], input=shell, capture_output=True, text=True,
-                                     env=env | dict(SECURITY=status, SECURITY_VERIFIED=verified))
-                self.assertEqual(run.returncode, expected, run.stderr)
+                                    SECURITY_FIXTURES='success', SECURITY='success', SECURITY_VERIFIED='true',
+                                    GITHUB_STEP_SUMMARY=str(summary))
+            for changes, expected in cases:
+                with self.subTest(changes=changes):
+                    summary.unlink(missing_ok=True)
+                    run = subprocess.run(['bash', '-s'], input=shell, capture_output=True, text=True,
+                                         env=env | changes)
+                    self.assertEqual(run.returncode, expected, run.stderr)
+                    fixture_result = changes.get('SECURITY_FIXTURES', 'success') or 'not reported'
+                    self.assertIn(f'| Security regression fixtures (Ubuntu) | Required | {fixture_result} |',
+                                  summary.read_text(encoding='utf-8'))

@@ -24,6 +24,22 @@ jobs:
     permissions:
       contents: read
 
+  security-fixtures:
+    name: Security Regression Fixtures (Ubuntu)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test Trivy staging and security gates
+        shell: bash
+        run: python3 -B -m unittest discover -s tests/python -p 'test_psawake_security.py' -v
+
   lint:
     name: Format Check, PSScriptAnalyzer & Manifest Check
     runs-on: windows-latest
@@ -104,6 +120,11 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $result = .\Invoke-Build.ps1 -InstallTools -SkipStatic -SkipPackage -Coverage -ReportTag $env:MATRIX_TAG -Verbosity Normal -PassThru
           if (-not $result.Succeeded) { throw 'Pester and coverage gate did not succeed.' }
+          foreach ($report in @("test-results-$env:MATRIX_TAG.xml", "coverage-$env:MATRIX_TAG.xml")) {
+              if (-not (Test-Path -LiteralPath $report -PathType Leaf) -or (Get-Item -LiteralPath $report).Length -eq 0) {
+                  throw "Missing or empty CI Pester report: $report"
+              }
+          }
           try {
               $value = $result.CoveragePercent.ToString([System.Globalization.CultureInfo]::InvariantCulture)
               [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, ('coverage_percent=' + $value + [char]10), [System.Text.UTF8Encoding]::new($false))
@@ -114,20 +135,25 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload Test & Coverage Artifacts
+        id: reports
         if: always() && steps.pester.outcome != 'skipped'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pester-artifacts-${{ matrix.tag }}
+          name: pester-artifacts-${{ matrix.tag }}-attempt-${{ github.run_attempt }}
           path: |
             test-results-${{ matrix.tag }}.xml
             coverage-${{ matrix.tag }}.xml
+          if-no-files-found: ${{ steps.pester.outcome == 'success' && 'error' || 'warn' }}
           retention-days: 14
 
       - name: Record fresh Pester evidence
         id: receipt
         timeout-minutes: 2
         continue-on-error: true
-        if: steps.pester.outcome == 'success' && steps.pester.outputs.coverage_percent != '' && steps.evidence.outputs.artifact != ''
+        if: >-
+          steps.pester.outcome == 'success' && steps.reports.outcome == 'success' &&
+          steps.reports.outputs.artifact-id != '' && steps.pester.outputs.coverage_percent != '' &&
+          steps.evidence.outputs.artifact != ''
         shell: pwsh
         env:
           MATRIX_TAG: ${{ matrix.tag }}
@@ -248,7 +274,7 @@ jobs:
   required:
     name: PSAwake Required
     if: ${{ always() }}
-    needs: [lint, test, package, installer-acceptance, security]
+    needs: [lint, test, package, installer-acceptance, security-fixtures, security]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions: {}
@@ -260,6 +286,7 @@ jobs:
           PESTER: ${{ needs.test.result }}
           PACKAGE: ${{ needs.package.result }}
           ACCEPTANCE: ${{ needs.installer-acceptance.result }}
+          SECURITY_FIXTURES: ${{ needs.security-fixtures.result }}
           SECURITY: ${{ needs.security.result }}
           SECURITY_VERIFIED: ${{ needs.security.outputs.verified }}
         run: |
@@ -274,11 +301,13 @@ jobs:
             printf '| Pester and coverage (both editions) | CI | %s |\n' "${PESTER:-not reported}"
             printf '| Offline installer build and smoke | CI | %s |\n' "${PACKAGE:-not reported}"
             printf '| Exact installer acceptance (both editions) | CI | %s |\n' "${ACCEPTANCE:-not reported}"
+            printf '| Security regression fixtures (Ubuntu) | Required | %s |\n' "${SECURITY_FIXTURES:-not reported}"
             printf '| Security checks | Required | %s |\n' "${SECURITY:-not reported}"
             printf '\nSee the security gate summary for individual scan verdicts and the advisory pin-age result.\n'
           } >> "$GITHUB_STEP_SUMMARY"
           if [[ "$LINT" != success || "$PESTER" != success ||
-                "$PACKAGE" != success || "$ACCEPTANCE" != success || "$SECURITY" != success ]]; then
+                "$PACKAGE" != success || "$ACCEPTANCE" != success ||
+                "$SECURITY_FIXTURES" != success || "$SECURITY" != success ]]; then
             echo 'One or more required CI or security lanes did not succeed.' >&2
             exit 1
           fi

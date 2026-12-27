@@ -81,7 +81,7 @@ Substitute a real candidate version matching the committed manifest and changelo
 
 PSAwake CI runs on PRs, pushes to `main`/`master`, merge queue check requests, and manual dispatch. The evidence steps use Python, GitHub's API, and runner-provided `gh`; they do not use the contributor helper. The Pester matrix still reports both existing check names. Lint, Markdown links, installer build/smoke, and release verification always execute as before. PR, merge queue, and manually dispatched CI runs always run Pester fresh, as do pushes to `master`.
 
-A fresh test run uploads its normal NUnit and JaCoCo reports and a separate small JSON receipt (14-day retention). `git rev-parse 'HEAD^{tree}'` after checkout identifies the tracked snapshot. An exact evidence key also includes each leg's Windows image/build/architecture, PowerShell and pinned Pester versions, and coverage floor. The tree covers committed test scripts, tooling, settings, and the workflow. Changes to these inputs, a missing receipt, bad digest, ambiguous provenance, a skipped/failed test, or an API error cause a retest. Reuse does not create a new fresh receipt. An accepted receipt gets a link to the original Pester job and coverage in the `main` run summary.
+Each passing fresh test leg requires nonempty NUnit and JaCoCo reports. CI uploads them by PowerShell edition and workflow attempt (14-day retention), then may record a separate small JSON receipt only after the report upload succeeds. `git rev-parse 'HEAD^{tree}'` after checkout identifies the tracked snapshot. An exact evidence key also includes each leg's Windows image/build/architecture, PowerShell and pinned Pester versions, and coverage floor. The tree covers committed test scripts, tooling, settings, and the workflow. Changes to these inputs, a missing receipt, bad digest, ambiguous provenance, a skipped/failed test, or an API error cause a retest. Reuse does not create a new fresh receipt. An accepted receipt gets a link to the original Pester job and coverage in the `main` run summary.
 
 ### Per-edition decision flow
 
@@ -111,7 +111,11 @@ A matching key only locates receipts. The separate **PSAwake Pester Evidence**
 workflow runs after successful PR CI. It checks out its own revision of `main`,
 not PR code. While the same-repository PR is open, it checks the exact run
 attempt and both fresh jobs, then attests each original receipt ZIP (not the
-extracted JSON) with the PR, base, tested tree, and receipt details.
+extracted JSON) with the PR, base, tested tree, and receipt details. The consumer
+makes its decision per edition, but publishing is coupled: both source receipts
+and a successful recorder run are required. If either edition's receipt cannot
+be captured or attested, the other edition can also lose reuse eligibility and
+run Pester fresh. The recorder remains optional for merging.
 
 On a push to `main`, the verifier checks the recorder workflow and its revision
 against the push's previous `main` tip (`before`). It checks that the signed
