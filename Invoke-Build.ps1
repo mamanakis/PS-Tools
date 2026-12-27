@@ -220,6 +220,7 @@ if ($FixEncoding) {
         '.github\ISSUE_TEMPLATE\feature_request.md',
         '.github\ISSUE_TEMPLATE\config.yml',
         '.github\workflows\ci.yml',
+        '.github\workflows\pester-evidence.yml',
         '.github\workflows\release.yml'
     )
     foreach ($rel in $lfTargets) {
