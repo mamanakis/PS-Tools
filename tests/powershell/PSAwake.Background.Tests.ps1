@@ -230,6 +230,24 @@ Describe 'Awake request registry and cancellation' {
         $rows[0].WaitingOn | Should -BeNullOrEmpty
     }
 
+    It 'Projects a local end time and rounds the monotonic time remaining' {
+        Mock -ModuleName PSAwake Get-AwakeMonotonicTime { return 10.5 }
+        $deadlineUtc = ([datetimeoffset]'2030-01-02T03:04:05Z').UtcDateTime
+        $data = [pscustomobject]@{
+            Id = [guid]::NewGuid().ToString('N'); Name = 'Timed request'; SourceCommand = 'Start-Awake'
+            Background = $true; OwnerProcessId = $PID; DisplayOn = $false
+            EndTicks = $deadlineUtc.Ticks; DeadlineSeconds = 13; Processes = @()
+        }
+        $row = & (Get-Module -Name PSAwake) {
+            param($Data)
+            ConvertTo-AwakeRequestStatus -Data $Data
+        } $data
+
+        $row.Mode | Should -BeExactly 'Background'
+        $row.TargetEndTime | Should -Be ($deadlineUtc.ToLocalTime())
+        $row.Remaining | Should -Be ([timespan]::FromSeconds(3))
+    }
+
     It 'Updates the visible target list without changing an earlier status snapshot' {
         $frame = [pscustomobject]@{
             Id = [guid]::NewGuid(); OperationName = 'Multi-target'; SourceCommand = 'Invoke-WithAwake'
@@ -254,6 +272,8 @@ Describe 'Awake request registry and cancellation' {
         } $frame $pair
 
         $results.Before.Mode | Should -Be 'Foreground'
+        $results.Before.TargetEndTime | Should -BeNullOrEmpty
+        $results.Before.Remaining | Should -BeNullOrEmpty
         $results.Before.WaitingOn | Should -BeExactly 'firstClient (41), secondClient (42)'
         $results.After.Id | Should -Be $frame.Id
         $results.After.WaitingOn | Should -BeExactly 'secondClient (42)'

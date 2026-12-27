@@ -970,6 +970,11 @@ function ConvertTo-AwakeRequestStatus {
     $end = if ($Data.EndTicks -gt 0) { [datetime]::new([long]$Data.EndTicks, [DateTimeKind]::Utc) }
     $remaining = if ($null -ne $Data.DeadlineSeconds) { [double]$Data.DeadlineSeconds - (Get-AwakeMonotonicTime) }
     elseif ($null -ne $end) { ($end - [datetime]::UtcNow).TotalSeconds }
+    # Windows PowerShell 5.1 can misparse a branch without else in a hash literal.
+    $targetEndTime = if ($null -ne $end) { $end.ToLocalTime() }
+    $remainingTime = if ($null -ne $remaining) {
+        [timespan]::FromSeconds([math]::Max(0, [math]::Ceiling($remaining)))
+    }
     $processes = @($Data.Processes | Where-Object { $null -ne $_ } | ForEach-Object {
             [pscustomobject]@{ ProcessName = [string]$_.ProcessName; ProcessId = [int]$_.ProcessId }
         })
@@ -981,8 +986,8 @@ function ConvertTo-AwakeRequestStatus {
         SourceCommand = $Data.SourceCommand
         DisplayOn = [bool]$Data.DisplayOn
         OwnerProcessId = [int]$Data.OwnerProcessId
-        TargetEndTime = if ($null -ne $end) { $end.ToLocalTime() }
-        Remaining = if ($null -ne $remaining) { [timespan]::FromSeconds([math]::Max(0, [math]::Ceiling($remaining))) }
+        TargetEndTime = $targetEndTime
+        Remaining = $remainingTime
         Processes = $processes
         WaitingOn = ($processes | ForEach-Object { '{0} ({1})' -f $_.ProcessName, $_.ProcessId }) -join ', '
     }
