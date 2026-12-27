@@ -218,6 +218,13 @@ class DocsLinkTests(unittest.TestCase):
             self.assertTrue(errors[1].startswith('gone.md: cannot read Markdown'))
 
 
+def _engine_env(engine, **extra):
+    env = {key: value for key, value in os.environ.items()
+           if engine != 'powershell' or key.upper() != 'PSMODULEPATH'}
+    env.update(extra)
+    return env
+
+
 @unittest.skipUnless(os.name == 'nt', 'Runs in the Windows CI lint job.')
 class StagedWorkflowTests(unittest.TestCase):
     def test_yaml_paths_and_partial_staging_on_both_engines(self):
@@ -237,7 +244,7 @@ class StagedWorkflowTests(unittest.TestCase):
 
                 shell = shutil.which(engine)
                 self.assertIsNotNone(shell)
-                env = dict(os.environ, PATH=str(Path(sys.executable).parent) + os.pathsep + os.environ['PATH'])
+                env = _engine_env(engine, PATH=str(Path(sys.executable).parent) + os.pathsep + os.environ['PATH'])
 
                 def run_checker():
                     return subprocess.run(
@@ -284,10 +291,11 @@ class WorkflowHelperTests(unittest.TestCase):
 
                 shell = shutil.which(engine)
                 self.assertIsNotNone(shell)
+                env = _engine_env(engine)
 
                 def call(command):
                     return subprocess.run([shell, '-NoProfile', '-NonInteractive', '-Command', command],
-                                          cwd=root, encoding=locale.getpreferredencoding(False),
+                                          cwd=root, env=env, encoding=locale.getpreferredencoding(False),
                                           errors='replace', capture_output=True, timeout=30)
 
                 git('init', '-q', '-b', 'test-branch')
@@ -390,8 +398,8 @@ else:
                 shim.write_bytes(b'@echo off\r\nexit /b 111\r\n')
                 shell = shutil.which(engine)
                 self.assertIsNotNone(shell)
-                env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'], GUIDE_HEAD=sha,
-                           GUIDE_PYTHON=sys.executable, GUIDE_FIXTURE=str(fixture))
+                env = _engine_env(engine, PATH=str(root) + os.pathsep + os.environ['PATH'], GUIDE_HEAD=sha,
+                                  GUIDE_PYTHON=sys.executable, GUIDE_FIXTURE=str(fixture))
                 self.assertEqual(Path(shutil.which('gh', path=env['PATH'])), shim)
 
                 def call(arguments, expect_success=True):
