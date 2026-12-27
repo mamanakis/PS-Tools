@@ -274,10 +274,11 @@ flowchart TB
 
     subgraph CI["ci.yml: push, PR, merge queue, or manual"]
         Lint["lint<br/>Read-only format check, manifest, PSScriptAnalyzer"]
-        Test["test: PowerShell 7 and Windows PowerShell 5.1<br/>Pester and 85% coverage threshold<br/>Fresh: upload reports and evidence; reuse: link originating job"]
+        Test["test: PowerShell 7 and Windows PowerShell 5.1<br/>Pester and 85% coverage threshold<br/>Fresh: require both reports before recording evidence; reuse: link originating job"]
         Package["package<br/>Build and smoke-test the offline installer<br/>Upload installer and its SHA-256 hash"]
         Accept["installer-acceptance: Core and Desktop<br/>Exact CI artifact; lifecycle and native tests"]
         Security["Trivy, zizmor, Pinact<br/>Shared security gate"]
+        Fixtures["security-fixtures: Ubuntu<br/>Offline Trivy staging and gate tests"]
         Report["PSAwake Required<br/>Consolidated report; CI and security must pass"]
         Package --> Accept
         Lint --> Report
@@ -285,6 +286,7 @@ flowchart TB
         Package --> Report
         Accept --> Report
         Security --> Report
+        Fixtures --> Report
     end
 
     subgraph Release["release.yml: v* tags or manual verification rehearsal"]
