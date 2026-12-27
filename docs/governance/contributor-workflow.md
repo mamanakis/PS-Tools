@@ -83,6 +83,35 @@ PSAwake CI runs on PRs, pushes to `main`/`master`, merge queue check requests, a
 
 A fresh test run uploads its normal NUnit and JaCoCo reports and a separate small JSON receipt (14-day retention). `git rev-parse 'HEAD^{tree}'` after checkout identifies the tracked snapshot. An exact evidence key also includes each leg's Windows image/build/architecture, PowerShell and pinned Pester versions, and coverage floor. The tree covers committed test scripts, tooling, settings, and the workflow. Changes to these inputs, a missing receipt, bad digest, ambiguous provenance, a skipped/failed test, or an API error cause a retest. Reuse does not create a new fresh receipt. An accepted receipt gets a link to the original Pester job and coverage in the `main` run summary.
 
+### Per-edition decision flow
+
+PSAwake CI makes this decision separately for `pwsh7` and `winps51`.
+
+```mermaid
+flowchart TD
+    Trigger{"Push to main?"}
+    Lookup["Look up the exact tree and toolchain key"]
+    Verified{"Trusted PR receipt verified?"}
+    OptIn{"PSAWAKE_CI_REUSE is true?"}
+    Report["Would reuse<br/>Link the original fresh job"]
+    Reuse["Link the original job<br/>Skip Pester for this edition only"]
+    Fresh["Run Pester and enforce coverage"]
+
+    Trigger -->|No| Fresh
+    Trigger -->|Yes| Lookup
+    Lookup --> Verified
+    Verified -->|No or unavailable| Fresh
+    Verified -->|Yes| OptIn
+    OptIn -->|No| Report
+    Report --> Fresh
+    OptIn -->|Yes| Reuse
+```
+
+A matching key locates candidates; it does not establish PR provenance. A source
+run with an empty `pull_requests` list cannot supply a reusable receipt. During
+report-only validation, record the source run ID, attempt, and `pull_requests`
+field while the PR is open. Check the same run again when the merge push starts.
+
 ### Maintainer rollout
 
 1. In GitHub **Settings → Secrets and variables → Actions → Variables**, set `PSAWAKE_CI_TRUSTED_ACTORS` to the GitHub login(s) of maintainers who control the source branches (comma or space separated). Do not add bots or general contributors. Without this variable, all Pester jobs run fresh. Receipts are accepted only from same-repository, successful `pull_request` runs to `main` by allowlisted original and triggering actors; only grant access to branches trusted maintainers control. Do not enable reuse if those branches or accounts are not a suitable trust boundary.
