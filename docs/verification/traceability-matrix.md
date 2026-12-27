@@ -1,12 +1,12 @@
 # PSAwake — Requirements Traceability Matrix (RTM)
 
-This matrix provides bidirectional V-Model traceability across the [Software Requirements Specification (SRS)](../requirements/srs.md), [Behavioral Specification](../requirements/behavioral-spec.md), [Detailed Design](../architecture/detailed-design.md), and automated verification gates in `tests/powershell/`, `Invoke-Build.ps1`, and `.github/workflows/`.
+This matrix provides bidirectional V-Model traceability across the [Software Requirements Specification (SRS)](../requirements/srs.md), [Behavioral Specification](../requirements/behavioral-spec.md), [Detailed Design](../architecture/detailed-design.md), and automated verification gates in `tests/powershell/`, `tests/python/`, `Invoke-Build.ps1`, and `.github/workflows/`.
 
 ---
 
 ## 1. Functional Requirements Traceability (`FR-01` – `FR-11`)
 
-| Req ID | Requirement Summary | Behavioral Spec | Implementation (`PSAwake.psm1` / Tooling) | Verification (Pester / CI) |
+| Req ID | Requirement Summary | Behavioral Spec | Implementation (`PSAwake.psm1` / Tooling) | Verification (Pester / Python / CI) |
 |---|---|---|---|---|
 | **FR-01.1 – FR-01.2** | Official `kernel32.dll!SetThreadExecutionState` bitmasks (`0x80000000`, `0x01`, `0x02`, `0x40`); no synthetic HID input | §1.1 | `Initialize-AwakeInterop`, `Invoke-Win32SetExecutionState`, `Enter-AwakeState`, `Exit-AwakeState` | `Describe 2` (*Acquires state once*), `Describe 4` (*Keeps outer DisplayOn lock active*), `Describe 12` (*Executes indefinite loop*) |
 | **FR-01.3** | Unprivileged `powrprof.dll!CallNtPowerInformation` (`SystemExecutionState = 16`) | §1.2 | `Initialize-AwakeInterop`, `Invoke-Win32GetSystemExecutionState`, `Get-AwakeStatus` | `Describe 10` (*Evaluates ScriptProperties and AliasProperties*), `Describe 12` (*Returns $false for Get-AwakeStatus -Quiet*) |
@@ -30,7 +30,8 @@ This matrix provides bidirectional V-Model traceability across the [Software Req
 | **FR-09.1 – FR-09.2, FR-09.4** | Self-contained installer; payload integrity, encoding, options and isolation | — | `Build-PSAwakeInstaller.ps1` | `Describe 11`, [PKG-01](#priority-verification-cases), and [exact installer acceptance](../../tests/acceptance/PSAwake.Installer.Tests.ps1) on both engines |
 | **FR-09.3** | Transactional staging, integrity and rollback | — | `Build-PSAwakeInstaller.ps1` | Payload/staging: `Describe 11` and acceptance; rollback: [INS-01, INS-02](#priority-verification-cases) |
 | **FR-10.1** | `Invoke-Build.ps1` pre-gates (`-FixEncoding`, `-Format`) and 4 validation gates (including XML well-formedness), coverage options, and `-PassThru` | — | `Invoke-Build.ps1` | `Describe 15` (sandboxed build gates and coverage threshold); separate `Tagged report fixture` (real NUnit/JaCoCo export) |
-| **FR-11.1 – FR-11.2** | Shared gates, build-once release, ZIP/installer runtime byte parity, package README links, and signing the checksum manifest of the tested assets | — | `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `PSAwake.BuildSettings.psd1` | PR checks and exact CI installer acceptance in both editions; [post-merge Pester evidence policy](../governance/contributor-workflow.md#pester-evidence-reuse-on-pushes-to-main); rehearsal when required or chosen; fresh NUnit/JaCoCo reports, both Windows artifact and lifecycle jobs (including per-file runtime SHA-256 parity); tag-triggered release with a signed checksum manifest |
+| **FR-11.1** | Required CI checks, fresh Pester report retention, and optional post-merge Pester reuse | — | [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml), `PSAwake.BuildSettings.psd1` | PR checks and exact CI installer acceptance on both Windows editions; passing fresh Pester legs upload nonempty NUnit and JaCoCo reports by edition and workflow attempt (`pester-artifacts-<tag>-attempt-<n>`) before recording optional receipts; the Ubuntu `security-fixtures` job runs [the Trivy staging and Bash gate regression fixtures](../../tests/python/test_psawake_security.py) and must pass for `PSAwake Required`; see the [post-merge Pester evidence policy](../governance/contributor-workflow.md#pester-evidence-reuse-on-pushes-to-main) for eligible reuse. |
+| **FR-11.2** | Build-once release, ZIP/installer runtime byte parity, package README links, and signing the tested assets’ checksum manifest | — | [`.github/workflows/release.yml`](../../.github/workflows/release.yml), `PSAwake.BuildSettings.psd1` | Rehearsal when required or chosen; fresh NUnit and JaCoCo reports by edition and workflow attempt; exact-asset verification and installer lifecycle checks on both Windows editions (including per-file runtime SHA-256 parity); tag-triggered release with a signed checksum manifest. |
 
 ### Priority verification cases
 
