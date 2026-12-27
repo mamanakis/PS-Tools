@@ -1479,6 +1479,9 @@ Describe '19. Brokered launch tracking' {
             return ($script:launchExitChecks -gt 2)
         }
         Mock -ModuleName PSAwake Show-AwakeLaunchPicker { throw 'Unexpected picker' }
+        Mock -ModuleName PSAwake Register-AwakeRequest {}
+        Mock -ModuleName PSAwake Enter-AwakeLaunchGate {}
+        Mock -ModuleName PSAwake Exit-AwakeLaunchGate {}
     }
 
     AfterEach {
@@ -1605,6 +1608,68 @@ Describe '19. Brokered launch tracking' {
         Should -Invoke -ModuleName PSAwake Invoke-AwakeShellLaunch -Times 1 -Exactly
         Should -Invoke -ModuleName PSAwake Open-AwakeProcessHandle -Times 1 -Exactly -ParameterFilter { $ProcessId -eq $script:oldClient.Id }
         $script:launchFakeHandle.IsClosed | Should -BeTrue
+    }
+
+    It 'LCH-15 Reuses the sole live baseline worker without a picker and reports its real name and PID' {
+        $script:launchProcesses = @()
+        $records = @(Invoke-WithAwake -Name 'Second desktop' -LaunchTarget $script:launchUri -ProcessNameRegex '^msrdc$' `
+                -ReuseExistingProcess -StartupTimeoutSeconds 1 6>&1)
+        $line = $records | Where-Object { $_ -is [System.Management.Automation.InformationRecord] -and $_.MessageData -like '*waiting on*' }
+        $line.MessageData | Should -BeExactly "Awake [Second desktop]: waiting on msrdc.exe (PID $($script:oldClient.Id); existing process)."
+        @($records | Where-Object { $_ -isnot [System.Management.Automation.InformationRecord] }) | Should -HaveCount 0
+        Should -Invoke -ModuleName PSAwake Show-AwakeLaunchPicker -Times 0 -Exactly
+        Should -Invoke -ModuleName PSAwake Invoke-AwakeShellLaunch -Times 1 -Exactly
+        Should -Invoke -ModuleName PSAwake Open-AwakeProcessHandle -Times 1 -Exactly -ParameterFilter { $ProcessId -eq $script:oldClient.Id }
+        $script:launchFakeHandle.IsClosed | Should -BeTrue
+    }
+
+    It 'LCH-16 Rechecks a vanished transient worker without launching the target again' {
+        Mock -ModuleName PSAwake Get-AwakeLocalProcessList {
+            $script:oldClient
+            if ($script:launchCount -gt 0 -and $script:launchClock -ge 0.5 -and $script:launchClock -lt 1.25) {
+                $script:newClient
+            }
+        }
+        Invoke-WithAwake -LaunchTarget $script:launchUri -ProcessNameRegex '^msrdc$' -ReuseExistingProcess -StartupTimeoutSeconds 1 -Quiet
+        Should -Invoke -ModuleName PSAwake Invoke-AwakeShellLaunch -Times 1 -Exactly
+        Should -Invoke -ModuleName PSAwake Open-AwakeProcessHandle -Times 0 -Exactly -ParameterFilter { $ProcessId -eq $script:newClient.Id }
+        Should -Invoke -ModuleName PSAwake Open-AwakeProcessHandle -Times 1 -Exactly -ParameterFilter { $ProcessId -eq $script:oldClient.Id }
+    }
+
+    It 'LCH-17 Refuses an ambiguous baseline and requires an explicit process-name filter for reuse' {
+        Mock -ModuleName PSAwake Get-AwakeLocalProcessList { $script:oldClient; $script:secondClient }
+        { Invoke-WithAwake -LaunchTarget $script:launchUri -ReuseExistingProcess -WhatIf } |
+            Should -Throw -ErrorId 'AwakeReuseRequiresRegex*'
+        { Invoke-WithAwake -LaunchTarget $script:launchUri -ProcessNameRegex '^msrdc$' -ReuseExistingProcess -StartupTimeoutSeconds 1 -Quiet } |
+            Should -Throw -ErrorId 'AwakeLaunchUnresolved*'
+        Should -Invoke -ModuleName PSAwake Open-AwakeProcessHandle -Times 0 -Exactly
+    }
+
+    It 'LCH-18 Releases the serialized launch gate before the steady-state wait' {
+        $script:launchProcesses = @()
+        $script:launchGateReleased = $false
+        Mock -ModuleName PSAwake Exit-AwakeLaunchGate { $script:launchGateReleased = $true }
+        Mock -ModuleName PSAwake Start-Sleep {
+            $script:launchGateReleased | Should -BeTrue
+            $script:launchClock += 1
+        } -ParameterFilter { $Milliseconds -eq 1000 }
+        Invoke-WithAwake -LaunchTarget $script:launchUri -ProcessNameRegex '^msrdc$' -ReuseExistingProcess -StartupTimeoutSeconds 1 -Quiet
+    }
+
+    It 'LCH-19 Hands a background launch to a worker without a console-side wake frame or launch' {
+        Mock -ModuleName PSAwake Invoke-AwakeDetachedWorker {
+            $Spec.Options.ReuseExistingProcess | Should -BeTrue
+            $Spec.Options.ProcessNameRegex | Should -Be '^msrdc$'
+            [pscustomobject]@{ Id = [guid]::NewGuid(); Mode = 'Background' }
+        }
+        { Invoke-WithAwake -LaunchTarget $script:launchUri -ProcessNameRegex '^msrdc$' -Background -PickerMode Always -WhatIf } |
+            Should -Throw -ErrorId 'AwakeBackgroundRequiresNoPicker*'
+        Invoke-WithAwake -LaunchTarget $script:launchUri -ProcessNameRegex '^msrdc$' -Background -WhatIf
+        $request = Invoke-WithAwake -LaunchTarget $script:launchUri -ProcessNameRegex '^msrdc$' -ReuseExistingProcess -Background
+        $request.Mode | Should -Be 'Background'
+        Should -Invoke -ModuleName PSAwake Invoke-AwakeDetachedWorker -Times 1 -Exactly
+        Should -Invoke -ModuleName PSAwake Invoke-AwakeShellLaunch -Times 0 -Exactly
+        Should -Invoke -ModuleName PSAwake Invoke-Win32SetExecutionState -Times 0 -Exactly
     }
 
     It 'LCH-09 Keeps the outer wake frame and holds multiple selected processes until the last exit' {

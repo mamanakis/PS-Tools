@@ -4,11 +4,13 @@
     MinCoverage     = 85
     Targets         = @(
         'PSAwake.psm1'
+        'PSAwake.Worker.ps1'
         'PSAwake.psd1'
         'PSAwake.ps1'
         'Export-AwakeAgentSkills.ps1'
         'tests/powershell/PSAwake.Runtime.Tests.ps1'
         'tests/powershell/PSAwake.Status.Tests.ps1'
+        'tests/powershell/PSAwake.Background.Tests.ps1'
         'tests/powershell/PSAwake.Tooling.Tests.ps1'
         'tests/powershell/PSAwake.TestSetup.ps1'
         'PSScriptAnalyzerSettings.psd1'
@@ -25,6 +27,7 @@
     TestTargets     = @(
         'tests/powershell/PSAwake.Runtime.Tests.ps1'
         'tests/powershell/PSAwake.Status.Tests.ps1'
+        'tests/powershell/PSAwake.Background.Tests.ps1'
         'tests/powershell/PSAwake.Tooling.Tests.ps1'
     )
     CoverageTargets = @(

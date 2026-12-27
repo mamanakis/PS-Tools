@@ -16,12 +16,14 @@ Keeps Windows awake indefinitely, for a fixed duration, until a target timestamp
 | Parameter | Type | Default | Parameter Set | Description |
 |---|---|---|---|---|
 | `-Hours` | `int` | `0` | `Duration` | Hours to stay awake. |
-| `-Minutes` | `int` (Pos 0) | `0` | `Duration` | Minutes to stay awake. The `-TimeLimit` alias also takes **minutes**, unlike PowerToys `--time-limit` (seconds). If all three duration values are `0`, runs until `Ctrl+C`. |
+| `-Minutes` | `int` (Pos 0) | `0` | `Duration` | Minutes to stay awake. The `-TimeLimit` alias also takes **minutes**, unlike PowerToys `--time-limit` (seconds). If all three duration values are `0`, runs until canceled (`Ctrl+C` foreground, `Stop-Awake` background). |
 | `-Seconds` | `int` | `0` | `Duration` | Seconds to stay awake. |
 | `-Until` | `string` (Mandatory) | — | `Until` | Target time-only string (`17:00`, `5:30 PM`, rolls to tomorrow if past) or full timestamp (`2027-01-15 08:00`, `2026-12-14T02:00:00Z`, throws if in the past). |
 | `-ProcessId` | `int` (Mandatory) | — | Process | Hold a request until the specified local process exits. Cannot be combined with duration or `-Until`; cannot target the current PowerShell host. |
 | `-DisplayOn` (`-d`) | `switch` | `false` | All | Also requests that Windows keep the display on (`ES_DISPLAY_REQUIRED`). |
 | `-AllowDisplayOffWhileLocked` | `switch` | `false` | All | Requires `-DisplayOn`. Allows the current Windows session’s display to turn off while locked without releasing the system request. |
+| `-Background` | `switch` | `false` | All | Return a detached request object after acquisition; survives normal terminal closure. |
+| `-Name` | `string` | Auto | All | Friendly label for request status. |
 | `-NoProgress` | `switch` | `false` | All | Disables the `Write-Progress` countdown bar during timed runs. |
 | `-Quiet` | `switch` | `false` | All | Suppresses Stream 6 (`Write-Information`) status messages. |
 | `-WhatIf` | `switch` | `false` | All | Previews the request without acquiring it or loading Win32 interop. |
@@ -70,6 +72,8 @@ Holds a wake lock while a `ScriptBlock` or validated script/executable runs, or 
 | `-LaunchTarget` | `string` (Mandatory) | — | `LaunchTarget` | Existing literal `.lnk`, `.url`, `.appref-ms`, `.exe`, or absolute non-file URI. |
 | `-LaunchArguments` | `string` | Empty | `LaunchTarget` | Native argument string for `.exe` only; passed without splitting. |
 | `-ProcessNameRegex` | `string` | None | `LaunchTarget` | Case-insensitive, culture-invariant regex over process names without `.exe`; 50 ms timeout per match. |
+| `-ReuseExistingProcess` | `switch` | `false` | `LaunchTarget` | With a process-name regex, fall back to a single same-session baseline process when no viable new match remains. |
+| `-Background` | `switch` | `false` | `LaunchTarget` | Detach the wait and return a request object; requires `-PickerMode Never`. |
 | `-StartupTimeoutSeconds` | `int` | `15` | `LaunchTarget` | Discovery window after activation, 1–120 seconds. |
 | `-PollIntervalMilliseconds` | `int` | `750` | `LaunchTarget` | Discovery interval, 250–2,000 ms. |
 | `-PickerMode` | `string` | `Never` | `LaunchTarget` | `Never` disables the picker, `Auto` offers it on unresolved attribution in a supported console, `Always` requires a supported console and always offers the picker. |
@@ -102,6 +106,7 @@ Reports active session locks on the calling thread alongside unprivileged OS-wid
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `-Quiet` (`-q`) | `switch` | `false` | Returns `[bool]` (`$true` if this thread has a tracked wake-lock frame, including pending restoration, `$false` otherwise) without querying Windows-wide flags. |
+| `-Requests` | `switch` | `false` | Lists `PSAwake.Request` rows in the current user/Windows session. Cannot be combined with `-Quiet`. |
 
 #### Key `PSAwake.Status` Properties & ETS Shortcuts
 
@@ -163,6 +168,12 @@ Export-AwakeAgentSkills -Path $workspace -PassThru
 
 ---
 
+### 1.5 `Stop-Awake`
+
+Cancel one background request from the current Windows user and session. Pass its `Id` (including by pipeline property name), or use `-Select` interactively and press Enter to cancel the selection. `-WhatIf` previews without sending cancellation; `-Confirm` asks before sending it. `Stop-Awake` does not close the tracked process or release another request, even when both watch the same PID. Foreground requests are stopped with `Ctrl+C` in their owning console.
+
+---
+
 ## 2. Common Recipes & Patterns
 
 ### 2.1 Clean Pipeline Output & Stream 6 Logging
@@ -209,13 +220,56 @@ iawake -LaunchTarget $cloudPcUri -ProcessNameRegex '^msrdc$' -PickerMode Auto
 iawake -LaunchTarget '.\setup.exe' -LaunchArguments '/S' -ProcessNameRegex '^vendorworker$'
 ```
 
-PSAwake does not request elevation; targets that require elevation are outside this workflow. The Windows shell may return before the worker starts, so PSAwake holds the request through discovery. Only a single live, new regex match in the calling Windows session is selected automatically. A name match is a heuristic, not proof of attribution. For overlapping launches with the same process name, use `Always` and select distinguishable workers. An already-running instance is not selected automatically. Increase the startup timeout for a slow sign-in.
+PSAwake does not request elevation; targets that require elevation are outside this workflow. The Windows shell may return before the worker starts, so PSAwake holds the request through discovery. By default, automatic discovery selects only a single live new regex match. With `-ReuseExistingProcess` and an explicit regex, it may select a single surviving baseline match when no viable new match remains. Both must be in the calling Windows session. A name match is a heuristic, not proof of attribution. For ambiguous foreground launches, use `-PickerMode Always` to select distinguishable workers. Increase the startup timeout for a slow sign-in.
 
-The picker offers new or existing processes (both honor the regex), rescan without relaunching, or cancel. It accepts multiple rows via `Out-GridView` when available, otherwise via comma-separated console row numbers. Metadata can be blank; command lines are not collected. `Auto` and `Always` need an interactive PowerShell console without redirected standard streams. For scripts and jobs, use `Never` (the default); unresolved attribution produces a terminating error after launch. Cancel or press `Ctrl+C` to release the request without closing the app. The launch mode emits no workload objects or exit code.
+The picker offers new or existing processes (both honor the regex), rescan without relaunching, or cancel. It accepts multiple rows via `Out-GridView` when available, otherwise via comma-separated console row numbers. Metadata can be blank; command lines are not collected. `Auto` and `Always` need an interactive PowerShell console without redirected standard streams. For scripts and jobs, use `Never` (the default); unresolved attribution produces a terminating error after launch. Cancel or press `Ctrl+C` in a foreground wait to release the request without closing the app. Foreground launch mode emits no workload objects or exit code; background launch returns a request object.
 
 For Windows App, `msrdc` is a useful candidate, not a guarantee: one process may survive disconnect, be reused, or represent more than one connection. Do not track both the Windows App hub and the Remote Desktop worker if you need the request to end when the worker exits. Run the command on the local PC; running inside Azure Virtual Desktop or the Cloud PC affects only that host's idle power request and never overrides Remote Desktop session policies.
 
-### 2.4 Interactive Tab Completion & Built-In Help
+### 2.4 Run two Windows App desktops and keep Awake after closing PowerShell
+
+`-ReuseExistingProcess`, `-Background`, `Get-AwakeStatus -Requests`, and `Stop-Awake` were introduced in v2.7.0.
+
+Put each script next to its corresponding shortcut on the **local Windows PC**. Each script launches its own desktop and creates its own request. They can run in either order or at nearly the same time. Omit `-Background` to wait in that terminal, or supply it to run both scripts from one terminal and close it after both commands return.
+
+`Start-FinanceVdi.ps1`:
+
+```powershell
+param([switch]$Background)
+Invoke-WithAwake -LaunchTarget (Join-Path $PSScriptRoot 'Finance VDI.lnk') `
+    -Name 'Finance VDI' -ProcessNameRegex '^msrdc$' -ReuseExistingProcess -Background:$Background
+```
+
+`Start-EngineeringVdi.ps1`:
+
+```powershell
+param([switch]$Background)
+Invoke-WithAwake -LaunchTarget (Join-Path $PSScriptRoot 'Engineering VDI.lnk') `
+    -Name 'Engineering VDI' -ProcessNameRegex '^msrdc$' -ReuseExistingProcess -Background:$Background
+```
+
+```powershell
+$finance = .\Start-FinanceVdi.ps1 -Background
+$engineering = .\Start-EngineeringVdi.ps1 -Background
+Get-AwakeStatus -Requests
+Stop-Awake -Id $finance.Id -WhatIf
+Stop-Awake -Id $finance.Id
+
+# From another terminal, use the same module version and your Windows account/session:
+Get-AwakeStatus -Requests
+Stop-Awake -Select
+
+# Background Awake also works without a launch target:
+$timer = awake 90 -DisplayOn -Background -Name 'Focus time'
+```
+
+Without `-Background`, the console prints each matched name and PID after attachment (Stream 6; use `-Quiet` to suppress it). Background startup instead returns one `PSAwake.Request` object with `Id`, `Processes`, display state, and timing. `Get-AwakeStatus -Requests` lists published process-bound foreground and background requests for the current Windows user and session. Its `WaitingOn` column shows the names and PIDs; for the full, untruncated list use `(Get-AwakeStatus -Requests).Processes`. The regular status object and `-Quiet` behavior are unchanged.
+
+Automatic selection of an existing match requires `-ReuseExistingProcess` and an explicit regex; foreground picker selection remains available. A unique viable new worker still takes priority; ambiguous matches are not guessed. Concurrent reuse-enabled calls serialize **launch and discovery**, not the wait. Two requests can show the same PID. Stop a detached request by ID or interrupt its foreground owner without terminating the shared process or releasing another request. A shared process cannot tell Awake which desktop closed. If the client remains running after disconnect, the requests remain active until the process exits or you stop them. Stop foreground waits with `Ctrl+C`.
+
+`-Background` survives normal terminal closure after startup, not Windows logoff, restart, or host policies that terminate child processes. This is not a service or a scheduled task. It uses the currently running PowerShell edition and respects normal execution policy; the worker script must also be allowed or signed as applicable. `Invoke-WithAwake -Background` is for `-LaunchTarget` and uses `-PickerMode Never`. `-ScriptBlock` and `-FilePath` retain foreground pipeline and exit-code behavior.
+
+### 2.5 Interactive Tab Completion & Built-In Help
 
 - Press `Tab` after `awake -Minutes `, `awake -Hours `, `awake -Until `, or `iawake -FilePath ` for dynamic completions (common durations, upcoming clock boundaries, and filtered script/executable files).
 - Access built-in conceptual and cmdlet help offline at any time:

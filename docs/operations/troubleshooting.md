@@ -46,7 +46,11 @@ Look for your `pwsh.exe` or `powershell.exe` under `SYSTEM:` and under `DISPLAY:
 
 ### Brokered launches and Remote Desktop
 
-Run `iawake -LaunchTarget` on the machine whose idle sleep you want to defer. For a Windows App shortcut, try `-ProcessNameRegex '^msrdc$' -PickerMode Auto`. If no new worker appears, increase `-StartupTimeoutSeconds`, rescan, or explicitly choose an existing same-session process. A stale selection is revalidated rather than followed by PID alone. If the connection ends but a selected process remains, press `Ctrl+C` or close the client normally; PSAwake does not detect protocol state. See the [launch guide](user-guide.md#tracking-a-shortcut-uri-or-detached-launcher).
+Run `iawake -LaunchTarget` on the machine whose idle sleep you want to defer. For a Windows App shortcut, try `-ProcessNameRegex '^msrdc$' -PickerMode Auto`. If no new worker appears, increase `-StartupTimeoutSeconds`, rescan, or explicitly choose an existing same-session process. A stale selection is revalidated rather than followed by PID alone. To allow a unique existing client match without a picker, supply `-ReuseExistingProcess` with the regex. If the connection ends but the client remains, use `Ctrl+C` for foreground tracking or `Get-AwakeStatus -Requests` and `Stop-Awake -Id` for a detached request. PSAwake does not detect protocol state. See the [launch guide](user-guide.md#tracking-a-shortcut-uri-or-detached-launcher).
+
+### Background startup failures
+
+If the detached worker exits before readiness, check that `PSAwake.Worker.ps1` is installed beside the manifest and allowed by the normal script execution policy. If startup reports a worker error in parentheses (for example, `AwakeWorkerFailed`), it is part of the startup message, not a `FullyQualifiedErrorId` from the parent command. For a launch, check whether the application opened before retrying; a foreground invocation can provide more detail.
 
 ## 3. Common Error Reference (`FullyQualifiedErrorId`)
 
@@ -67,6 +71,11 @@ Run `iawake -LaunchTarget` on the machine whose idle sleep you want to defer. Fo
 | `AwakeLaunchRequiresUserSession` | No local Windows user session. | Run in a local Windows user session. |
 | `AwakeLaunchPickerUnavailable` | Always was requested without a supported interactive console. | Use an interactive console or specify `Never`. |
 | `AwakeLaunchUnresolved` | No unique eligible match, or the selected identity could not be opened, and no picker is available. | Use a precise regex or the picker. The application may already be open. |
+| `AwakeReuseRequiresRegex` | `-ReuseExistingProcess` was supplied without `-ProcessNameRegex`. | Supply a precise process-name regex. |
+| `AwakeBackgroundRequiresNoPicker` | A background launch requested an interactive picker. | Leave `-PickerMode` at `Never`, or perform the selection in a foreground launch. |
+| `AwakeLaunchBusy` | Another reuse-enabled launch did not complete discovery before the caller's gate timeout. | Let the other launch resolve and retry. This request did not open the target. |
+| `AwakeBackgroundRequestNotFound` | No active background request with that ID is visible to this user in the current Windows session. | Refresh `Get-AwakeStatus -Requests` and verify the ID. |
+| `AwakeStopPending` | Cancellation was sent, but the worker did not exit within the confirmation timeout. | Refresh `Get-AwakeStatus -Requests`. Do not terminate the watched client to stop Awake. |
 | `UnsupportedFileExtension` (`Invoke-WithAwake -FilePath`) | `-FilePath` pointed to an unsupported file (e.g., `.txt`, `.md`). | Pass an existing `.ps1`, `.cmd`, `.bat`, `.exe`, or `.com` file, or invoke arbitrary PowerShell commands inside a `{ ScriptBlock }`. |
 
 ---

@@ -25,7 +25,7 @@ For the launcher design, see [ADR-005: Brokered Launch Tracking](architecture/ad
 - **Architecture (`docs/architecture/`)**
   - [System & Software Architecture](architecture/system-architecture.md) — Context, runtime layering, per-thread stack sequence, DST resolution, offline packaging, CI/CD, and shared security workflows.
   - [Detailed Design & Testability Rationale](architecture/detailed-design.md) — PowerShell file relationships, function allocation, Pester mock seams, and test suite structure.
-  - [Architecture Decision Records (`adr/`)](architecture/adr/README.md) — Index of architecture decisions and rationale.
+  - [Architecture Decision Records (`adr/`)](architecture/adr/README.md) — Index of architecture decisions and rationale, including [detached Awake requests](architecture/adr/ADR-006-detached-awake-requests.md).
 - **Verification (`docs/verification/`)**
   - [Test Strategy](verification/test-strategy.md) — Pinned Pester test isolation, the dual-edition CI matrix, static analysis, and coverage policy.
   - [Requirements Traceability Matrix (RTM)](verification/traceability-matrix.md) — Bidirectional mapping across SRS, Behavioral Spec, Detailed Design, and the test suites.
@@ -47,10 +47,10 @@ Use this map to distinguish installed files, contributor tooling, and generated 
 
 | Role | Authoritative paths and contents |
 |---|---|
-| **Module and native help** | [`PSAwake.psd1`](../PSAwake.psd1) declares `ModuleVersion`, `FunctionsToExport`, `AliasesToExport`, and the load configuration. It ships with [`PSAwake.psm1`](../PSAwake.psm1), [`PSAwake.Types.ps1xml`](../PSAwake.Types.ps1xml), [`PSAwake.Format.ps1xml`](../PSAwake.Format.ps1xml), and [`en-US/about_PSAwake.help.txt`](../en-US/about_PSAwake.help.txt). |
+| **Module and native help** | [`PSAwake.psd1`](../PSAwake.psd1) declares `ModuleVersion`, `FunctionsToExport`, `AliasesToExport`, and the load configuration. It ships with [`PSAwake.psm1`](../PSAwake.psm1), [`PSAwake.Worker.ps1`](../PSAwake.Worker.ps1) for detached requests, [`PSAwake.Types.ps1xml`](../PSAwake.Types.ps1xml), [`PSAwake.Format.ps1xml`](../PSAwake.Format.ps1xml), and [`en-US/about_PSAwake.help.txt`](../en-US/about_PSAwake.help.txt). |
 | **Source checkout wrappers** | [`PSAwake.ps1`](../PSAwake.ps1) and [`Export-AwakeAgentSkills.ps1`](../Export-AwakeAgentSkills.ps1) wrap module functions; neither is an installed module file. |
 | **Build and contributor configuration** | [`Invoke-Build.ps1`](../Invoke-Build.ps1) runs the gates. [`PSAwake.BuildSettings.psd1`](../PSAwake.BuildSettings.psd1) defines pinned tool versions, quality targets, contributor test targets, coverage targets, and the default coverage floor. [`PSScriptAnalyzerSettings.psd1`](../PSScriptAnalyzerSettings.psd1) defines analyzer and formatter rules. [Repository Tools](governance/repository-tools.md) covers helper scripts, Python tooling, and the optional Git hook. |
-| **Tests** | [`tests/powershell/`](../tests/powershell/) contains the runtime, status, and tooling suites selected explicitly by the normal build; [`tests/acceptance/PSAwake.Installer.Tests.ps1`](../tests/acceptance/PSAwake.Installer.Tests.ps1) runs separately against the exact installer; [`tests/python/test_psawake_tools.py`](../tests/python/test_psawake_tools.py) exercises contributor tools. |
+| **Tests** | [`tests/powershell/`](../tests/powershell/) contains the runtime, status, [background](../tests/powershell/PSAwake.Background.Tests.ps1), and tooling suites selected explicitly by the normal build; [`tests/acceptance/PSAwake.Installer.Tests.ps1`](../tests/acceptance/PSAwake.Installer.Tests.ps1) runs separately against the exact installer; [`tests/python/test_psawake_tools.py`](../tests/python/test_psawake_tools.py) exercises contributor tools. |
 | **Automation** | The [workflow map](architecture/system-architecture.md#6-local-build--cicd-pipeline-architecture) distinguishes CI, release, and shared security jobs. |
 | **Installer and release assets** | [`Build-PSAwakeInstaller.ps1`](../Build-PSAwakeInstaller.ps1) generates `dist/Install-PSAwake.ps1`; [`Install-PSAwakeVerified.ps1`](../Install-PSAwakeVerified.ps1) verifies and runs the stable release download. [`PACKAGE-README.md`](../PACKAGE-README.md) supplies the release ZIP readme; [`CHANGELOG.md`](../CHANGELOG.md) supplies release notes. See [Release Process](governance/release-process.md) for the archive and signed checksum manifest. |
 | **Agent guidance** | [`AGENTS.md`](../AGENTS.md) and [`.agents/skills/`](../.agents/skills/) guide repository work. `Export-AwakeAgentSkills` uses embedded templates in [`PSAwake.psm1`](../PSAwake.psm1); the export is not a copy of the repository's full skill set. |
@@ -76,6 +76,7 @@ Get-Help about_PSAwake
 Get-Help Start-Awake -Full
 Get-Help Invoke-WithAwake -Full
 Get-Help Get-AwakeStatus -Full
+Get-Help Stop-Awake -Full
 Get-Help Export-AwakeAgentSkills -Full
 ```
 

@@ -79,7 +79,7 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
             $badSyntaxSrc = Join-Path $TestDrive 'BadSyntaxSource'
             New-Item -Path (Join-Path $badSyntaxSrc 'en-US') -ItemType Directory -Force | Out-Null
 
-            foreach ($reqFile in @('PSAwake.psd1', 'PSAwake.Types.ps1xml', 'PSAwake.Format.ps1xml', 'en-US\about_PSAwake.help.txt')) {
+            foreach ($reqFile in @('PSAwake.psd1', 'PSAwake.Worker.ps1', 'PSAwake.Types.ps1xml', 'PSAwake.Format.ps1xml', 'en-US\about_PSAwake.help.txt')) {
                 Copy-Item -LiteralPath (Join-Path $script:repoRoot $reqFile) -Destination (Join-Path $badSyntaxSrc $reqFile) -Force
             }
             Set-Content -LiteralPath (Join-Path $badSyntaxSrc 'PSAwake.psm1') -Value 'function Broken-Syntax { if ($true) {'
@@ -192,7 +192,7 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
                 $m = Test-ModuleManifest -Path (Join-Path $dir 'PSAwake.psd1') -ErrorAction Stop
                 $m.Version.ToString() | Should -Be $ver
 
-                foreach ($f in @('PSAwake.psd1', 'PSAwake.psm1', 'PSAwake.Types.ps1xml', 'PSAwake.Format.ps1xml', 'en-US\about_PSAwake.help.txt')) {
+                foreach ($f in @('PSAwake.psd1', 'PSAwake.psm1', 'PSAwake.Worker.ps1', 'PSAwake.Types.ps1xml', 'PSAwake.Format.ps1xml', 'en-US\about_PSAwake.help.txt')) {
                     $b = [System.IO.File]::ReadAllBytes((Join-Path $dir $f))
                     $b[0..2] | Should -Be @(0xEF, 0xBB, 0xBF)
                 }
@@ -458,25 +458,19 @@ Describe '15. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
         $script:sandboxBuildDir = Join-Path $TestDrive 'SandboxRepo'
         New-Item -Path $script:sandboxBuildDir -ItemType Directory -Force | Out-Null
 
-        $filesToCopy = @(
-            'PSAwake.psd1',
-            'PSAwake.psm1',
-            'PSAwake.Types.ps1xml',
-            'PSAwake.Format.ps1xml',
+        # Use the same runtime inventory as the installer so new manifest files reach the fixture.
+        $runtimeFiles = (Read-ManifestHashtable -Path $script:manifestPath).FileList
+        $filesToCopy = @($runtimeFiles) + @(
             'PSScriptAnalyzerSettings.psd1',
             'Build-PSAwakeInstaller.ps1',
             'README.md',
             'CHANGELOG.md'
         )
-        foreach ($f in $filesToCopy) {
-            $src = Join-Path $script:repoRoot $f
-            if (Test-Path -LiteralPath $src -PathType Leaf) {
-                Copy-Item -LiteralPath $src -Destination $script:sandboxBuildDir -Force
-            }
-        }
-        $srcEnUs = Join-Path $script:repoRoot 'en-US'
-        if (Test-Path -LiteralPath $srcEnUs -PathType Container) {
-            Copy-Item -LiteralPath $srcEnUs -Destination $script:sandboxBuildDir -Recurse -Force
+        foreach ($relativePath in $filesToCopy) {
+            $source = Join-Path -Path $script:repoRoot -ChildPath $relativePath
+            $destination = Join-Path -Path $script:sandboxBuildDir -ChildPath $relativePath
+            $null = [System.IO.Directory]::CreateDirectory((Split-Path -Path $destination -Parent))
+            Copy-Item -LiteralPath $source -Destination $destination -Force -ErrorAction Stop
         }
 
         $sandboxPolicy = @'
@@ -496,6 +490,13 @@ Describe '15. Invoke-Build.ps1 Quality Gates & Coverage Enforcement' {
         # The in-process fixture tests stub Invoke-Pester. Real Pester runs in a child.
         $null = New-Item -Path (Join-Path -Path $script:sandboxBuildDir -ChildPath 'tests/powershell') -ItemType Directory -Force
         Set-Content -LiteralPath (Join-Path -Path $script:sandboxBuildDir -ChildPath 'tests/powershell/PSAwake.Fixture.Tests.ps1') -Value '# Sandbox test path fixture' -Encoding UTF8
+    }
+
+    It 'Stages each runtime file at its manifest-relative path' {
+        foreach ($relativePath in (Read-ManifestHashtable -Path $script:manifestPath).FileList) {
+            $path = Join-Path -Path $script:sandboxBuildDir -ChildPath $relativePath
+            Test-Path -LiteralPath $path -PathType Leaf | Should -BeTrue -Because "$relativePath is required by the manifest"
+        }
     }
 
     It 'Executes fast static path with -SkipTests -SkipPackage -PassThru' {

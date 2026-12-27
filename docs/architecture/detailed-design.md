@@ -13,7 +13,7 @@ This document explains *how* `PSAwake` is structured internally, *why* each func
 
 ### PowerShell File Relationships
 
-For file roles and configuration authority, see the [repository file map](../README.md#documentation-and-repository-support-files). Import `PSAwake.psd1`, not a repository wrapper, to load the module and register its Extended Type System (ETS) data and views. [`PSAwake.ps1`](../../PSAwake.ps1) shows status by default and dispatches `-ExportAgentSkills`; [`Export-AwakeAgentSkills.ps1`](../../Export-AwakeAgentSkills.ps1) is a dedicated wrapper around the same exported function. The two scripts, the tests, and the build tooling are not part of the five-file installer payload.
+For file roles and configuration authority, see the [repository file map](../README.md#documentation-and-repository-support-files). Import `PSAwake.psd1`, not a repository wrapper, to load the module and register its Extended Type System (ETS) data and views. [`PSAwake.ps1`](../../PSAwake.ps1) shows status by default and dispatches `-ExportAgentSkills`; [`Export-AwakeAgentSkills.ps1`](../../Export-AwakeAgentSkills.ps1) is a dedicated wrapper around the same exported function. The two scripts, the tests, and the build tooling are not part of the six-file installer payload. `PSAwake.Worker.ps1` is an installed entry point for detached requests, not a source checkout wrapper.
 
 ```mermaid
 flowchart TB
@@ -21,12 +21,13 @@ flowchart TB
     Cli["PSAwake.ps1<br/>Status or agent export"]
     Wrapper["Export-AwakeAgentSkills.ps1<br/>Agent export wrapper"]
 
-    subgraph Payload["Five module and help files"]
+    subgraph Payload["Six module and help files"]
         Manifest["PSAwake.psd1<br/>Manifest: version, exports, and files to load"]
         Module["PSAwake.psm1<br/>Command implementations and wake-lock state"]
         Types["PSAwake.Types.ps1xml<br/>Object aliases and computed properties"]
         Format["PSAwake.Format.ps1xml<br/>Table and list views"]
         Help["en-US/about_PSAwake.help.txt<br/>Conceptual help topic"]
+        Worker["PSAwake.Worker.ps1<br/>Detached worker entry point"]
         Manifest -->|RootModule| Module
         Manifest -->|TypesToProcess| Types
         Manifest -->|FormatsToProcess| Format
@@ -38,14 +39,16 @@ flowchart TB
     Cli -->|imports| Manifest
     Wrapper -->|imports| Manifest
     Module -->|calls via interop| Win["Windows APIs<br/>kernel32.dll and powrprof.dll"]
-    Module -->|returns| Objects["PSAwake.Status<br/>PSAwake.AgentSkillsExport with -PassThru"]
+    Module -->|starts for background requests| Worker
+    Worker -->|imports colocated module in child| Manifest
+    Module -->|returns| Objects["PSAwake.Status, PSAwake.Request<br/>PSAwake.AgentSkillsExport with -PassThru"]
     Types -->|adds members to| Objects
     Format -->|renders| Objects
     Module -->|Export-AwakeAgentSkills writes| Agent["AGENTS.md, CLAUDE.md,<br/>.agents/skills/keep-alive/SKILL.md"]
 
     subgraph Verification["Local and GitHub verification"]
         Local["Invoke-Build.ps1<br/>Validate, lint, test, and package"]
-        Tests["tests/powershell/<br/>Runtime, status, and tooling Pester suites"]
+        Tests["tests/powershell/<br/>Runtime, status, background, and tooling Pester suites"]
         Rules["PSScriptAnalyzerSettings.psd1<br/>Lint and formatting rules"]
         Hook[".githooks/pre-commit<br/>Checks staged PowerShell and workflow YAML without writing"]
         Ci[".github/workflows/ci.yml"]
@@ -99,11 +102,14 @@ flowchart TB
 | `Enter-AwakeState` | Private | Recovers pending restores before acquiring, merges inherited flags, and records the prior state. If a failed merge cannot be rolled back, retains a pending frame. | Preserves composable nesting and external thread state. |
 | `Restore-AwakeNativeState` | Private | Restores a prior mask on the owning thread, with one retry. | Shares restore handling between frame release and module unload. |
 | `Exit-AwakeState` | Private | Verifies ownership, restores the saved flags, and removes frames only on success. An outer unwind may pass completed pending children but not live frames. | Applies the same cleanup rules to `Start-Awake` and `Invoke-WithAwake`. |
-| `Invoke-AwakeDisplayUpdate` | Private | Updates the active foreground frame's display request on its owning thread, preserving inherited flags. | Separates lock-state polling from native state mutation. |
+| `Invoke-AwakeDisplayUpdate` | Private | Updates the active frame's display request on its owning thread, preserving inherited flags. | Separates lock-state polling from native state mutation. |
 | `Get-AwakeAgentSkillTemplate` | Private | Returns the built-in templates keyed by destination path. | Keeps template content separate from file writing and cleanup in `Export-AwakeAgentSkills`. |
-| `Get-AwakeStatus` | **Public** | Combines top of the current thread's stack (`Get-AwakeThreadStack`) with `Invoke-Win32GetSystemExecutionState` to emit a `PSAwake.Status` snapshot. `-Quiet` reads only the stack and returns `[bool]`. | User-facing inspection API (`awakestatus`, `gawake`) and data source for `$PROFILE` prompt badge. |
-| `Start-Awake` | **Public** | Orchestrates foreground keep-alive by elapsed duration, absolute deadline, process lifetime, or cancellation. Optional lock awareness updates only display on the owner thread. | User-facing interactive timer cmdlet (`awake`). |
-| `Invoke-WithAwake` | **Public** | Executes a `ScriptBlock` or validated `FilePath` inside a scoped wake lock while preserving output, exceptions, and `$LASTEXITCODE`. | User-facing automation wrapper cmdlet (`iawake`). |
+| `Get-AwakeStatus` | **Public** | Combines top of the current thread's stack (`Get-AwakeThreadStack`) with `Invoke-Win32GetSystemExecutionState` to emit a `PSAwake.Status` snapshot. `-Quiet` reads only the stack and returns `[bool]`; `-Requests` lists published request records instead. | User-facing inspection API (`awakestatus`, `gawake`) and data source for `$PROFILE` prompt badge. |
+| `Start-Awake` | **Public** | Orchestrates foreground or detached keep-alive by elapsed duration, absolute deadline, process lifetime, or cancellation. Optional lock awareness updates only display on the owner thread. | User-facing interactive timer cmdlet (`awake`). |
+| `Invoke-WithAwake` | **Public** | Executes a `ScriptBlock` or validated `FilePath` inside a scoped wake lock while preserving output, exceptions, and `$LASTEXITCODE`. Tracks brokered launches in the foreground or via a detached worker. | User-facing automation wrapper cmdlet (`iawake`). |
+| `Stop-Awake` | **Public** | Selects an active background request and signals its worker using the request ID, then checks for worker exit. | Releases only the selected request, without terminating the watched process. |
+| `Invoke-AwakeDetachedWorker` / `Invoke-AwakeRequestWorker` | Private | Parent-side worker launch and startup acknowledgement; child-side validation and dispatch. | Keeps protocol and command handling testable without transferring a native frame. |
+| `Register-AwakeRequest` / `Sync-AwakeRequestSnapshot` / `Read-AwakeRequestRecord` | Private | Publish and update request files; verify owner identity when reading. | Separates cross-console visibility from thread-affine native state. |
 | `Get-AwakeAgentPathKind` | Private | Checks file kinds and linked ancestors before export or cleanup. | Preserves paths outside the owned export set. |
 | `Get-AwakeAgentExportHash` | Private | Computes a SHA-256 marker bound to the original export path and body. | Separates unchanged generated files from edited or moved copies. |
 | `Test-AwakeManagedAgentFile` | Private | Validates the marker and exact content before cleanup. | Leaves older or unowned files unchanged. |
@@ -146,7 +152,7 @@ Each private seam was designed specifically to unlock deterministic Pester testi
 
 ## 4. Pester Test Suite Allocation
 
-Contributor tests under [`tests/powershell/`](../../tests/powershell/) retain numbered topics in separate runtime, status, and tooling suites. The tooling suite includes a tagged-report fixture that runs in a child PowerShell process. See [Test Strategy](../verification/test-strategy.md) for coverage policy and the [Traceability Matrix](../verification/traceability-matrix.md) for requirement mappings.
+Contributor tests under [`tests/powershell/`](../../tests/powershell/) are organized into runtime, status, [background](../../tests/powershell/PSAwake.Background.Tests.ps1), and tooling suites. The tooling suite includes a tagged-report fixture that runs in a child PowerShell process. See [Test Strategy](../verification/test-strategy.md) for coverage policy and the [Traceability Matrix](../verification/traceability-matrix.md) for requirement mappings.
 
 | Describe Block | Focus Area | Primary Functions / Files Verified |
 |---|---|---|
@@ -160,7 +166,7 @@ Contributor tests under [`tests/powershell/`](../../tests/powershell/) retain nu
 | **9. Stream Suppression & `$LASTEXITCODE`** | Verifies Stream 6 (`-InformationVariable`) vs `-Quiet` and native `cmd.exe /c "exit 42"` exit-code preservation. | `Write-AwakeInfo`, `Invoke-WithAwake` |
 | **10. Manifest, Format & Types XML Validation** | Validates `PSAwake.psd1` (no `*` wildcards), `[OutputType()]`, `.Format.ps1xml` Table/List rendering, and `.Types.ps1xml` ETS members & `Summary` PropertySet. | `PSAwake.psd1`, `PSAwake.Format.ps1xml`, `PSAwake.Types.ps1xml` |
 | **11. `Build-PSAwakeInstaller` E2E Integration** | Compiles installer into `$TestDrive`, checks UTF-8 BOM & AST, tests missing/bad-syntax failure paths, runs sandboxed `-WhatIf`, transactional install (Desktop+Core + `en-US\` + BOM + idempotent `$PROFILE`), `-Uninstall`, relative build output paths, local dot-sourced scriptblock scope isolation, and `-NoImport`. | `Build-PSAwakeInstaller.ps1`, generated `Install-PSAwake.ps1` |
-| **12. Extended Branch Coverage** | Covers `Write-Progress`, `-Until` happy/error paths, indefinite loop interruption, external flag merge & merge-failure rollback, `Get-AwakeStatus` clamping & null/external-OS `-Quiet` semantics, `TabExpansion2` completers, `Module.OnRemove`, frame ownership errors, and concurrent non-LIFO runspaces. | All remaining branches in `PSAwake.psm1` |
+| **12. Extended Branch Coverage** | Covers `Write-Progress`, `-Until` happy/error paths, indefinite loop interruption, external flag merge & merge-failure rollback, `Get-AwakeStatus` clamping & null/external-OS `-Quiet` semantics, `TabExpansion2` completers, `Module.OnRemove`, frame ownership errors, and concurrent non-LIFO runspaces. | Runtime, status, completion, and cleanup paths in `PSAwake.psm1` |
 | **13. Time, Timezone, DST & Culture Edge Cases** | Matrix tests across 4 UTC offsets, cross-date UTC/MST boundary, midnight/millisecond/year-end, leap years, invalid dates/clocks, ISO-8601 `Z`/`+05:30`, MST DST spring-forward gaps & fall-back countdowns, and 4 cultures (`en-GB`, `fi-FI`, `de-DE`, `ar-SA`). | `Resolve-AwakeUntil`, `Format-AwakeDuration`, `Start-Awake`, `PSAwake.Types.ps1xml` |
 | **14. Agent Skills Export** | Verifies generated filenames and encoding, skip/overwrite behavior, `-WhatIf`, `-Clean`, and both repository wrappers. | `Export-AwakeAgentSkills`, `Get-AwakeAgentSkillTemplate`, `PSAwake.ps1`, `Export-AwakeAgentSkills.ps1` |
 | **15. `Invoke-Build.ps1` Quality Gates & Coverage** | Exercises the format, package, and coverage gate decisions in a sandbox with `Invoke-Pester` mocked. | `Invoke-Build.ps1` |
@@ -169,6 +175,7 @@ Contributor tests under [`tests/powershell/`](../../tests/powershell/) retain nu
 | **17. Staged Formatting** | Verifies the staged source drives the result and neither the working file nor the index changes on pass or failure. | `tools/Test-PSAwakeStagedFormatting.ps1` |
 | **18. Wake Lifecycle** | Verifies monotonic timing, lock-state transitions, PID handle lifetime, pending restore recovery, and cleanup before progress. | `PSAwake.psm1` |
 | **19. Brokered Launch Tracking** | Validates the launch contract, session isolation, regex and picker decisions, PID reuse, and lifetime cleanup with substituted process and shell seams. | `PSAwake.psm1` |
+| **Background requests and launch picker** ([suite](../../tests/powershell/PSAwake.Background.Tests.ps1)) | Exercises worker dispatch and rejection, request publication and cleanup, PID identity checks, registry updates, cancellation, and picker input. Most cases use an in-process worker fixture; the failed startup acknowledgement also runs against a real Windows child process. | `Invoke-AwakeRequestWorker`, `Invoke-AwakeDetachedWorker`, request registry helpers, `Stop-Awake`, and launch picker helpers |
 
 > **Why `Describe 15` isolates Pester:** A nested `Invoke-Pester` in the outer test process can interfere with coverage collection. The in-process gate tests stub Pester results and run against a separate sandbox. The tagged-report fixture uses a minimal suite in a fresh process of the same edition to verify real reports without changing the outer collector.
 
