@@ -1,7 +1,10 @@
 name: PSAwake Pester Evidence
 
+# Completion lets the recorder check the exact PR CI attempt before merge.
+# The signing job checks out only its own main SHA, rejects fork runs, and
+# treats verified receipt ZIPs as data; it never executes PR code.
 on:
-  workflow_run:
+  workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: [PSAwake CI]
     types: [completed]
 
