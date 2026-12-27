@@ -82,13 +82,13 @@ flowchart TB
 
 | Function | Visibility | Responsibility | Primary Reason for Extraction |
 |---|---|---|---|
-| `Initialize-AwakeInterop` | Private | Validates `$env:OS -eq 'Windows_NT'` and lazily compiles `AwakeInteropV2.PowerManagement` via `Add-Type`. | Defers `Add-Type` compilation until needed; allows `-WhatIf` tests to assert zero native interop loading. |
-| `Invoke-Win32SetExecutionState` | Private | Thin wrapper calling `[AwakeInteropV2.PowerManagement]::SetThreadExecutionState($RawFlags)`. | **Pester mock seam** for recording exact `uint32` bitmasks, simulating external flags, and injecting `0` failures. |
+| `Initialize-AwakeInterop` | Private | Validates `$env:OS -eq 'Windows_NT'` and lazily compiles `AwakeInteropV3.PowerManagement` via `Add-Type`. | Defers `Add-Type` compilation until needed; allows `-WhatIf` tests to assert zero native interop loading. |
+| `Invoke-Win32SetExecutionState` | Private | Thin wrapper calling `[AwakeInteropV3.PowerManagement]::SetThreadExecutionState($RawFlags)`. | **Pester mock seam** for recording exact `uint32` bitmasks, simulating external flags, and injecting `0` failures. |
 | `Invoke-Win32GetSystemExecutionState` | Private | Thin wrapper calling `powrprof.dll!CallNtPowerInformation(SystemExecutionState)`. | **Pester mock seam** for testing OS-wide wake flags and `$null` fallback paths deterministically. |
 | `Get-AwakeNow` | Private | Returns `[datetimeoffset]::Now`. | Wall-clock seam for absolute deadlines and DST tests. |
 | `Get-AwakeLocalTimeZone` | Private | Returns the current local time zone. | Lets the public deadline path use and test explicit zone rules. |
 | `Get-AwakeMonotonicTime` | Private | Reads elapsed-clock seconds from `Stopwatch`. | Clock seam for fixed-duration expiry and remaining status. |
-| `Get-AwakeSessionLockState` | Private | Queries the current Windows session's lock state. | Lock/unlock seam independent of the test workstation. |
+| `Get-AwakeSessionLockState` | Private | Queries the current Windows session's lock state. Returns `-1` on failure and writes diagnostics on the Verbose and Debug streams. | Lock/unlock seam independent of the test workstation. Mock `Invoke-Win32QuerySessionLockState` to exercise the diagnostic wrapper without a native call. |
 | `Open-AwakeProcessHandle` | Private | Opens a wait-only handle for an existing local process. | Keeps process ownership and handle opening testable. |
 | `Test-AwakeProcessExited` | Private | Checks whether the retained process handle is signaled. | Tests target exit without polling a PID or spawning a fixture process. |
 | `Format-AwakeDuration` | Private | Formats `[timespan]` as `hh:mm:ss` or `{d}d hh:mm:ss` (with optional `.ff`) using `InvariantCulture`. | Pure function eliminating 24-hour modulo wrap bugs; directly unit-testable via `InModuleScope`. |
@@ -113,7 +113,7 @@ flowchart TB
 
 ## 3. Why Functions Were Allocated for Pester (Mock Seams & Isolation Strategy)
 
-PowerShell/Pester cannot mock static .NET methods (`[AwakeInteropV2.PowerManagement]::SetThreadExecutionState(...)`) or `[datetimeoffset]::Now` directly. Without deliberate seams, unit tests would either mutate the real OS power state, sleep for real seconds/hours, or depend on the CI runner's local timezone.
+PowerShell/Pester cannot mock static .NET methods (`[AwakeInteropV3.PowerManagement]::SetThreadExecutionState(...)`) or `[datetimeoffset]::Now` directly. Without deliberate seams, unit tests would either mutate the real OS power state, sleep for real seconds/hours, or depend on the CI runner's local timezone.
 
 Each private seam was designed specifically to unlock deterministic Pester testing:
 

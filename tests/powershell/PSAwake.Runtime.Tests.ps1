@@ -1073,6 +1073,61 @@ Describe '18. Wake lifecycle: monotonic timing, lock-aware display and process b
         Mock -ModuleName PSAwake Start-Sleep { $script:awakeElapsed++ }
     }
 
+    Context 'WTS lock-state fallback diagnostics' {
+        It 'Reports a failed WTS query on Verbose and Debug without adding success output' {
+            Mock -ModuleName PSAwake Invoke-Win32QuerySessionLockState {
+                return [pscustomobject]@{ State = -1; BytesReturned = $null; Win32Error = 5; FailureReason = 'QueryFailed' }
+            }
+
+            InModuleScope PSAwake {
+                $VerbosePreference = 'Continue'
+                $DebugPreference = 'Continue'
+                $successOutput = @(Get-AwakeSessionLockState 4>$null 5>$null)
+                $successOutput.Count | Should -Be 1
+                $successOutput[0] | Should -BeOfType ([int])
+                $successOutput[0] | Should -Be -1
+
+                $records = @(Get-AwakeSessionLockState 4>&1 5>&1)
+                $records.Count | Should -Be 3
+                $records[0] | Should -BeOfType ([System.Management.Automation.VerboseRecord])
+                $records[1] | Should -BeOfType ([System.Management.Automation.DebugRecord])
+                $records[0].Message | Should -BeLike '*class 25*Reason=QueryFailed; BytesReturned=Unavailable; Win32Error=5.*Citrix, VMware, or nested RDP*'
+                $records[1].Message | Should -BeExactly $records[0].Message
+                $records[2] | Should -Be -1
+            }
+        }
+
+        It 'Reports the malformed buffer size without attributing a stale Win32 error' {
+            Mock -ModuleName PSAwake Invoke-Win32QuerySessionLockState {
+                return [pscustomobject]@{ State = -1; BytesReturned = 8; Win32Error = $null; FailureReason = 'BufferTooSmall' }
+            }
+
+            InModuleScope PSAwake {
+                $DebugPreference = 'SilentlyContinue'
+                $records = @(Get-AwakeSessionLockState -Verbose 4>&1)
+                $records.Count | Should -Be 2
+                $records[0] | Should -BeOfType ([System.Management.Automation.VerboseRecord])
+                $records[0].Message | Should -BeLike '*Reason=BufferTooSmall; BytesReturned=8; Win32Error=NotApplicable.*'
+                $records[1] | Should -Be -1
+            }
+        }
+
+        It 'Returns a valid lock state without verbose or debug records' {
+            Mock -ModuleName PSAwake Invoke-Win32QuerySessionLockState {
+                return [pscustomobject]@{ State = 0; BytesReturned = 240; Win32Error = $null; FailureReason = $null }
+            }
+
+            InModuleScope PSAwake {
+                $VerbosePreference = 'Continue'
+                $DebugPreference = 'Continue'
+                $records = @(Get-AwakeSessionLockState 4>&1 5>&1)
+                $records.Count | Should -Be 1
+                $records[0] | Should -BeOfType ([int])
+                $records[0] | Should -Be 0
+            }
+        }
+    }
+
     # TIM-02: FR-02.4, FR-06.7
     It 'TIM-02 Measures a fixed duration independently from a backward or forward wall-clock step' {
         Mock -ModuleName PSAwake Start-Sleep {

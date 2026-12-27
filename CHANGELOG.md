@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.6.1] - 2026-12-27
+
+### Fixed
+- Report previously silent Windows Terminal Services (WTS) lock-state query failures and malformed responses when using `Start-Awake -AllowDisplayOffWhileLocked`. The Verbose and Debug streams include the failure reason, buffer size when available, and Win32 error code when applicable, without changing fallback behavior or pipeline output.
+
 ## [2.6.0] - 2026-12-27
 
 ### Added
@@ -211,7 +216,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial `PSAwake` module release featuring `Start-Awake` (`awake`), `Invoke-WithAwake` (`iawake`), strongly typed C# `[Flags] uint` `ExecutionState` interop, and argument tab-completers.
 
-[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.6.0...HEAD
+[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.6.1...HEAD
+[2.6.1]: https://github.com/mamanakis/PS-Tools/compare/v2.6.0...v2.6.1
 [2.6.0]: https://github.com/mamanakis/PS-Tools/compare/v2.5.9...v2.6.0
 [2.5.9]: https://github.com/mamanakis/PS-Tools/compare/v2.5.8...v2.5.9
 [2.5.8]: https://github.com/mamanakis/PS-Tools/compare/v2.5.7...v2.5.8

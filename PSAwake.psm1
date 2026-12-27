@@ -43,15 +43,15 @@ function Initialize-AwakeInterop {
         )
     }
 
-    # Use a new namespace so an older module's Add-Type definitions cannot shadow the new API.
-    if (-not ('AwakeInteropV2.PowerManagement' -as [type])) {
+    # Version the namespace because Add-Type definitions from older imports stay loaded.
+    if (-not ('AwakeInteropV3.PowerManagement' -as [type])) {
         $typeDef = @'
 using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
-namespace AwakeInteropV2 {
+namespace AwakeInteropV3 {
     [Flags]
     public enum ExecutionState : uint {
         None            = 0x00000000,
@@ -59,6 +59,20 @@ namespace AwakeInteropV2 {
         DisplayRequired = 0x00000002,
         AwayMode        = 0x00000040,
         Continuous      = 0x80000000
+    }
+
+    public struct SessionLockResult {
+        public readonly int State;
+        public readonly int? BytesReturned;
+        public readonly int? Win32Error;
+        public readonly string FailureReason;
+
+        internal SessionLockResult(int state, int? bytesReturned, string failureReason = null, int? win32Error = null) {
+            State = state;
+            BytesReturned = bytesReturned;
+            Win32Error = win32Error;
+            FailureReason = failureReason;
+        }
     }
 
     public static class PowerManagement {
@@ -72,7 +86,7 @@ namespace AwakeInteropV2 {
         // Two 32-bit fields in WTSINFOEX_LEVEL1W precede SessionFlags.
         private const int WtsSessionFlagsOffset = 16;
 
-        [DllImport("wtsapi32.dll", ExactSpelling = true)]
+        [DllImport("wtsapi32.dll", ExactSpelling = true, SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool WTSQuerySessionInformationW(
             IntPtr server, int sessionId, int infoClass, out IntPtr buffer, out int bytesReturned);
@@ -87,23 +101,32 @@ namespace AwakeInteropV2 {
         [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
         private static extern uint WaitForSingleObject(SafeWaitHandle handle, uint milliseconds);
 
-        public static int GetSessionLockState() {
+        public static SessionLockResult GetSessionLockState() {
             IntPtr buffer;
             int size;
             if (!WTSQuerySessionInformationW(IntPtr.Zero, WtsCurrentSession, WtsSessionInfoEx, out buffer, out size)) {
-                return -1;
+                int win32Error = Marshal.GetLastWin32Error();
+                // On failure the API does not guarantee that the size was populated.
+                return new SessionLockResult(-1, size > 0 ? (int?)size : null, "QueryFailed", win32Error);
             }
             try {
-                if (buffer == IntPtr.Zero || size < WtsSessionFlagsOffset + sizeof(int) || Marshal.ReadInt32(buffer) != 1) {
-                    return -1;
+                if (buffer == IntPtr.Zero) {
+                    return new SessionLockResult(-1, size, "NullBuffer");
+                }
+                if (size < WtsSessionFlagsOffset + sizeof(int)) {
+                    return new SessionLockResult(-1, size, "BufferTooSmall");
+                }
+                if (Marshal.ReadInt32(buffer) != 1) {
+                    return new SessionLockResult(-1, size, "UnexpectedLevel");
                 }
                 int flags = Marshal.ReadInt32(buffer, WtsSessionFlagsOffset);
                 if (flags != 0 && flags != 1) {
-                    return -1;
+                    return new SessionLockResult(-1, size, "UnexpectedFlags");
                 }
                 // Windows 7 / Server 2008 R2 reported the lock and unlock values reversed.
                 var version = Environment.OSVersion.Version;
-                return version.Major == 6 && version.Minor == 1 ? 1 - flags : flags;
+                int state = version.Major == 6 && version.Minor == 1 ? 1 - flags : flags;
+                return new SessionLockResult(state, size);
             }
             finally {
                 if (buffer != IntPtr.Zero) {
@@ -159,7 +182,7 @@ function Invoke-Win32SetExecutionState {
         [Parameter(Mandatory = $true)]
         [uint32]$RawFlags
     )
-    return [AwakeInteropV2.PowerManagement]::SetThreadExecutionState([AwakeInteropV2.ExecutionState]$RawFlags)
+    return [AwakeInteropV3.PowerManagement]::SetThreadExecutionState([AwakeInteropV3.ExecutionState]$RawFlags)
 }
 
 function Invoke-Win32GetSystemExecutionState {
@@ -169,7 +192,7 @@ function Invoke-Win32GetSystemExecutionState {
 
     $sysFlags = [uint32]0
     # InformationLevel 16 = SystemExecutionState (unprivileged read; 0 = STATUS_SUCCESS)
-    $ntStatus = [AwakeInteropV2.PowerManagement]::CallNtPowerInformation(16, [IntPtr]::Zero, 0, [ref]$sysFlags, 4)
+    $ntStatus = [AwakeInteropV3.PowerManagement]::CallNtPowerInformation(16, [IntPtr]::Zero, 0, [ref]$sysFlags, 4)
     if ($ntStatus -ne 0) {
         return $null
     }
@@ -197,25 +220,42 @@ function Get-AwakeMonotonicTime {
     return [double][System.Diagnostics.Stopwatch]::GetTimestamp() / [System.Diagnostics.Stopwatch]::Frequency
 }
 
+function Invoke-Win32QuerySessionLockState {
+    [CmdletBinding()]
+    [OutputType('AwakeInteropV3.SessionLockResult')]
+    param()
+    return [AwakeInteropV3.PowerManagement]::GetSessionLockState()
+}
+
 function Get-AwakeSessionLockState {
     [CmdletBinding()]
     [OutputType([int])]
     param()
-    return [AwakeInteropV2.PowerManagement]::GetSessionLockState()
+
+    $result = Invoke-Win32QuerySessionLockState
+    if ($result.State -eq -1) {
+        $sizeText = if ($null -eq $result.BytesReturned) { 'Unavailable' } else { $result.BytesReturned }
+        $errorText = if ($null -eq $result.Win32Error) { 'NotApplicable' } else { $result.Win32Error }
+        $details = 'WTSQuerySessionInformationW (WtsSessionInfoEx, class 25): Reason={0}; BytesReturned={1}; Win32Error={2}.' -f $result.FailureReason, $sizeText, $errorText
+        $message = "$details Lock state is unknown; a non-standard or virtualized session (Citrix, VMware, or nested RDP) may be active."
+        Write-Verbose -Message $message
+        Write-Debug -Message $message
+    }
+    return [int]$result.State
 }
 
 function Open-AwakeProcessHandle {
     [CmdletBinding()]
     [OutputType([Microsoft.Win32.SafeHandles.SafeWaitHandle])]
     param ([Parameter(Mandatory = $true)][int]$ProcessId)
-    return [AwakeInteropV2.PowerManagement]::OpenProcessForWait($ProcessId)
+    return [AwakeInteropV3.PowerManagement]::OpenProcessForWait($ProcessId)
 }
 
 function Test-AwakeProcessExited {
     [CmdletBinding()]
     [OutputType([bool])]
     param ([Parameter(Mandatory = $true)][Microsoft.Win32.SafeHandles.SafeWaitHandle]$Handle)
-    return [AwakeInteropV2.PowerManagement]::HasProcessExited($Handle)
+    return [AwakeInteropV3.PowerManagement]::HasProcessExited($Handle)
 }
 
 function Get-AwakeLaunchError {
