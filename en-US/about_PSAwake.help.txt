@@ -42,7 +42,16 @@ LONG DESCRIPTION
       - Invoke-WithAwake (iawake)
           Holds a wake lock for the duration of a ScriptBlock or validated
           script/executable (.ps1, .cmd, .bat, .exe, .com), preserving pipeline
-          output, terminating errors, and $LASTEXITCODE.
+          output, terminating errors, and $LASTEXITCODE. -LaunchTarget opens a
+          .lnk, .url, .appref-ms, detached .exe, or absolute non-file URI and
+          tracks selected processes in the calling Windows session. Optional
+          -LaunchArguments is a native argument string for .exe targets only.
+          -ProcessNameRegex is case-insensitive and matches names without .exe.
+          Defaults: 15 seconds to discover, 750 ms between discovery polls.
+          -PickerMode Never (default) never prompts; Auto offers a picker in
+          an interactive console when no unique new match can be tracked;
+          Always requires that console and asks for a selection every time.
+          The picker offers new/existing processes, rescan, and cancel.
       - Get-AwakeStatus (awakestatus, gawake)
           Returns a PSAwake.Status object (or [bool] with -Quiet) combining
           calling-thread lock depth with OS-wide wake flags and Extended Type
@@ -62,7 +71,7 @@ LONG DESCRIPTION
       be silenced with -Quiet, keeping Stream 1 pipeline output clean.
       -WhatIf previews; -Confirm asks before carrying out the action. In its
       own messages, Invoke-WithAwake uses -Name, the leaf filename, or a
-      generic label for a script block. It does not redact shell transcripts,
+      generic script or launch label (not the URI). It does not redact shell transcripts,
       the caller's command line, or workload output.
 
 EXAMPLES
@@ -90,6 +99,10 @@ EXAMPLES
         iawake -Quiet { Get-ChildItem C:\Logs -Recurse } |
             Export-Csv .\logs.csv -NoTypeInformation
 
+    Track the Windows App client process from a shortcut on the local PC:
+        iawake -LaunchTarget '.\Cloud PC.lnk' `
+            -ProcessNameRegex '^msrdc$' -PickerMode Auto
+
     Inspect current session and OS-wide wake status:
         Get-AwakeStatus
         awakestatus | Select-Object -Property Summary
@@ -110,9 +123,11 @@ TROUBLESHOOTING NOTE
     - Hardware Sleep Actions: SetThreadExecutionState prevents idle sleep and
       display timeouts only; it does not override manual sleep, laptop
       lid-close sleep, or critical battery hibernation.
-    - Detached Launchers: When wrapping an installer that spawns a child GUI
-      process and exits immediately, use Start-Process -Wait inside
-      Invoke-WithAwake so the wake lock persists until completion.
+    - Detached Launchers: Use Start-Process -Wait for ordinary descendants
+      or -LaunchTarget for brokered launches or single-instance reuse.
+    - Remote Desktop: Run PSAwake on the machine whose idle sleep you want to
+      defer. Tracking a client process does not detect disconnect if the
+      process stays open. This does not override remote idle or logoff policy.
 
 SEE ALSO
     Start-Awake

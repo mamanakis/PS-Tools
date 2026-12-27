@@ -128,6 +128,8 @@ flowchart TB
 
 ---
 
+Brokered launches add a session-local discovery and picker layer behind `Invoke-WithAwake`, while preserving the existing thread stack and native wait seam. See [ADR-005](adr/ADR-005-brokered-launch-tracking.md).
+
 ## 3. Composable Per-Thread Lock Stack & Flag-Merging Lifecycle
 
 Windows `SetThreadExecutionState` overwrites the calling OS thread's execution flags on every call. To support nested `Invoke-WithAwake` invocations on the same thread, isolate concurrent runspaces ([ADR-002](adr/ADR-002-thread-local-lock-stacks.md)), and coexist with external callers sharing the thread, `PSAwake` maintains `$script:AwakeStacks` (`ConcurrentDictionary<int, Stack<object>>` keyed by `CurrentManagedThreadId` via `Get-AwakeThreadStack`). It merges flags on entry, verifies thread and frame ownership on exit, and restores the saved prior flags before removing frames. The diagram shows successful restoration; each restore can retry once if the initial call fails. If both attempts fail, the frame remains pending and `Get-AwakeStatus` reports `Restore pending` on that thread. An outer cleanup may unwind past completed children with pending restores, but not past live children. A later acquisition on the same thread attempts to recover pending cleanup first.

@@ -3,7 +3,7 @@
     RootModule           = 'PSAwake.psm1'
 
     # Version number of this module
-    ModuleVersion        = '2.5.9'
+    ModuleVersion        = '2.6.0'
 
     # Supported PSEditions (Windows PowerShell 5.1 Desktop & PowerShell 7+ Core)
     CompatiblePSEditions = @('Desktop', 'Core')
@@ -82,7 +82,7 @@
             )
             LicenseUri   = 'https://github.com/mamanakis/PS-Tools/blob/main/LICENSE'
             ProjectUri   = 'https://github.com/mamanakis/PS-Tools'
-            ReleaseNotes = 'v2.5.9: Require fresh CI Pester reports before recording reuse receipts and run the POSIX security fixtures on Ubuntu.'
+            ReleaseNotes = 'v2.6.0: Add session-scoped Awake tracking for shortcuts, protocol URIs, and detached launchers with regex matching and an optional process picker.'
         }
     }
 }

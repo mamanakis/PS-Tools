@@ -107,7 +107,8 @@ For each rehearsal performed and for every tag-triggered release, review and rec
   note linked to the run, record what was tested, edition/version and Windows
   build, source SHA or asset hash, and pass/fail/not-run with reason. Record
   interactive `-Confirm` on both editions, help rendering, and any applicable
-  [interactive wake checks](../verification/test-strategy.md#interactive-windows-wake-lifecycle-check).
+  [interactive wake checks](../verification/test-strategy.md#interactive-windows-wake-lifecycle-check),
+  including [interactive brokered launch checks](../verification/test-strategy.md#interactive-brokered-launch-check) when launch tracking changes.
   List outstanding checks explicitly (or `None`); review them before tagging
   and before publication. The job summary does not attest to manual results.
 

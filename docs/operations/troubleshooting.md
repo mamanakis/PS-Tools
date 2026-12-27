@@ -43,6 +43,10 @@ Look for your `pwsh.exe` or `powershell.exe` under `SYSTEM:` and under `DISPLAY:
 
 ---
 
+### Brokered launches and Remote Desktop
+
+Run `iawake -LaunchTarget` on the machine whose idle sleep you want to defer. For a Windows App shortcut, try `-ProcessNameRegex '^msrdc$' -PickerMode Auto`. If no new worker appears, increase `-StartupTimeoutSeconds`, rescan, or explicitly choose an existing same-session process. A stale selection is revalidated rather than followed by PID alone. If the connection ends but a selected process remains, press `Ctrl+C` or close the client normally; PSAwake does not detect protocol state. See the [launch guide](user-guide.md#tracking-a-shortcut-uri-or-detached-launcher).
+
 ## 3. Common Error Reference (`FullyQualifiedErrorId`)
 
 `RestoreExecutionStateFailed` means the same-thread restore did not succeed after two attempts. `Get-AwakeStatus` on that thread reports `Restore pending` for tracked, unresolved cleanup. A subsequent awake invocation on the same thread retries pending restoration before acquiring a new request. If the request persists, close that PowerShell host.
@@ -54,6 +58,14 @@ Look for your `pwsh.exe` or `powershell.exe` under `SYSTEM:` and under `DISPLAY:
 | `InvalidUntilFormat` | `-Until` string could not be parsed, contained an invalid calendar date (e.g., `2026-02-29`), or used an out-of-range clock (`25:00`, `13:30 PM`). | Use `HH:mm`, `HH:mm:ss`, `h:mm tt`, `yyyy-MM-dd HH:mm[:ss]`, or ISO-8601 (`yyyy-MM-ddTHH:mm:ssZ` / `±HH:mm`). |
 | `PlatformNotSupported` | Command was invoked on Linux or macOS (`$env:OS -ne 'Windows_NT'`). | `PSAwake` targets Windows Win32 APIs; on macOS use built-in `caffeinate`, and on Linux use `systemd-inhibit`. |
 | `AwakePathNotFile` / `AwakePathIsDirectory` | `-FilePath` resolved to a non-filesystem item or directory. | Supply a literal path to an existing file. |
+| `AwakeInvalidLaunchTarget` | Target is not a supported literal file or non-file absolute URI. | Use a supported file or pass the complete protocol URI. |
+| `AwakeInvalidLaunchArguments` | Launch arguments supplied for a shortcut or URI. | Pass arguments only for a `.exe` target. |
+| `AwakeInvalidProcessNameRegex` | Invalid process-name regex. | Correct the pattern before retrying. |
+| `AwakeProcessNameRegexTimeout` | Process-name regex exceeds 50 ms per match. | Use a simpler, anchored expression. |
+| `AwakeShellLaunchFailed` | Windows could not open the target. | Check the shortcut, protocol association, and application policy. |
+| `AwakeLaunchRequiresUserSession` | No local Windows user session. | Run in a local Windows user session. |
+| `AwakeLaunchPickerUnavailable` | Always was requested without a supported interactive console. | Use an interactive console or specify `Never`. |
+| `AwakeLaunchUnresolved` | No unique eligible match, or the selected identity could not be opened, and no picker is available. | Use a precise regex or the picker. The application may already be open. |
 | `UnsupportedFileExtension` (`Invoke-WithAwake -FilePath`) | `-FilePath` pointed to an unsupported file (e.g., `.txt`, `.md`). | Pass an existing `.ps1`, `.cmd`, `.bat`, `.exe`, or `.com` file, or invoke arbitrary PowerShell commands inside a `{ ScriptBlock }`. |
 
 ---

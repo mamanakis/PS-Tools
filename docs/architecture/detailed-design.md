@@ -138,6 +138,10 @@ Each private seam was designed specifically to unlock deterministic Pester testi
 ### 3.4 Per-Thread Stack & Ownership Helpers (`Get-AwakeThreadStack`, `Enter-AwakeState`, `Exit-AwakeState`)
 - **Why separated:** Keeping per-thread stack lookup, mutation, ownership validation, and Win32 restoration in dedicated helpers ensures `Start-Awake`, `Invoke-WithAwake`, and `Module.OnRemove` share one consistent state machine. Pester tests can push synthetic frames onto `Get-AwakeThreadStack -Create` via `InModuleScope` to verify `Get-AwakeStatus` remaining-time clamping, `CrossThreadAwakeExit`, `InvalidAwakeFrameOwnership`, concurrent non-LIFO runspaces, and `Module.OnRemove` cleanup in isolation.
 
+### 3.5 Brokered launch discovery and tracking
+
+`Invoke-WithAwake` creates the existing wake frame and delegates shell launch and waiting to `Invoke-AwakeLaunchTracking`. `Get-AwakeLaunchSnapshot` projects only session-local process identities; `Get-AwakeLaunchCandidateSet` uses the existing elapsed clock seam. `Show-AwakeLaunchPicker` enriches only offered same-session rows. `Open-AwakeLaunchProcessHandle` rechecks identity before and after opening the existing synchronize-only handle; the steady-state loop needs no enumeration. Tests can substitute process reads, activation, picker, clock, and native waits independently. See [ADR-005](adr/ADR-005-brokered-launch-tracking.md).
+
 ---
 
 ## 4. Pester Test Suite Allocation
@@ -164,6 +168,7 @@ Contributor tests under [`tests/powershell/`](../../tests/powershell/) retain nu
 | **16. Verified Release Bootstrap** | Tests stable tag resolution, confirmation, checksum and signature failure handling, and `-VerifyOnly`, using substituted network and Cosign results. | `Install-PSAwakeVerified.ps1` |
 | **17. Staged Formatting** | Verifies the staged source drives the result and neither the working file nor the index changes on pass or failure. | `tools/Test-PSAwakeStagedFormatting.ps1` |
 | **18. Wake Lifecycle** | Verifies monotonic timing, lock-state transitions, PID handle lifetime, pending restore recovery, and cleanup before progress. | `PSAwake.psm1` |
+| **19. Brokered Launch Tracking** | Validates the launch contract, session isolation, regex and picker decisions, PID reuse, and lifetime cleanup with substituted process and shell seams. | `PSAwake.psm1` |
 
 > **Why `Describe 15` isolates Pester:** A nested `Invoke-Pester` in the outer test process can interfere with coverage collection. The in-process gate tests stub Pester results and run against a separate sandbox. The tagged-report fixture uses a minimal suite in a fresh process of the same edition to verify real reports without changing the outer collector.
 

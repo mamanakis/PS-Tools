@@ -163,6 +163,14 @@ On module unload or graceful thread teardown, inspect **only the executing threa
 - **Message labels:** Implementation-generated status and dry-run messages MUST use `name` (or the leaf filename for `file_path`, or a generic label like `"ScriptBlock"`) and MUST NOT print inline workload source. This does not redact caller input or the workload's own output.
 - **Output & Exit Code Passthrough:** Forward the workload's stdout/pipeline output unmodified and preserve the child process's exit code verbatim. Attempt restoration as in [the release algorithm](#23-release-algorithm-exit_awake_stateframe) and propagate the original workload error even if restoration fails.
 
+#### Brokered launch mode
+
+1. Validate the literal path or absolute non-file URI and optional executable argument string. Compile the optional process-name regex with invariant case-insensitive defaults and a 50 ms match budget. Dry run does not invoke native interop, enumerate processes, or launch.
+2. Acquire the usual thread-owned frame. Require a local Windows user session, take the session-only baseline by `(PID, UTC start time)`, and activate the original target through the shell with no elevation. Record launch time immediately before activation.
+3. Poll session-local snapshots for the configured monotonic duration (15 seconds by default, range 1–120); the poll interval is 750 ms by default (range 250–2,000). Ignore the calling process. At resolution, classify surviving rows against the baseline and a one-second launch-time tolerance. Hide known noisy new helpers when no explicit regex is used. No raw command lines are read.
+4. `Never` (default) cannot prompt; `Auto` permits unresolved cases to show the picker only in a supported console; `Always` requires that console and forces selection. Automatic binding requires one new explicit-regex match. Rescan repeats bounded discovery against the same baseline, without relaunch. Existing rows are available only through explicit selection. Cancellation is a clean return.
+5. Reverify session and start time around wait-handle acquisition. Wait on the selected handles until the last exit, without reopening PIDs during steady state. Dispose the handles and restore the caller's frame on all exits. This is process lifetime, not a protocol-connection liveness contract.
+
 ### 3.3 Status Inspection (`Get-AwakeStatus` / `status`)
 
 Returns a structured status record for the calling thread (or boolean `is_session_active` when `quiet == true`). The boolean indicates a tracked frame, including pending restoration, not the state of external OS processes. A quiet call does not query the OS.
@@ -247,6 +255,14 @@ All parsing MUST be deterministic across locales/cultures (using invariant/Grego
 | `MergeExecutionStateFailed` | Fatal | `SetThreadExecutionState` returns `0` during external-flag merge (after best-effort rollback to `previous_raw_state`) |
 | `CrossThreadAwakeExit` | Fatal | `exit_awake_state` called from a thread other than `frame.thread_id` |
 | `InvalidAwakeFrameOwnership` | Fatal | `exit_awake_state` called with a frame token that is not at the top of the current thread's stack |
+| `AwakeInvalidLaunchTarget` | Fatal | Target is not a supported literal file or non-file absolute URI. |
+| `AwakeInvalidLaunchArguments` | Fatal | Launch arguments supplied for a shortcut or URI. |
+| `AwakeInvalidProcessNameRegex` | Fatal | Invalid process-name regex. |
+| `AwakeProcessNameRegexTimeout` | Fatal | Process-name regex exceeds 50 ms per match. |
+| `AwakeShellLaunchFailed` | Fatal | Windows could not open the target. |
+| `AwakeLaunchRequiresUserSession` | Fatal | No local Windows user session. |
+| `AwakeLaunchPickerUnavailable` | Fatal | Always was requested without a supported interactive console. |
+| `AwakeLaunchUnresolved` | Fatal | No unique eligible match, or the selected identity could not be opened, and no picker is available. |
 | `RestoreExecutionStateFailed` | Non-fatal during public command cleanup | `SetThreadExecutionState` returns `0` on both release attempts; the frame remains pending |
 
 ---
