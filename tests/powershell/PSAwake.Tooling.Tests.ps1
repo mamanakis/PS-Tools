@@ -212,7 +212,6 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
             $version = (Read-ManifestHashtable -Path $script:manifestPath).ModuleVersion
             $desktop = Join-Path -Path $documents -ChildPath "WindowsPowerShell/Modules/PSAwake/$version"
             $core = Join-Path -Path $documents -ChildPath "PowerShell/Modules/PSAwake/$version"
-            $script:coreRenameCount = 0
             Mock -CommandName Rename-Item -MockWith {
                 $rename = Get-Command -Name 'Microsoft.PowerShell.Management\Rename-Item' -CommandType Cmdlet
                 & $rename @PesterBoundParameters
@@ -220,8 +219,11 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
             Mock -CommandName Rename-Item -ParameterFilter {
                 $LiteralPath -match '[\\/]PowerShell[\\/]Modules[\\/]PSAwake[\\/]\.staging-'
             } -MockWith {
-                $script:coreRenameCount++
-                if ($script:coreRenameCount -eq 1) {
+                # Mock bodies can run from the generated installer rather than this test's script scope.
+                # Track the first attempt with a sibling marker, outside the verified staging payload.
+                $marker = Join-Path -Path ([System.IO.Path]::GetDirectoryName([string]$LiteralPath)) -ChildPath '.fixture-core-activation-attempt'
+                if (-not [System.IO.File]::Exists($marker)) {
+                    [System.IO.File]::WriteAllText($marker, '')
                     throw [System.IO.IOException]::new('Fixture transient activation denial.', -2147024891)
                 }
                 $rename = Get-Command -Name 'Microsoft.PowerShell.Management\Rename-Item' -CommandType Cmdlet
@@ -231,7 +233,9 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
 
             & $script:distInstaller -DocumentsRoot $documents -Edition All -NoImport -ErrorAction Stop
 
-            $script:coreRenameCount | Should -Be 2
+            Should -Invoke -CommandName Rename-Item -Times 2 -Exactly -ParameterFilter {
+                $LiteralPath -match '[\\/]PowerShell[\\/]Modules[\\/]PSAwake[\\/]\.staging-'
+            }
             Should -Invoke -CommandName Start-Sleep -Times 1 -Exactly -ParameterFilter { $Milliseconds -eq 100 }
             Test-Path -LiteralPath (Join-Path -Path $desktop -ChildPath 'PSAwake.psd1') -PathType Leaf | Should -BeTrue
             Test-Path -LiteralPath (Join-Path -Path $core -ChildPath 'PSAwake.psd1') -PathType Leaf | Should -BeTrue
@@ -239,8 +243,8 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
         }
 
         It 'Restores the prior version when activation fails with <Failure>' -ForEach @(
-            @{ Failure = 'persistent access denial'; HResult = -2147024891; Attempts = 4 }
-            @{ Failure = 'a non-retryable I/O error'; HResult = -2147024784; Attempts = 1 }
+            @{ Failure = 'persistent access denial'; Attempts = 4 }
+            @{ Failure = 'a non-retryable I/O error'; Attempts = 1 }
         ) {
             $documents = Join-Path -Path $script:sandboxRoot -ChildPath ([guid]::NewGuid().ToString('N'))
             $version = (Read-ManifestHashtable -Path $script:manifestPath).ModuleVersion
@@ -249,24 +253,33 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
             & $script:distInstaller -DocumentsRoot $documents -Edition Core -NoImport -ErrorAction Stop
             $sentinel = Join-Path -Path $versionDir -ChildPath 'previous-version.txt'
             [System.IO.File]::WriteAllText($sentinel, 'previous version')
-            $script:activationFailureCode = $HResult
-            $script:activationRetryPauses = [System.Collections.Generic.List[int]]::new()
             Mock -CommandName Rename-Item -MockWith {
                 $rename = Get-Command -Name 'Microsoft.PowerShell.Management\Rename-Item' -CommandType Cmdlet
                 & $rename @PesterBoundParameters
             }
-            Mock -CommandName Rename-Item -ParameterFilter { $LiteralPath -match '[\\/]\.staging-' } -MockWith {
-                throw [System.IO.IOException]::new('Fixture activation failure.', $script:activationFailureCode)
+            if ($Attempts -eq 4) {
+                Mock -CommandName Rename-Item -ParameterFilter { $LiteralPath -match '[\\/]\.staging-' } -MockWith {
+                    throw [System.IO.IOException]::new('Fixture activation failure.', -2147024891)
+                }
             }
-            Mock -CommandName Start-Sleep { $script:activationRetryPauses.Add($Milliseconds) }
+            else {
+                Mock -CommandName Rename-Item -ParameterFilter { $LiteralPath -match '[\\/]\.staging-' } -MockWith {
+                    throw [System.IO.IOException]::new('Fixture activation failure.', -2147024784)
+                }
+            }
+            Mock -CommandName Start-Sleep {}
 
             {
                 & $script:distInstaller -DocumentsRoot $documents -Edition Core -NoImport -ErrorAction Stop
             } | Should -Throw '*Fixture activation failure*'
 
             Should -Invoke -CommandName Rename-Item -Times $Attempts -Exactly -ParameterFilter { $LiteralPath -match '[\\/]\.staging-' }
-            $expectedPauses = if ($Attempts -eq 4) { '100,250,500' } else { '' }
-            ($script:activationRetryPauses -join ',') | Should -BeExactly $expectedPauses
+            Should -Invoke -CommandName Start-Sleep -Times ($Attempts - 1) -Exactly
+            if ($Attempts -eq 4) {
+                Should -Invoke -CommandName Start-Sleep -Times 1 -Exactly -ParameterFilter { $Milliseconds -eq 100 }
+                Should -Invoke -CommandName Start-Sleep -Times 1 -Exactly -ParameterFilter { $Milliseconds -eq 250 }
+                Should -Invoke -CommandName Start-Sleep -Times 1 -Exactly -ParameterFilter { $Milliseconds -eq 500 }
+            }
             [System.IO.File]::ReadAllText($sentinel) | Should -BeExactly 'previous version'
             @(Get-ChildItem -LiteralPath $moduleRoot -Directory -Force | Where-Object { $_.Name -match '^\.(staging|backup)-' }).Count | Should -Be 0
         }
@@ -276,10 +289,12 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
             $version = (Read-ManifestHashtable -Path $script:manifestPath).ModuleVersion
             $moduleRoot = Join-Path -Path $documents -ChildPath 'PowerShell/Modules/PSAwake'
             $versionDir = Join-Path -Path $moduleRoot -ChildPath $version
-            $script:activationCollisionSentinel = Join-Path -Path $versionDir -ChildPath 'other-install.txt'
+            $sentinel = Join-Path -Path $versionDir -ChildPath 'other-install.txt'
             Mock -CommandName Rename-Item -ParameterFilter { $LiteralPath -match '[\\/]\.staging-' } -MockWith {
-                $null = [System.IO.Directory]::CreateDirectory((Split-Path -Path $script:activationCollisionSentinel -Parent))
-                [System.IO.File]::WriteAllText($script:activationCollisionSentinel, 'other installation')
+                $destination = Join-Path -Path ([System.IO.Path]::GetDirectoryName([string]$LiteralPath)) -ChildPath $NewName
+                $null = [System.IO.Directory]::CreateDirectory($destination)
+                $otherInstall = Join-Path -Path $destination -ChildPath 'other-install.txt'
+                [System.IO.File]::WriteAllText($otherInstall, 'other installation')
                 throw [System.IO.IOException]::new('Fixture activation collision.', -2147024891)
             }
             Mock -CommandName Start-Sleep {}
@@ -290,7 +305,7 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
 
             Should -Invoke -CommandName Rename-Item -Times 1 -Exactly -ParameterFilter { $LiteralPath -match '[\\/]\.staging-' }
             Should -Invoke -CommandName Start-Sleep -Times 0 -Exactly
-            [System.IO.File]::ReadAllText($script:activationCollisionSentinel) | Should -BeExactly 'other installation'
+            [System.IO.File]::ReadAllText($sentinel) | Should -BeExactly 'other installation'
             @(Get-ChildItem -LiteralPath $moduleRoot -Directory -Force -Filter '.staging-*').Count | Should -Be 0
         }
 
