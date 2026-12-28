@@ -52,11 +52,13 @@ Start-Awake -Until '17:00' -DisplayOn
 ```
 
 #### Example D: Tracking a Windows shortcut from the local PC
-Use this only for an approved launch. The request follows the selected process, not the remote connection. Keep the default `-PickerMode Never` in unattended automation.
+Use this only for an approved launch. The request follows the selected process, not the remote connection. Keep the default `-PickerMode Never` in unattended automation. On PSAwake v2.7.0 or later, opt in to tracking a uniquely matched existing client:
 
 ```powershell
-iawake -LaunchTarget '.\Cloud PC.lnk' -ProcessNameRegex '^msrdc$' -PickerMode Auto
+iawake -LaunchTarget '.\Cloud PC.lnk' -ProcessNameRegex '^msrdc$' -ReuseExistingProcess
 ```
+
+Add `-Background` to detach after acquisition. List detached requests with `Get-AwakeStatus -Requests` and release one with `Stop-Awake -Id <request-id>` without closing the client.
 
 ## 🛡 Fault Tolerance & Safety
 - **Cancellation:** If `Ctrl+C` unwinds the call, cleanup attempts to restore the prior Win32 state on the owning thread and retries once if Windows reports failure.

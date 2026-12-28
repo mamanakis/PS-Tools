@@ -62,10 +62,12 @@ Download `Install-PSAwake.ps1`, `SHA256SUMS.txt`, and `SHA256SUMS.txt.sigstore.j
 
 During installation, `Install-PSAwake.ps1`:
 
-1. Stages all 5 files (`PSAwake.psd1`, `PSAwake.psm1`, `PSAwake.Types.ps1xml`, `PSAwake.Format.ps1xml`, and `en-US\about_PSAwake.help.txt`) into a temporary `.staging-<version>-<guid>` directory encoded as UTF-8 with BOM (`EF BB BF`) + CRLF.
+1. Stages all six files (`PSAwake.psd1`, `PSAwake.psm1`, `PSAwake.Worker.ps1`, `PSAwake.Types.ps1xml`, `PSAwake.Format.ps1xml`, and `en-US\about_PSAwake.help.txt`) into a temporary `.staging-<version>-<guid>` directory encoded as UTF-8 with BOM (`EF BB BF`) + CRLF.
 2. Computes the SHA-256 hash of every staged file on disk and verifies it against the embedded build-time checksum.
 3. Validates the staged module manifest with `Test-ModuleManifest`.
 4. Renames any prior copy of the version to `.backup-*`, then renames the staging directory to `PSAwake\<Version>`. If activation fails after the backup, the installer attempts to restore the prior version. The two renames are not a single atomic swap.
+
+Only the verified staging-to-version rename is retried, up to three times (100, 250, and 500 ms) for Windows access-denied, sharing, or lock errors while the staging directory remains present and the destination is absent. Permanent denials still fail; the installer does not change permissions, skip verification, or replace an occupied destination during the retry.
 
 Activation and rollback apply **per edition**, not to the entire `-Edition All` run. If activation fails, earlier editions remain installed and profile edits and automatic import are not attempted. After the module installs complete, optional profile edits run separately; a profile edit failure is warned about, does not roll back the modules, and does not prevent the other edition's profile edit. Fix the reported profile path and rerun if needed.
 
@@ -85,7 +87,7 @@ Extract the verified ZIP to a controlled staging directory. In its `PSAwake/<Ver
 
 ```powershell
 $stage = (Get-Location).ProviderPath
-foreach ($file in @('PSAwake.psd1', 'PSAwake.psm1', 'PSAwake.Types.ps1xml', 'PSAwake.Format.ps1xml')) {
+foreach ($file in @('PSAwake.psd1', 'PSAwake.psm1', 'PSAwake.Worker.ps1', 'PSAwake.Types.ps1xml', 'PSAwake.Format.ps1xml')) {
     $path = Join-Path -Path $stage -ChildPath $file
     $signature = Set-AuthenticodeSignature -LiteralPath $path -Certificate $cert -HashAlgorithm SHA256 -ErrorAction Stop
     if ($signature.Status -ne 'Valid') { throw "Signing failed for $path ($($signature.Status))." }
@@ -110,7 +112,7 @@ $documents = [Environment]::GetFolderPath('MyDocuments')
 $editionDir = if ($PSEdition -eq 'Core') { 'PowerShell' } else { 'WindowsPowerShell' }
 $modDir = Join-Path -Path $documents -ChildPath "$editionDir\Modules\PSAwake\$version"
 New-Item -Path $modDir -ItemType Directory -Force | Out-Null
-Copy-Item -LiteralPath .\PSAwake.psd1, .\PSAwake.psm1, .\PSAwake.Types.ps1xml, .\PSAwake.Format.ps1xml -Destination $modDir -Force -ErrorAction Stop
+Copy-Item -LiteralPath .\PSAwake.psd1, .\PSAwake.psm1, .\PSAwake.Worker.ps1, .\PSAwake.Types.ps1xml, .\PSAwake.Format.ps1xml -Destination $modDir -Force -ErrorAction Stop
 Copy-Item -LiteralPath .\en-US -Destination $modDir -Recurse -Force -ErrorAction Stop
 Import-Module -Name (Join-Path -Path $modDir -ChildPath 'PSAwake.psd1') -ErrorAction Stop
 ```

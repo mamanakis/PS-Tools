@@ -3,7 +3,7 @@
     RootModule           = 'PSAwake.psm1'
 
     # Version number of this module
-    ModuleVersion        = '2.6.1'
+    ModuleVersion        = '2.7.0'
 
     # Supported PSEditions (Windows PowerShell 5.1 Desktop & PowerShell 7+ Core)
     CompatiblePSEditions = @('Desktop', 'Core')
@@ -37,6 +37,7 @@
         'PSAwake.Types.ps1xml'
         'PSAwake.Format.ps1xml'
         'PSAwake.psm1'
+        'PSAwake.Worker.ps1'
         'en-US/about_PSAwake.help.txt'
     )
 
@@ -45,6 +46,7 @@
         'Start-Awake',
         'Invoke-WithAwake',
         'Get-AwakeStatus',
+        'Stop-Awake',
         'Export-AwakeAgentSkills'
     )
 
@@ -82,7 +84,7 @@
             )
             LicenseUri   = 'https://github.com/mamanakis/PS-Tools/blob/main/LICENSE'
             ProjectUri   = 'https://github.com/mamanakis/PS-Tools'
-            ReleaseNotes = 'v2.6.1: Add Verbose and Debug diagnostics for WTS session lock-state query failures and invalid responses without changing fallback behavior or pipeline output.'
+            ReleaseNotes = 'v2.7.0: Add detached wake requests, request status and cancellation, shared-client tracking, and foreground process reporting.'
         }
     }
 }

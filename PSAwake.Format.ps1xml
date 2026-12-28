@@ -254,5 +254,29 @@
       </ListControl>
     </View>
 
+    <View>
+      <Name>PSAwake.Request.TableView</Name>
+      <ViewSelectedBy>
+        <TypeName>PSAwake.Request</TypeName>
+      </ViewSelectedBy>
+      <TableControl>
+        <TableHeaders>
+          <TableColumnHeader><Label>Id</Label><Width>36</Width></TableColumnHeader>
+          <TableColumnHeader><Label>Name</Label><Width>15</Width></TableColumnHeader>
+          <TableColumnHeader><Label>Mode</Label><Width>10</Width></TableColumnHeader>
+          <TableColumnHeader><Label>WaitingOn</Label></TableColumnHeader>
+        </TableHeaders>
+        <TableRowEntries>
+          <TableRowEntry>
+            <TableColumnItems>
+              <TableColumnItem><PropertyName>Id</PropertyName></TableColumnItem>
+              <TableColumnItem><PropertyName>Name</PropertyName></TableColumnItem>
+              <TableColumnItem><PropertyName>Mode</PropertyName></TableColumnItem>
+              <TableColumnItem><PropertyName>WaitingOn</PropertyName></TableColumnItem>
+            </TableColumnItems>
+          </TableRowEntry>
+        </TableRowEntries>
+      </TableControl>
+    </View>
   </ViewDefinitions>
 </Configuration>

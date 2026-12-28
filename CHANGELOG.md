@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-12-27
+
+### Added
+- Run `Start-Awake` and `Invoke-WithAwake -LaunchTarget` in detached `-Background` mode, list request IDs and watched processes with `Get-AwakeStatus -Requests`, and release one with `Stop-Awake -Id` or `-Select` without stopping the target.
+- Allow independent launches to track a shared existing client with `-ReuseExistingProcess`. Report each matched process name and PID on the Information stream for foreground launch waits.
+
+### Fixed
+- Keep .NET output types and named PowerShell output types in separate metadata attributes so command invocation, `-WhatIf`, and tab completion do not fail before the command runs.
+- Retry the verified installer activation rename briefly for access-denied, sharing, or lock errors without changing rollback behavior.
+
 ## [2.6.1] - 2026-12-27
 
 ### Fixed
@@ -216,7 +226,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial `PSAwake` module release featuring `Start-Awake` (`awake`), `Invoke-WithAwake` (`iawake`), strongly typed C# `[Flags] uint` `ExecutionState` interop, and argument tab-completers.
 
-[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.6.1...HEAD
+[Unreleased]: https://github.com/mamanakis/PS-Tools/compare/v2.7.0...HEAD
+[2.7.0]: https://github.com/mamanakis/PS-Tools/compare/v2.6.1...v2.7.0
 [2.6.1]: https://github.com/mamanakis/PS-Tools/compare/v2.6.0...v2.6.1
 [2.6.0]: https://github.com/mamanakis/PS-Tools/compare/v2.5.9...v2.6.0
 [2.5.9]: https://github.com/mamanakis/PS-Tools/compare/v2.5.8...v2.5.9

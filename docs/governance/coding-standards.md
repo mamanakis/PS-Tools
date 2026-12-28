@@ -108,13 +108,13 @@ CI and `Invoke-Build.ps1` fail on any `Error` or `Warning` finding across **46 e
 
 1. **Function Signatures & Help:**
    - Every function (public and private) MUST declare `[CmdletBinding()]` and `[OutputType(...)]`.
-   - State-changing public functions (`Start-Awake`, `Invoke-WithAwake`) MUST declare `SupportsShouldProcess = $true` and guard side effects with `if ($PSCmdlet.ShouldProcess($target, $action))`.
+   - State-changing public functions (`Start-Awake`, `Invoke-WithAwake`, `Stop-Awake`) MUST declare `SupportsShouldProcess = $true` and guard side effects with `if ($PSCmdlet.ShouldProcess($target, $action))`.
    - Exported functions MUST include complete comment-based help (`.SYNOPSIS`, `.DESCRIPTION`, `.PARAMETER`, and `.EXAMPLE`, with optional `.LINK` cross-references to `about_PSAwake` and `docs/operations/user-guide.md`) placed at the `begin` of the function.
 2. **Named Parameters Only:**
    - Always pass explicit parameter names and prefer `-LiteralPath` everywhere to avoid wildcard bracket issues.
 3. **Stream Discipline:**
    - Emit status/lifecycle messages via `Write-Information` (Stream 6) through `Write-AwakeInfo` (in module) or `Write-GateBanner` (in `Invoke-Build.ps1`).
-   - Never pollute Stream 1 (Success/Pipeline) with status text; reserve Stream 1 strictly for return values (`PSAwake.Status`, `[bool]`, workload output, `[System.IO.FileInfo]`, `PSAwake.BuildResult`).
+   - Never pollute Stream 1 (Success/Pipeline) with status text; reserve Stream 1 strictly for return values (`PSAwake.Status`, `PSAwake.Request`, `[bool]`, workload output, `[System.IO.FileInfo]`, `PSAwake.BuildResult`).
 4. **Structured Error Handling:**
    - Construct typed `[System.Management.Automation.ErrorRecord]::new($exception, $errorId, $category, $targetObject)` for all domain errors so callers and tests can match on `FullyQualifiedErrorId`.
    - Never use empty `catch {}` blocks in production scripts (the `$PROFILE` prompt wrapper string inside `Build-PSAwakeInstaller.ps1` is emitted as a literal string, not analyzed as a build-script catch block).

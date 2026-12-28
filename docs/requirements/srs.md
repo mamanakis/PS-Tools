@@ -30,10 +30,11 @@ This specification defines the functional, non-functional, interface, packaging,
   - `Duration` (default): `-Hours [int]`, `-Minutes [int]` (Position 0), `-Seconds [int]`. If all three are 0 or omitted, the command runs indefinitely until interrupted (`Ctrl+C`).
   - `Until`: `-Until [string]` (Mandatory), specifying a target clock time or full timestamp.
   - `Process`: `-ProcessId [int]` (Mandatory), binding to one existing local process until exit or cancellation. It MUST wait on a retained handle and MUST NOT terminate the target.
-- **FR-02.2:** Common switches: `-DisplayOn`, `-AllowDisplayOffWhileLocked` (requires `-DisplayOn`), `-NoProgress`, `-Quiet`, plus standard `-WhatIf`/`-Confirm` via `SupportsShouldProcess = $true`.
+- **FR-02.2:** Common parameters: `-DisplayOn`, `-AllowDisplayOffWhileLocked` (requires `-DisplayOn`), `-NoProgress`, `-Quiet`, `-Background`, and optional `-Name` for a status label, plus standard `-WhatIf`/`-Confirm` via `SupportsShouldProcess = $true`.
 - **FR-02.3:** `Start-Awake` MUST acquire the Win32 execution state before entering its wait loop and MUST attempt to restore the prior state in a `finally` block before progress cleanup. If restoration fails, apply `FR-04.4`. Lock-aware runs MAY change the display request on the owning thread only when the effective mask changes, preserving inherited flags and the system request.
-- **FR-02.4:** Fixed durations MUST use elapsed time starting at acquisition; `-Until` MUST use its resolved wall-clock instant. Timed waits MUST cap each requested sleep to the remaining time, rounded up to the next millisecond; actual wake-up depends on host scheduling. Timed runs MUST render progress unless disabled.
-- **FR-02.5:** `Start-Awake` MUST declare `[OutputType([void])]`.
+- **FR-02.4:** Fixed durations MUST use elapsed time starting at acquisition; `-Until` MUST use its resolved wall-clock instant. Timed waits MUST cap each requested sleep to the remaining time, rounded up to the next millisecond; actual wake-up depends on host scheduling. Timed foreground runs MUST render progress unless disabled. The detached worker MUST not render progress.
+- **FR-02.5:** `Start-Awake` MUST emit no pipeline objects in foreground mode and return a `PSAwake.Request` snapshot after background acquisition.
+- **FR-02.6:** `Start-Awake -Background` MUST support durations, including indefinite waits, resolved `-Until` deadlines, and process waits. A detached same-edition worker MUST own the request independently of the initiating console after acquisition; no worker starts on `-WhatIf`. This does not guarantee persistence across logoff, restart, or a host policy that terminates child processes.
 
 ### FR-03: Scoped Workload Execution (`Invoke-WithAwake` / Alias `iawake`)
 - **FR-03.1:** `Invoke-WithAwake` MUST support three parameter sets:
@@ -50,8 +51,9 @@ This specification defines the functional, non-functional, interface, packaging,
 - **FR-03.6:** Terminating exceptions thrown by the workload MUST propagate unchanged to the caller. Even if state restoration fails under `$ErrorActionPreference = 'Stop'`, the cleanup failure MUST NOT mask the primary workload exception.
 - **FR-03.7:** During `-WhatIf` and stream-6 logging, `Invoke-WithAwake` MUST use `-Name` (or filename for `-FilePath`, or a generic label) and MUST NOT echo raw `ScriptBlock` source in PSAwake-generated messages. This requirement does not cover the caller's input or workload output captured by other logging.
 - **FR-03.8:** Launch mode MUST validate targets and regex before activation, hold an independent wake frame through discovery and waiting, and use generic launch labels without echoing raw URIs or native arguments in module-generated diagnostics. `-WhatIf` MUST NOT enumerate, launch, prompt in the picker, or acquire a frame.
-- **FR-03.9:** Launch discovery MUST be bounded by a monotonic window, filter strictly to the calling Windows session, and require a unique live new regex match for automatic binding. The optional picker MUST support explicit multi-selection, existing processes, rescan and cancellation, and MUST NOT prompt in unattended or unsupported console contexts.
+- **FR-03.9:** Launch discovery MUST be bounded by a monotonic window, filter strictly to the calling Windows session, and prefer a unique live new regex match for automatic binding. With `-ReuseExistingProcess` and an explicit regex it MAY use a single verified baseline match when no viable new match remains. Ambiguous matches MUST NOT be resolved automatically. The optional picker MUST support explicit multi-selection, existing processes, rescan and cancellation, and MUST NOT prompt in unattended or unsupported console contexts.
 - **FR-03.10:** Launch tracking MUST revalidate session and `(PID, start time)` around handle acquisition and wait only on retained handles. Cleanup MUST dispose handles and restore the invocation frame on completion, cancellation, or failure without terminating target processes. Tracking does not promise connection-state detection.
+- **FR-03.11:** `Invoke-WithAwake -LaunchTarget -Background` MUST use `-PickerMode Never` and return a `PSAwake.Request` only after the detached worker acquires wake state and attaches to a live target. Foreground launch tracking MUST report matched names and PIDs on stream 6 unless suppressed. Independent requests MAY track the same process without releasing one another.
 
 ### FR-04: Composable & Thread-Safe State Stack
 - **FR-04.1:** Active wake locks MUST be tracked on per-thread LIFO stacks keyed by `CurrentManagedThreadId` (`$script:AwakeStacks`), enforcing thread and frame-token ownership in `Exit-AwakeState` (`CrossThreadAwakeExit` / `InvalidAwakeFrameOwnership`).
@@ -64,12 +66,14 @@ This specification defines the functional, non-functional, interface, packaging,
 - **FR-04.5:** Module unload (`$MyInvocation.MyCommand.ScriptBlock.Module.OnRemove`) MUST perform best-effort restoration of the executing thread's baseline state and remove only that thread’s stack entry after successful restoration.
 
 ### FR-05: Unprivileged Status Inspection (`Get-AwakeStatus` / Aliases `awakestatus`, `gawake`)
-- **FR-05.1:** `Get-AwakeStatus` MUST return a `[PSCustomObject]` with `PSTypeName = 'PSAwake.Status'` containing 13 base properties:
+- **FR-05.1:** With neither `-Quiet` nor `-Requests`, `Get-AwakeStatus` MUST return a `[PSCustomObject]` with `PSTypeName = 'PSAwake.Status'` containing 13 base properties:
   `ProcessId`, `IsSessionActive`, `NestingDepth`, `SessionMode`, `SourceCommand`, `OperationName`, `StartedAt`, `TargetEndTime`, `Remaining`, `Elapsed`, `OSSystemRequired`, `OSDisplayRequired`, `OSAwayMode`.
 - **FR-05.2:** When `-Quiet` (`-q`) is specified, `Get-AwakeStatus` MUST return `[bool]` (`$true` if the calling thread has a tracked frame, including pending restoration, `$false` otherwise) without initializing or querying native status interop.
 - **FR-05.3:** If `powrprof.dll` returns `$null` (unavailable/mocked), `OSSystemRequired` and `OSDisplayRequired` MUST be `$null`. `OSAwayMode` MUST be retained as `$null`: the documented query does not supply it.
 - **FR-05.4:** For fixed durations, `Remaining` MUST use the monotonic deadline, not the projected `TargetEndTime`. For `-Until`, it MUST use the difference between the resolved deadline and current wall-clock time. Round positive values up to whole seconds and clamp expired timers to `[timespan]::Zero`. With no timed deadline, `Remaining` is `$null`. `Elapsed` MUST be a monotonic snapshot, sampled with `Remaining`, or `$null` when inactive.
-- **FR-05.5:** `Get-AwakeStatus` MUST declare `[OutputType('PSAwake.Status', [bool])]`.
+- **FR-05.5:** `Get-AwakeStatus` MUST declare `PSAwake.Status`, `[bool]`, and `PSAwake.Request` output forms, using separate output-type attributes for named PowerShell types and .NET types.
+- **FR-05.6:** `Get-AwakeStatus -Requests` MUST report published process-bound foreground and background request snapshots for the current Windows user and session, including request ID, mode, display state, owner PID, watched process names and PIDs, and timing where applicable. It MUST ignore invalid or stale owner records and MUST NOT be combined with `-Quiet`.
+- **FR-05.7:** `Stop-Awake` MUST support one background request ID or an interactive `-Select` choice in the current user's Windows session. It MUST honor `-WhatIf` and `-Confirm` and MUST NOT terminate the watched process or cancel other requests.
 
 ### FR-06: Time, Timezone, DST, ISO-8601 & Culture Resilience
 - **FR-06.1:** Time-only `-Until` inputs (e.g., `17:00`, `21:30`, `5:30 PM`, `00:00`) MUST anchor to the calendar date of `[System.TimeZoneInfo]::ConvertTime($Now, $effectiveTz)` in the effective timezone/offset. A repeated local time MUST select the first occurrence later than `$Now`; if no occurrence remains, roll forward by one calendar day without changing its wall-clock hour.
@@ -95,7 +99,7 @@ This specification defines the functional, non-functional, interface, packaging,
   - `Invoke-WithAwake` / `iawake`: `-FilePath` (filtering to directories and supported executable/script extensions, quoting paths containing spaces).
 
 ### FR-09: Self-Contained Offline Installer (`Build-PSAwakeInstaller.ps1` -> `dist\Install-PSAwake.ps1`)
-- **FR-09.1:** `Build-PSAwakeInstaller.ps1` MUST validate the five runtime files listed in `PSAwake.psd1` `FileList` (`PSAwake.psd1`, `PSAwake.Types.ps1xml`, `PSAwake.Format.ps1xml`, `PSAwake.psm1`, and `en-US\about_PSAwake.help.txt`), verify manifest/XML/AST syntax, compute UTF-8 BOM SHA-256 hashes, embed payloads as single-quoted escaped PowerShell strings (immune to here-string collisions), AST-validate the generated output, and write `dist\Install-PSAwake.ps1` as UTF-8 with BOM. The builder MUST reject a `FileList` that omits manifest-referenced runtime files, even if those files exist in the checkout. It MUST also reject case-insensitive duplicates, file/directory overlaps, reserved Windows device names, and path components ending in a period before compiling the installer.
+- **FR-09.1:** `Build-PSAwakeInstaller.ps1` MUST validate the six runtime files listed in `PSAwake.psd1` `FileList` (`PSAwake.psd1`, `PSAwake.Types.ps1xml`, `PSAwake.Format.ps1xml`, `PSAwake.psm1`, `PSAwake.Worker.ps1`, and `en-US\about_PSAwake.help.txt`), verify manifest/XML/AST syntax, compute UTF-8 BOM SHA-256 hashes, embed payloads as single-quoted escaped PowerShell strings (immune to here-string collisions), AST-validate the generated output, and write `dist\Install-PSAwake.ps1` as UTF-8 with BOM. The builder MUST reject a `FileList` that omits manifest-referenced runtime files, even if those files exist in the checkout. It MUST also reject case-insensitive duplicates, file/directory overlaps, reserved Windows device names, and path components ending in a period before compiling the installer.
 - **FR-09.2:** The generated `Install-PSAwake.ps1` MUST support:
   - `-Edition` (`All`, `Desktop`, `Core`)
   - `-Scope` (`CurrentUser`, `AllUsers` with elevation check)
@@ -146,7 +150,7 @@ This specification defines the functional, non-functional, interface, packaging,
 | **NFR-04** | Security & Privacy | Do not echo raw `ScriptBlock` content in module-generated messages (this does not redact shell transcripts or workload output); no `Invoke-Expression` in module/build code; SHA-256 verification on offline install. |
 | **NFR-05** | Test Coverage | CI and release verification MUST require combined Pester command coverage to meet the shared floor for the targets defined in [`PSAwake.BuildSettings.psd1`](../../PSAwake.BuildSettings.psd1) on both Windows test legs, subject to the CI-only reuse policy in `FR-11.1`. |
 | **NFR-06** | Static Analysis | Zero `Error` or `Warning` findings across all 46 rules in `PSScriptAnalyzerSettings.psd1`. |
-| **NFR-07** | Manifest Hygiene | Explicit `FunctionsToExport` (4) and `AliasesToExport` (4); empty `CmdletsToExport`/`VariablesToExport`; zero `*` wildcards. |
+| **NFR-07** | Manifest Hygiene | Explicit `FunctionsToExport` (5) and `AliasesToExport` (4); empty `CmdletsToExport`/`VariablesToExport`; zero `*` wildcards. |
 | **NFR-08** | Stream Discipline | Informational messages MUST use Stream 6 (`Write-Information`) and respect `-Quiet`; never `Write-Host` inside module/build scripts (only permitted inside the generated `$PROFILE` prompt wrapper snippet). |
 
 ---
@@ -175,6 +179,11 @@ This specification defines the functional, non-functional, interface, packaging,
 | `AwakeLaunchRequiresUserSession` | `Invoke-AwakeLaunchTracking` | Terminating | No local Windows user session. |
 | `AwakeLaunchPickerUnavailable` | `Invoke-AwakeLaunchTracking` | Terminating | Always was requested without a supported interactive console. |
 | `AwakeLaunchUnresolved` | `Invoke-AwakeLaunchTracking` | Terminating | No unique eligible match, or the selected identity could not be opened, and no picker is available. |
+| `AwakeReuseRequiresRegex` | `Invoke-WithAwake` | Terminating | -ReuseExistingProcess was supplied without -ProcessNameRegex. |
+| `AwakeBackgroundRequiresNoPicker` | `Invoke-WithAwake` | Terminating | A background launch requested a picker other than Never. |
+| `AwakeLaunchBusy` | `Enter-AwakeLaunchGate` | Terminating | The reuse-enabled discovery gate did not become available before the wait limit. No target was opened. |
+| `AwakeBackgroundRequestNotFound` | `Stop-Awake` | Terminating | No active background request with that ID is visible to this user and session. |
+| `AwakeStopPending` | `Stop-Awake` | Terminating | Cancellation was sent but worker exit was not confirmed within the wait limit. |
 | `RestoreExecutionStateFailed` | `Restore-AwakeNativeState` via `Exit-AwakeState` | Non-terminating during public command cleanup | Restoring the prior state is unsuccessful after two attempts; the frame is retained for recovery |
 
 ---

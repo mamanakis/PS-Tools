@@ -37,8 +37,8 @@ LONG DESCRIPTION
           Fixed durations use elapsed time; -Until follows the resolved
           wall-clock deadline. In a repeated hour, a time-only input selects
           the first future occurrence. A dated local input uses standard time;
-          specify an offset to select an occurrence. -TimeLimit is a minutes alias; PowerToys
-          --time-limit uses seconds.
+          specify an offset to select an occurrence. -TimeLimit is a minutes
+          alias; PowerToys --time-limit uses seconds.
       - Invoke-WithAwake (iawake)
           Holds a wake lock for the duration of a ScriptBlock or validated
           script/executable (.ps1, .cmd, .bat, .exe, .com), preserving pipeline
@@ -49,7 +49,7 @@ LONG DESCRIPTION
           -ProcessNameRegex is case-insensitive and matches names without .exe.
           Defaults: 15 seconds to discover, 750 ms between discovery polls.
           -PickerMode Never (default) never prompts; Auto offers a picker in
-          an interactive console when no unique new match can be tracked;
+          an interactive console when automatic matching is unresolved;
           Always requires that console and asks for a selection every time.
           The picker offers new/existing processes, rescan, and cancel.
       - Get-AwakeStatus (awakestatus, gawake)
@@ -58,6 +58,12 @@ LONG DESCRIPTION
           System (ETS) properties such as PromptBadge and RemainingFormatted.
           -Quiet does not query Windows. Elapsed and Remaining are snapshots.
           OSAwayMode is retained but unavailable from the documented OS query.
+          -Requests lists published process-bound foreground requests and
+          background requests for the current Windows user and session. It
+          shows request IDs and targets and cannot be combined with -Quiet.
+      - Stop-Awake
+          Releases an individual background request by -Id, or use -Select
+          in an interactive console. Never terminates a target process.
       - Export-AwakeAgentSkills
           Exports AI agent configuration files (AGENTS.md, CLAUDE.md, and
           .agents/skills/keep-alive/SKILL.md) using UTF-8 (no BOM) and LF
@@ -73,6 +79,16 @@ LONG DESCRIPTION
       own messages, Invoke-WithAwake uses -Name, the leaf filename, or a
       generic script or launch label (not the URI). It does not redact shell transcripts,
       the caller's command line, or workload output.
+
+    Detached requests:
+      Start-Awake -Background supports timers, deadlines, and process waits.
+      Invoke-WithAwake -LaunchTarget -Background uses a detached worker and
+      requires -PickerMode Never. A request can outlive normal console closure
+      after acquisition, but not Windows logoff, restart, or a host policy
+      that terminates child processes. Use -ReuseExistingProcess with a regex
+      to allow a unique existing client match when no new match remains.
+      Foreground launch tracking reports matched names and PIDs on stream 6
+      unless -Quiet suppresses the messages.
 
 EXAMPLES
     Keep the system awake indefinitely until Ctrl+C:
@@ -133,5 +149,6 @@ SEE ALSO
     Start-Awake
     Invoke-WithAwake
     Get-AwakeStatus
+    Stop-Awake
     Export-AwakeAgentSkills
     https://github.com/mamanakis/PS-Tools/blob/main/docs/README.md

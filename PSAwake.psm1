@@ -4,6 +4,9 @@ Set-StrictMode -Version Latest
 # Thread-local stacks of active wake-lock frames keyed by ManagedThreadId
 $script:AwakeStacks = [System.Collections.Concurrent.ConcurrentDictionary[int, System.Collections.Generic.Stack[pscustomobject]]]::new()
 
+$script:AwakeWorkerSpec = $null
+$script:AwakeWorkerReady = $false
+
 #region Private Helpers
 
 function Get-AwakeThreadStack {
@@ -607,11 +610,44 @@ function Get-AwakeLaunchCandidateSet {
     }
 }
 
+function Enter-AwakeLaunchGate {
+    [CmdletBinding()]
+    [OutputType([System.Threading.Mutex])]
+    param([int]$TimeoutSeconds)
+
+    $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+    try { $sid = $identity.User.Value }
+    finally { $identity.Dispose() }
+    # Local is the Windows session namespace. The SID also separates RunAs users.
+    $mutex = [System.Threading.Mutex]::new($false, "Local\PSAwake.ReuseLaunch.v1.$sid")
+    $acquired = $false
+    try {
+        $clock = [System.Diagnostics.Stopwatch]::StartNew()
+        do {
+            try { $acquired = $mutex.WaitOne(100) }
+            catch [System.Threading.AbandonedMutexException] { $acquired = $true }
+            if ($acquired) { return $mutex }
+        } while ($clock.Elapsed.TotalSeconds -lt $TimeoutSeconds)
+        throw (Get-AwakeLaunchError -Id 'AwakeLaunchBusy' -Message 'Another PSAwake launch is still resolving. No target was opened.' -Category OperationTimeout)
+    }
+    finally { if (-not $acquired) { $mutex.Dispose() } }
+}
+
+function Exit-AwakeLaunchGate {
+    [CmdletBinding()]
+    [OutputType([void])]
+    param([System.Threading.Mutex]$Gate)
+    if ($null -eq $Gate) { return }
+    try { $Gate.ReleaseMutex() }
+    finally { $Gate.Dispose() }
+}
+
 function Invoke-AwakeLaunchTracking {
     [CmdletBinding()]
     [OutputType([void])]
     param([string]$Target, [AllowEmptyString()][string]$LaunchArguments, [regex]$NameRegex,
-        [int]$StartupTimeoutSeconds, [int]$PollIntervalMilliseconds, [string]$PickerMode)
+        [int]$StartupTimeoutSeconds, [int]$PollIntervalMilliseconds, [string]$PickerMode,
+        [switch]$ReuseExistingProcess, [pscustomobject]$Frame, [switch]$Quiet, [bool]$RespectCallerPreference)
 
     $session = Get-AwakeLaunchSessionId
     if ($session -le 0) {
@@ -622,40 +658,76 @@ function Invoke-AwakeLaunchTracking {
         throw (Get-AwakeLaunchError -Id 'AwakeLaunchPickerUnavailable' -Message 'Always requires an interactive console. Use Never for unattended launches.' -Category ResourceUnavailable)
     }
     $baseline = [System.Collections.Generic.HashSet[string]]::new()
-    foreach ($candidate in (Get-AwakeLaunchSnapshot -SessionId $session -NameRegex $NameRegex)) {
-        if ($candidate.SessionId -eq $session) { [void]$baseline.Add($candidate.Key) }
-    }
-    $launchFloor = (Get-AwakeNow).UtcDateTime.AddSeconds(-1)
-    Invoke-AwakeShellLaunch -Target $Target -Arguments $LaunchArguments
-
-    $handles = [System.Collections.Generic.List[Microsoft.Win32.SafeHandles.SafeWaitHandle]]::new()
+    $bindings = [System.Collections.Generic.List[pscustomobject]]::new()
     $forcePick = $PickerMode -eq 'Always'
+    $request = $null
+    $gate = $null
     try {
-        while ($handles.Count -eq 0) {
-            $found = Get-AwakeLaunchCandidateSet -SessionId $session -NameRegex $NameRegex -Baseline $baseline `
-                -LaunchFloor $launchFloor -StartupTimeoutSeconds $StartupTimeoutSeconds -PollIntervalMilliseconds $PollIntervalMilliseconds
-            if (-not $forcePick -and $null -ne $NameRegex -and $found.New.Count -eq 1) {
-                $selection = $found.New
+        if ($ReuseExistingProcess) { $gate = Enter-AwakeLaunchGate -TimeoutSeconds 125 }
+        foreach ($candidate in (Get-AwakeLaunchSnapshot -SessionId $session -NameRegex $NameRegex)) {
+            if ($candidate.SessionId -eq $session) { [void]$baseline.Add($candidate.Key) }
+        }
+        $launchFloor = (Get-AwakeNow).UtcDateTime.AddSeconds(-1)
+        Invoke-AwakeShellLaunch -Target $Target -Arguments $LaunchArguments
+
+        $discovery = @{
+            SessionId = $session; NameRegex = $NameRegex; Baseline = $baseline; LaunchFloor = $launchFloor
+            StartupTimeoutSeconds = $StartupTimeoutSeconds; PollIntervalMilliseconds = $PollIntervalMilliseconds
+        }
+        while ($bindings.Count -eq 0) {
+            $found = Get-AwakeLaunchCandidateSet @discovery
+            # A transient activator can still be alive at the last poll. Give a fresh
+            # candidate one bounded recheck when a baseline worker may receive a handoff.
+            if ($ReuseExistingProcess -and -not $forcePick -and $baseline.Count -gt 0 -and
+                $found.New.Count -eq 1 -and ((Get-AwakeNow).UtcDateTime - $found.New[0].StartUtc).TotalSeconds -lt 1) {
+                $recheck = $discovery.Clone()
+                $recheck.StartupTimeoutSeconds = 1
+                $found = Get-AwakeLaunchCandidateSet @recheck
             }
-            elseif ($canPick) {
-                $choice = Show-AwakeLaunchPicker -New $found.New -Existing $found.Existing -SessionId $session
-                if ($choice.Action -eq 'Cancel') { return }
-                if ($choice.Action -eq 'Retry') { $forcePick = $true; continue }
-                $selection = $choice.Candidates
+            $existing = @($found.Existing | Where-Object { $baseline.Contains($_.Key) })
+            $selection = @()
+            $automaticNew = -not $forcePick -and $null -ne $NameRegex -and $found.New.Count -eq 1
+            if ($automaticNew) { $selection = $found.New }
+            elseif (-not $forcePick -and $ReuseExistingProcess -and $found.New.Count -eq 0 -and $existing.Count -eq 1) {
+                $selection = $existing
             }
             else {
-                throw (Get-AwakeLaunchError -Id 'AwakeLaunchUnresolved' -Message 'No unique new process identified. The application may be open. Supply a precise -ProcessNameRegex or use -PickerMode Auto in an interactive console.' -Category ObjectNotFound)
+                # Never hold the cross-console gate while an operator uses the picker.
+                $heldGate = $gate
+                $gate = $null
+                Exit-AwakeLaunchGate -Gate $heldGate
+                if ($canPick) {
+                    $choice = Show-AwakeLaunchPicker -New $found.New -Existing $found.Existing -SessionId $session
+                    if ($choice.Action -eq 'Cancel') { return }
+                    if ($choice.Action -eq 'Retry') { $forcePick = $true; continue }
+                    $selection = $choice.Candidates
+                }
+                else {
+                    throw (Get-AwakeLaunchError -Id 'AwakeLaunchUnresolved' -Message 'No unique tracking process was identified. Use a precise -ProcessNameRegex, opt in to -ReuseExistingProcess for a single existing match, or enable the picker.' -Category ObjectNotFound)
+                }
             }
 
             $seen = [System.Collections.Generic.HashSet[string]]::new()
             foreach ($candidate in $selection) {
                 if ($candidate.SessionId -ne $session -or -not $seen.Add($candidate.Key)) { continue }
                 $handle = Open-AwakeLaunchProcessHandle -Candidate $candidate -SessionId $session
-                if ($null -ne $handle) { $handles.Add($handle) }
+                if ($null -ne $handle) { $bindings.Add([pscustomobject]@{ Handle = $handle; Target = $candidate }) }
             }
-            if ($handles.Count -ne $seen.Count -or $handles.Count -eq 0) {
-                foreach ($handle in $handles) { $handle.Dispose() }
-                $handles.Clear()
+            if ($automaticNew -and $ReuseExistingProcess -and $bindings.Count -eq 0) {
+                # The selected PID raced attachment. Resnapshot without launching again;
+                # reuse only if the new candidate is gone and the baseline is unambiguous.
+                $recheck = $discovery.Clone()
+                $recheck.StartupTimeoutSeconds = 0
+                $found = Get-AwakeLaunchCandidateSet @recheck
+                $existing = @($found.Existing | Where-Object { $baseline.Contains($_.Key) })
+                if ($found.New.Count -eq 0 -and $existing.Count -eq 1) {
+                    $handle = Open-AwakeLaunchProcessHandle -Candidate $existing[0] -SessionId $session
+                    if ($null -ne $handle) { $bindings.Add([pscustomobject]@{ Handle = $handle; Target = $existing[0] }) }
+                }
+            }
+            if ($bindings.Count -ne $seen.Count -or $bindings.Count -eq 0) {
+                foreach ($binding in $bindings) { $binding.Handle.Dispose() }
+                $bindings.Clear()
                 if (-not $canPick) {
                     throw (Get-AwakeLaunchError -Id 'AwakeLaunchUnresolved' -Message 'A selected process exited or was inaccessible. The application may be open.' -Category ResourceUnavailable)
                 }
@@ -663,26 +735,432 @@ function Invoke-AwakeLaunchTracking {
                 $forcePick = $true
             }
         }
+        $heldGate = $gate
+        $gate = $null
+        Exit-AwakeLaunchGate -Gate $heldGate
 
-        while ($handles.Count -gt 0) {
-            for ($index = $handles.Count - 1; $index -ge 0; $index--) {
-                $handle = $handles[$index]
+        if ($null -ne $Frame) {
+            $request = Register-AwakeRequest -Frame $Frame -Targets @($bindings.ToArray() | ForEach-Object { $_.Target })
+            if ($null -eq $script:AwakeWorkerSpec) {
+                foreach ($binding in $bindings) {
+                    $suffix = if ($baseline.Contains($binding.Target.Key)) { '; existing process' } else { '' }
+                    $message = 'Awake [{0}]: waiting on {1}.exe (PID {2}{3}).' -f `
+                        $Frame.OperationName, $binding.Target.ProcessName, $binding.Target.Id, $suffix
+                    Write-AwakeInfo -Message $message -Quiet $Quiet.IsPresent -RespectCallerPreference $RespectCallerPreference
+                }
+            }
+        }
+        while ($bindings.Count -gt 0 -and -not (Test-AwakeRequestCancellation -Request $request)) {
+            $changed = $false
+            for ($index = $bindings.Count - 1; $index -ge 0; $index--) {
+                $handle = $bindings[$index].Handle
                 try { $exited = Test-AwakeProcessExited -Handle $handle }
                 catch [System.ComponentModel.Win32Exception], [System.UnauthorizedAccessException], [System.InvalidOperationException] {
-                    Write-Warning 'A tracked process could no longer be monitored.'
+                    if ($null -eq $script:AwakeWorkerSpec) { Write-Warning 'A tracked process could no longer be monitored.' }
                     $exited = $true
                 }
                 if ($exited) {
                     $handle.Dispose()
-                    $handles.RemoveAt($index)
+                    $bindings.RemoveAt($index)
+                    $changed = $true
                 }
             }
-            if ($handles.Count -gt 0) { Start-Sleep -Milliseconds 1000 }
+            if ($bindings.Count -gt 0) {
+                if ($changed) { Sync-AwakeRequestSnapshot -Request $request -Targets @($bindings.ToArray() | ForEach-Object { $_.Target }) }
+                Start-Sleep -Milliseconds 1000
+            }
         }
     }
     finally {
-        foreach ($handle in $handles) { $handle.Dispose() }
+        try { Exit-AwakeLaunchGate -Gate $gate }
+        finally {
+            foreach ($binding in $bindings) { $binding.Handle.Dispose() }
+            # A published request remains visible until its owner restores the native wake state.
+            if ($null -ne $request) { $Frame.RequestRecord = $request }
+        }
     }
+}
+
+function Get-AwakeRequestRoot {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([switch]$Create)
+
+    $profileRoot = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+    if ([string]::IsNullOrWhiteSpace($profileRoot)) { throw 'The local user profile is unavailable.' }
+    $owner = [System.Diagnostics.Process]::GetCurrentProcess()
+    try { $session = $owner.SessionId }
+    finally { $owner.Dispose() }
+    $path = $profileRoot
+    foreach ($part in @('PSAwake', 'Requests-v1', [string]$session)) {
+        $path = Join-Path -Path $path -ChildPath $part
+        if ($Create) { $null = [IO.Directory]::CreateDirectory($path) }
+        if (-not [IO.Directory]::Exists($path)) { return }
+        if ([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) {
+            throw 'The PSAwake request directory must not be a reparse point.'
+        }
+    }
+    return $path
+}
+
+function Write-AwakeRequestSnapshot {
+    [CmdletBinding()]
+    [OutputType([void])]
+    param([object]$Request)
+
+    $temp = "$($Request.Path).tmp"
+    try {
+        [IO.File]::WriteAllText($temp, (ConvertTo-Json -InputObject $Request.Data -Depth 5 -Compress))
+        if ([IO.File]::Exists($Request.Path)) {
+            [IO.File]::Replace($temp, $Request.Path, [System.Management.Automation.Language.NullString]::Value)
+        }
+        else { [IO.File]::Move($temp, $Request.Path) }
+    }
+    finally { [IO.File]::Delete($temp) }
+}
+
+function ConvertTo-AwakeRequestWire {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([object]$Value)
+    [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $Value -Depth 6 -Compress)))
+}
+
+function Write-AwakeWorkerReply {
+    [CmdletBinding()]
+    [OutputType([void])]
+    param([hashtable]$Value)
+    $line = ConvertTo-AwakeRequestWire -Value $Value
+    $bytes = [Text.Encoding]::ASCII.GetBytes("$line`n")
+    $stream = [Console]::OpenStandardOutput()
+    $stream.Write($bytes, 0, $bytes.Length)
+    $stream.Flush()
+}
+
+function ConvertFrom-AwakeRequestWire {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([string]$Line)
+    $json = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Line))
+    if ($PSVersionTable.PSVersion -ge [version]'7.5') {
+        ConvertFrom-Json -InputObject $json -DateKind String -ErrorAction Stop
+    }
+    else { ConvertFrom-Json -InputObject $json -ErrorAction Stop }
+}
+
+function Register-AwakeRequest {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([object]$Frame, [object[]]$Targets)
+
+    $request = $null
+    try {
+        $root = Get-AwakeRequestRoot -Create
+        $owner = [System.Diagnostics.Process]::GetCurrentProcess()
+        try { $ownerStart = $owner.StartTime.ToUniversalTime().Ticks }
+        finally { $owner.Dispose() }
+        $id = $Frame.Id.ToString('N')
+        $request = [pscustomobject]@{
+            Path = Join-Path -Path $root -ChildPath "$id.json"
+            StopPath = Join-Path -Path $root -ChildPath "$id.stop"
+            Data = [ordered]@{
+                Id = $id
+                Name = $Frame.OperationName -replace '[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]', ' '
+                SourceCommand = $Frame.SourceCommand
+                Background = $null -ne $script:AwakeWorkerSpec
+                OwnerProcessId = $PID
+                OwnerStartTicks = $ownerStart
+                DisplayOn = $Frame.DisplayOn
+                EndTicks = if ($null -ne $Frame.TargetEndTimeUtc) { $Frame.TargetEndTimeUtc.Ticks } else { 0 }
+                DeadlineSeconds = $Frame.DeadlineSeconds
+                Processes = @(
+                    foreach ($target in $Targets) {
+                        [ordered]@{ ProcessName = $target.ProcessName; ProcessId = $target.Id }
+                    }
+                )
+            }
+        }
+        Write-AwakeRequestSnapshot -Request $request
+        if ($request.Data.Background) {
+            Write-AwakeWorkerReply -Value @{ State = 'Ready'; Request = $request.Data }
+            $script:AwakeWorkerReady = $true
+        }
+        return $request
+    }
+    catch {
+        Close-AwakeRequestRecord -Request $request
+        if ($null -ne $script:AwakeWorkerSpec) { throw }
+        Write-Verbose 'Could not publish the foreground Awake request for cross-console status.'
+    }
+}
+
+function Sync-AwakeRequestSnapshot {
+    [CmdletBinding()]
+    [OutputType([void])]
+    param([object]$Request, [object]$Frame, [object[]]$Targets)
+    if ($null -eq $Request) { return }
+    if ($null -ne $Frame) { $Request.Data.DisplayOn = $Frame.DisplayOn }
+    if ($PSBoundParameters.ContainsKey('Targets')) {
+        $Request.Data.Processes = @(
+            foreach ($target in $Targets) {
+                [ordered]@{ ProcessName = $target.ProcessName; ProcessId = $target.Id }
+            }
+        )
+    }
+    try { Write-AwakeRequestSnapshot -Request $Request }
+    catch {
+        if ($Request.Data.Background) { throw }
+        Write-Verbose 'Could not refresh the foreground Awake request snapshot.'
+    }
+}
+
+function Close-AwakeRequestRecord {
+    [CmdletBinding()]
+    [OutputType([void])]
+    param([object]$Request)
+    if ($null -eq $Request) { return }
+    try {
+        [IO.File]::Delete($Request.Path)
+        [IO.File]::Delete($Request.StopPath)
+    }
+    catch { Write-Verbose 'Could not remove the Awake request record.' }
+}
+
+function Test-AwakeRequestCancellation {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([object]$Request)
+    return ($null -ne $Request -and $Request.Data.Background -and [IO.File]::Exists($Request.StopPath))
+}
+
+function Read-AwakeRequestRecord {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([string]$Path)
+
+    $ErrorActionPreference = 'Stop'
+    try {
+        $file = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read,
+            ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+        try {
+            $reader = [IO.StreamReader]::new($file)
+            try { $data = ConvertFrom-Json -InputObject ($reader.ReadToEnd()) }
+            finally { $reader.Dispose() }
+        }
+        finally { $file.Dispose() }
+        if ($data.Id -cne [IO.Path]::GetFileNameWithoutExtension($Path)) { return }
+        $owner = [System.Diagnostics.Process]::GetProcessById([int]$data.OwnerProcessId)
+        try {
+            $session = [int][IO.Path]::GetFileName([IO.Path]::GetDirectoryName($Path))
+            if ($owner.SessionId -eq $session -and -not $owner.HasExited -and
+                $owner.StartTime.ToUniversalTime().Ticks -eq [long]$data.OwnerStartTicks) {
+                return $data
+            }
+        }
+        finally { $owner.Dispose() }
+    }
+    catch { Write-Verbose 'Skipped an unreadable or expired Awake request record.' }
+}
+
+function ConvertTo-AwakeRequestStatus {
+    [CmdletBinding()]
+    [OutputType('PSAwake.Request')]
+    param([object]$Data)
+
+    $end = if ($Data.EndTicks -gt 0) { [datetime]::new([long]$Data.EndTicks, [DateTimeKind]::Utc) }
+    $remaining = if ($null -ne $Data.DeadlineSeconds) { [double]$Data.DeadlineSeconds - (Get-AwakeMonotonicTime) }
+    elseif ($null -ne $end) { ($end - [datetime]::UtcNow).TotalSeconds }
+    # Windows PowerShell 5.1 can misparse a branch without else in a hash literal.
+    $targetEndTime = if ($null -ne $end) { $end.ToLocalTime() }
+    $remainingTime = if ($null -ne $remaining) {
+        [timespan]::FromSeconds([math]::Max(0, [math]::Ceiling($remaining)))
+    }
+    $processes = @($Data.Processes | Where-Object { $null -ne $_ } | ForEach-Object {
+            [pscustomobject]@{ ProcessName = [string]$_.ProcessName; ProcessId = [int]$_.ProcessId }
+        })
+    [pscustomobject]@{
+        PSTypeName = 'PSAwake.Request'
+        Id = [guid]::ParseExact($Data.Id, 'N')
+        Name = $Data.Name
+        Mode = if ($Data.Background) { 'Background' } else { 'Foreground' }
+        SourceCommand = $Data.SourceCommand
+        DisplayOn = [bool]$Data.DisplayOn
+        OwnerProcessId = [int]$Data.OwnerProcessId
+        TargetEndTime = $targetEndTime
+        Remaining = $remainingTime
+        Processes = $processes
+        WaitingOn = ($processes | ForEach-Object { '{0} ({1})' -f $_.ProcessName, $_.ProcessId }) -join ', '
+    }
+}
+
+function Get-AwakeRequestStatus {
+    [CmdletBinding()]
+    [OutputType('PSAwake.Request')]
+    param()
+    $root = Get-AwakeRequestRoot
+    if ($null -eq $root) { return }
+    foreach ($path in [IO.Directory]::EnumerateFiles($root, '*.json')) {
+        if ([IO.Path]::GetFileName($path) -cnotmatch '\A[0-9a-f]{32}\.json\z') { continue }
+        $data = Read-AwakeRequestRecord -Path $path
+        if ($null -ne $data) {
+            try { ConvertTo-AwakeRequestStatus -Data $data }
+            catch { Write-Verbose 'Skipped a malformed Awake request snapshot.' }
+        }
+    }
+}
+
+function Get-AwakeTrackedProcessIdentity {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([int]$ProcessId)
+    $process = $null
+    try {
+        $process = Get-AwakeLocalProcess -ProcessId $ProcessId
+        return Read-AwakeLaunchProcessIdentity -Process $process -SessionId $process.SessionId
+    }
+    catch [System.ArgumentException], [System.ComponentModel.Win32Exception], [System.UnauthorizedAccessException], [System.InvalidOperationException] {
+        Write-Verbose 'The explicit process identity could not be read.'
+    }
+    finally { if ($null -ne $process) { $process.Dispose() } }
+}
+
+function Wait-AwakeWorkerIo {
+    [CmdletBinding()]
+    [OutputType([void])]
+    param(
+        [System.Threading.Tasks.Task]$Operation,
+        [System.Diagnostics.Stopwatch]$Clock,
+        [int]$ReadyTimeoutSeconds,
+        [string]$TimeoutMessage
+    )
+
+    while (-not $Operation.Wait(100)) {
+        if ($Clock.Elapsed.TotalSeconds -ge $ReadyTimeoutSeconds) { throw $TimeoutMessage }
+    }
+}
+
+function Send-AwakeWorkerRequest {
+    [CmdletBinding()]
+    [OutputType([void])]
+    param(
+        [System.IO.Stream]$Stream,
+        [hashtable]$Spec,
+        [System.Diagnostics.Stopwatch]$Clock,
+        [int]$ReadyTimeoutSeconds
+    )
+
+    $payload = ConvertTo-AwakeRequestWire -Value $Spec
+    $bytes = [Text.Encoding]::ASCII.GetBytes("$payload`n")
+    $waitArgs = @{
+        Clock = $Clock
+        ReadyTimeoutSeconds = $ReadyTimeoutSeconds
+        TimeoutMessage = 'Timed out sending the Awake request to the worker.'
+    }
+    Wait-AwakeWorkerIo @waitArgs -Operation ($Stream.WriteAsync($bytes, 0, $bytes.Length))
+    # Writing through StandardInput.BaseStream bypasses StreamWriter.AutoFlush.
+    # Flush small frames before waiting for a reply so the worker can read the line.
+    Wait-AwakeWorkerIo @waitArgs -Operation ($Stream.FlushAsync())
+}
+
+function Invoke-AwakeDetachedWorker {
+    [CmdletBinding()]
+    [OutputType('PSAwake.Request')]
+    param([hashtable]$Spec, [int]$ReadyTimeoutSeconds = 30)
+
+    if ($env:OS -ne 'Windows_NT') { throw 'Background Awake requires Windows.' }
+    # Use the current edition and its normal policy; never put launch inputs on the command line.
+    $engine = if ($PSVersionTable.PSEdition -eq 'Desktop') { 'powershell.exe' } else { 'pwsh.exe' }
+    $workerScript = Join-Path -Path $PSScriptRoot -ChildPath 'PSAwake.Worker.ps1'
+    $info = [System.Diagnostics.ProcessStartInfo]::new()
+    $info.FileName = Join-Path -Path $PSHOME -ChildPath $engine
+    $info.Arguments = '-NoLogo -NoProfile -NonInteractive -File "{0}"' -f $workerScript
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardInput = $true
+    $info.RedirectStandardOutput = $true
+    $info.StandardOutputEncoding = [Text.Encoding]::ASCII
+    $info.RedirectStandardError = $true
+    $worker = [System.Diagnostics.Process]::Start($info)
+    $ready = $false
+    try {
+        $null = $worker.StandardError.ReadToEndAsync()
+        $reply = $worker.StandardOutput.ReadLineAsync()
+        $clock = [System.Diagnostics.Stopwatch]::StartNew()
+        Send-AwakeWorkerRequest -Stream $worker.StandardInput.BaseStream -Spec $Spec -Clock $clock -ReadyTimeoutSeconds $ReadyTimeoutSeconds
+        Wait-AwakeWorkerIo -Operation $reply -Clock $clock -ReadyTimeoutSeconds $ReadyTimeoutSeconds `
+            -TimeoutMessage 'Timed out waiting for the background Awake worker.'
+        if ([string]::IsNullOrWhiteSpace($reply.Result)) {
+            throw 'The Awake worker exited before acquisition. Check execution policy and the module installation.'
+        }
+        $response = ConvertFrom-AwakeRequestWire -Line $reply.Result
+        if ($response.State -ne 'Ready') {
+            throw "The background Awake request did not start ($($response.ErrorId)). The application may already be open."
+        }
+        $result = ConvertTo-AwakeRequestStatus -Data $response.Request
+        $ready = $true
+        return $result
+    }
+    finally {
+        try {
+            if (-not $ready -and -not $worker.HasExited) {
+                # This is the exact worker just created, not the tracked application.
+                $worker.Kill()
+                $null = $worker.WaitForExit(2000)
+            }
+        }
+        catch { Write-Verbose 'The Awake worker exited during startup cleanup or could not be stopped.' }
+        finally {
+            try { $worker.StandardInput.BaseStream.Dispose() }
+            catch { Write-Verbose 'The Awake worker input pipe was already closed.' }
+            try { $worker.StandardOutput.Dispose() }
+            catch { Write-Verbose 'The Awake worker output pipe was already closed.' }
+            try { $worker.StandardError.Dispose() }
+            catch { Write-Verbose 'The Awake worker diagnostic pipe was already closed.' }
+            $worker.Dispose()
+        }
+    }
+}
+
+function Invoke-AwakeRequestWorker {
+    [CmdletBinding()]
+    [OutputType([void])]
+    param([string]$Line)
+
+    $script:AwakeWorkerReady = $false
+    try {
+        $spec = ConvertFrom-AwakeRequestWire -Line $Line
+        $script:AwakeWorkerSpec = $spec
+        $allowed = switch ($spec.Command) {
+            'Start-Awake' { @('Hours', 'Minutes', 'Seconds', 'ProcessId', 'Name', 'DisplayOn', 'AllowDisplayOffWhileLocked') }
+            'Invoke-WithAwake' { @('LaunchTarget', 'LaunchArguments', 'ProcessNameRegex', 'Name', 'DisplayOn', 'ReuseExistingProcess', 'StartupTimeoutSeconds', 'PollIntervalMilliseconds') }
+            default { throw 'Unknown Awake worker command.' }
+        }
+        $options = @{}
+        foreach ($value in $spec.Options.PSObject.Properties) {
+            if ($value.Name -cnotin $allowed) { throw 'Unknown Awake worker option.' }
+            $options[$value.Name] = $value.Value
+        }
+        if ($spec.Command -eq 'Start-Awake') {
+            if ($spec.PSObject.Properties['UntilUtcTicks']) {
+                $deadlineUtc = [datetime]::new([long]$spec.UntilUtcTicks, [DateTimeKind]::Utc)
+                $options.Until = $deadlineUtc.ToString('o', [System.Globalization.CultureInfo]::InvariantCulture)
+            }
+            Start-Awake @options -Quiet -NoProgress -Confirm:$false -ErrorAction Stop
+        }
+        else {
+            Invoke-WithAwake @options -PickerMode Never -Quiet -Confirm:$false -ErrorAction Stop
+        }
+    }
+    catch {
+        if (-not $script:AwakeWorkerReady) {
+            $id = ([string]$_.FullyQualifiedErrorId).Split(',')[0]
+            if ($id -cnotmatch '\A(?:Awake[A-Za-z]+|SetExecutionStateFailed|MergeExecutionStateFailed|PlatformNotSupported)\z') {
+                $id = 'AwakeWorkerFailed'
+            }
+            Write-AwakeWorkerReply -Value @{ State = 'Failed'; ErrorId = $id }
+        }
+    }
+    finally { $script:AwakeWorkerSpec = $null }
 }
 
 function Format-AwakeDuration {
@@ -997,6 +1475,7 @@ function Enter-AwakeState {
         TargetEndTime     = $targetLocal
         TargetEndTimeUtc  = $targetUtc
         DeadlineSeconds   = $null
+        RequestRecord     = $null
     }
 
     if ($null -ne $threadStack -and $threadStack.Count -gt 0) {
@@ -1290,11 +1769,13 @@ Start-Awake -Until '17:00' -DisplayOn
 ```
 
 #### Example D: Tracking a Windows shortcut from the local PC
-Use this only for an approved launch. The request follows the selected process, not the remote connection. Keep the default `-PickerMode Never` in unattended automation.
+Use this only for an approved launch. The request follows the selected process, not the remote connection. Keep the default `-PickerMode Never` in unattended automation. On PSAwake v2.7.0 or later, opt in to tracking a uniquely matched existing client:
 
 ```powershell
-iawake -LaunchTarget '.\Cloud PC.lnk' -ProcessNameRegex '^msrdc$' -PickerMode Auto
+iawake -LaunchTarget '.\Cloud PC.lnk' -ProcessNameRegex '^msrdc$' -ReuseExistingProcess
 ```
+
+Add `-Background` to detach after acquisition. List detached requests with `Get-AwakeStatus -Requests` and release one with `Stop-Awake -Id <request-id>` without closing the client.
 
 ## __ICON_SHIELD__ Fault Tolerance & Safety
 - **Cancellation:** If `Ctrl+C` unwinds the call, cleanup attempts to restore the prior Win32 state on the owning thread and retries once if Windows reports failure.
@@ -1339,9 +1820,18 @@ function Get-AwakeStatus {
     Returns $true if this thread has a tracked frame, including pending restoration;
     otherwise returns $false. Does not query Windows-wide flags.
 
+.PARAMETER Requests
+    Lists active process-bound foreground requests and all background requests owned by
+    the current user in this Windows session. Each row has a stable Id and Processes.
+    Cannot be combined with -Quiet.
+
 .EXAMPLE
     Get-AwakeStatus
     Returns a structured PSAwake.Status object for the current session and OS.
+
+.EXAMPLE
+    Get-AwakeStatus -Requests
+    Lists requests and the names and PIDs being watched.
 
 .EXAMPLE
     if (awakestatus -Quiet) { 'Wake lock active' }
@@ -1359,14 +1849,21 @@ function Get-AwakeStatus {
 .LINK
     https://github.com/mamanakis/PS-Tools/blob/main/docs/operations/user-guide.md
 #>
-    [CmdletBinding()]
+    [CmdletBinding(DefaultParameterSetName = 'Summary')]
     [Alias('awakestatus', 'gawake')]
-    [OutputType('PSAwake.Status', [bool])]
+    [OutputType('PSAwake.Status', ParameterSetName = 'Summary')]
+    [OutputType([bool], ParameterSetName = 'Summary')]
+    [OutputType('PSAwake.Request', ParameterSetName = 'Requests')]
     param (
-        [Parameter()]
+        [Parameter(ParameterSetName = 'Summary')]
         [Alias('q')]
-        [switch]$Quiet
+        [switch]$Quiet,
+
+        [Parameter(Mandatory = $true, ParameterSetName = 'Requests')]
+        [switch]$Requests
     )
+
+    if ($Requests) { Get-AwakeRequestStatus; return }
 
     $threadStack = Get-AwakeThreadStack
     $stackCount = if ($null -ne $threadStack) { $threadStack.Count } else { 0 }
@@ -1432,6 +1929,111 @@ function Get-AwakeStatus {
     }
 }
 
+function Stop-Awake {
+    <#
+.SYNOPSIS
+    Releases an individual background Awake request without stopping its application.
+
+.DESCRIPTION
+    Requests release by a detached worker in the current user's Windows session.
+    Does not close the tracked application or cancel foreground waits. -WhatIf
+    previews the stop without signaling the worker; -Confirm asks before signaling.
+
+.PARAMETER Id
+    The request ID returned at startup or by Get-AwakeStatus -Requests.
+    Can also bind to the Id property of a piped request object.
+
+.PARAMETER Select
+    Lists active background requests and lets you choose one in an interactive console.
+    Press Enter to leave the list without stopping a request.
+
+.EXAMPLE
+    Stop-Awake -Id $request.Id -WhatIf
+    Previews stopping one background request by ID.
+
+.EXAMPLE
+    Stop-Awake -Select
+    Prompts for one active background request to stop.
+
+.LINK
+    Get-AwakeStatus
+
+.LINK
+    about_PSAwake
+#>
+    [CmdletBinding(SupportsShouldProcess = $true, DefaultParameterSetName = 'ById')]
+    [OutputType([void])]
+    param(
+        [Parameter(ParameterSetName = 'ById', ValueFromPipelineByPropertyName = $true)]
+        [guid]$Id,
+
+        [Parameter(Mandatory = $true, ParameterSetName = 'Select')]
+        [switch]$Select
+    )
+
+    process {
+        if ($PSCmdlet.ParameterSetName -eq 'Select') {
+            if (-not $Select -or -not (Test-AwakeLaunchPickerHost)) {
+                throw '-Select requires an interactive console. Use -Id in automation.'
+            }
+            $choices = @(Get-AwakeRequestStatus | Where-Object { $_.Mode -eq 'Background' } | Sort-Object -Property Name, Id)
+            if ($choices.Count -eq 0) { Write-AwakeInfo -Message 'No active background Awake requests.'; return }
+            for ($i = 0; $i -lt $choices.Count; $i++) {
+                $choice = $choices[$i]
+                Write-AwakeInfo -Message ('[{0}] {1} ({2}) {3}' -f ($i + 1), $choice.Name, $choice.Id, $choice.WaitingOn)
+            }
+            $number = 0
+            $answer = Read-Host -Prompt 'Request number to stop (Enter cancels)'
+            if ([string]::IsNullOrWhiteSpace($answer)) { return }
+            if (-not [int]::TryParse($answer, [ref]$number) -or $number -lt 1 -or $number -gt $choices.Count) {
+                throw 'Invalid Awake request number. No request was stopped.'
+            }
+            $Id = $choices[$number - 1].Id
+        }
+        elseif (-not $PSBoundParameters.ContainsKey('Id') -or $Id -eq [guid]::Empty) {
+            throw 'Specify an active request ID or use -Select.'
+        }
+        $root = Get-AwakeRequestRoot
+        $key = $Id.ToString('N')
+        $path = if ($null -ne $root) { Join-Path -Path $root -ChildPath "$key.json" }
+        $data = if ($null -ne $path) { Read-AwakeRequestRecord -Path $path }
+        if ($null -eq $data -or -not $data.Background) {
+            throw (Get-AwakeLaunchError -Id 'AwakeBackgroundRequestNotFound' -Message "No active background Awake request with ID $Id was found in this Windows session." -Category ObjectNotFound)
+        }
+        if ($PSCmdlet.ShouldProcess("$($data.Name) ($Id)", 'Release background Awake request')) {
+            $signal = Join-Path -Path $root -ChildPath "$key.stop"
+            # Never signal a PID. A marker addressed to this request cannot terminate its target.
+            try {
+                $file = [IO.File]::Open($signal, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)
+                $file.Dispose()
+            }
+            catch [System.IO.IOException] { if (-not [IO.File]::Exists($signal)) { throw } }
+            # Confirm exit of the verified worker, including the case where a failed
+            # native restore is ultimately cleared by worker termination.
+            $worker = $null
+            try {
+                try { $worker = [System.Diagnostics.Process]::GetProcessById([int]$data.OwnerProcessId) }
+                catch [System.ArgumentException] { Write-Verbose 'The Awake worker has already exited.' }
+                if ($null -ne $worker -and -not $worker.HasExited) {
+                    try {
+                        $null = $worker.Handle # Pin the process instance through the wait.
+                        $sameWorker = $worker.StartTime.ToUniversalTime().Ticks -eq [long]$data.OwnerStartTicks
+                    }
+                    catch [System.InvalidOperationException] {
+                        if (-not $worker.HasExited) { throw }
+                        $sameWorker = $false
+                    }
+                    if ($sameWorker -and -not $worker.WaitForExit(5000)) {
+                        throw (Get-AwakeLaunchError -Id 'AwakeStopPending' -Message "Cancellation was sent for $Id, but release has not been confirmed. Check Get-AwakeStatus -Requests." -Category OperationTimeout)
+                    }
+                }
+            }
+            finally { if ($null -ne $worker) { $worker.Dispose() } }
+            [IO.File]::Delete($signal)
+        }
+    }
+}
+
 function Start-Awake {
     <#
 .SYNOPSIS
@@ -1473,6 +2075,15 @@ function Start-Awake {
 .PARAMETER DisplayOn
     Also prevents idle display/monitor power-off.
 
+.PARAMETER Background
+    Runs in a detached worker and returns its request object after acquisition. Closing this
+    console normally after acquisition does not stop the worker. Windows logoff,
+    restart, or a host policy that terminates child processes can end the request.
+    Use Get-AwakeStatus -Requests and Stop-Awake -Id.
+
+.PARAMETER Name
+    Friendly non-sensitive label for request listings.
+
 .PARAMETER NoProgress
     Suppresses the Write-Progress countdown bar during timed sessions.
 
@@ -1498,6 +2109,7 @@ function Start-Awake {
     [CmdletBinding(DefaultParameterSetName = 'Duration', SupportsShouldProcess = $true)]
     [Alias('awake')]
     [OutputType([void])]
+    [OutputType('PSAwake.Request')]
     param (
         [Parameter(ParameterSetName = 'Duration')]
         [Alias('h')]
@@ -1529,6 +2141,13 @@ function Start-Awake {
 
         [Parameter()]
         [switch]$AllowDisplayOffWhileLocked,
+
+        [Parameter()]
+        [switch]$Background,
+
+        [Parameter()]
+        [ValidateNotNullOrEmpty()]
+        [string]$Name,
 
         [Parameter()]
         [switch]$NoProgress,
@@ -1575,12 +2194,42 @@ function Start-Awake {
     $waitCompleted = $false
     $isTimed = $null -ne $endTime -or $totalSeconds -gt 0
     $hasInfoPref = $PSBoundParameters.ContainsKey('InformationAction')
-    $operationName = if ($ProcessId -ne 0) { "Process $ProcessId" } else { 'Interactive Timer' }
+    $operationName = if ($PSBoundParameters.ContainsKey('Name')) { $Name }
+    elseif ($ProcessId -ne 0) { "Process $ProcessId" }
+    elseif ($Background) { 'Awake timer' }
+    else { 'Interactive Timer' }
+    if ($Background) {
+        $options = @{ Name = $operationName; DisplayOn = [bool]$DisplayOn; AllowDisplayOffWhileLocked = [bool]$AllowDisplayOffWhileLocked }
+        $spec = @{ Command = 'Start-Awake'; Options = $options }
+        if ($ProcessId -ne 0) {
+            $targetProcess = Get-AwakeTrackedProcessIdentity -ProcessId $ProcessId
+            if ($null -eq $targetProcess) { throw 'The requested process identity is unavailable.' }
+            $options.ProcessId = $ProcessId
+            $spec.ProcessStartTicks = $targetProcess.StartUtc.Ticks
+        }
+        elseif ($null -ne $endTime) { $spec.UntilUtcTicks = $endTime.UtcDateTime.Ticks }
+        else { $options.Hours = $Hours; $options.Minutes = $Minutes; $options.Seconds = $Seconds }
+        Invoke-AwakeDetachedWorker -Spec $spec
+        return
+    }
+    $request = $null
+    $targetProcess = $null
     $isLocked = $false
     try {
         Initialize-AwakeInterop
         if ($ProcessId -ne 0) {
-            $processHandle = Open-AwakeProcessHandle -ProcessId $ProcessId
+            if ($null -ne $script:AwakeWorkerSpec) {
+                $targetProcess = Get-AwakeTrackedProcessIdentity -ProcessId $ProcessId
+                if ($null -eq $targetProcess -or $targetProcess.StartUtc.Ticks -ne [long]$script:AwakeWorkerSpec.ProcessStartTicks) {
+                    throw 'The tracked process exited or its PID was reused before background acquisition.'
+                }
+                $processHandle = Open-AwakeLaunchProcessHandle -Candidate $targetProcess -SessionId $targetProcess.SessionId
+                if ($null -eq $processHandle) { throw 'The tracked process could not be opened for waiting.' }
+            }
+            else {
+                $processHandle = Open-AwakeProcessHandle -ProcessId $ProcessId
+                $targetProcess = Get-AwakeTrackedProcessIdentity -ProcessId $ProcessId
+            }
         }
         if ($AllowDisplayOffWhileLocked) {
             $isLocked = (Get-AwakeSessionLockState) -eq 0
@@ -1604,6 +2253,14 @@ function Start-Awake {
             $frame.TargetEndTimeUtc = $endTime.UtcDateTime
         }
 
+        if ($null -ne $script:AwakeWorkerSpec -or $ProcessId -ne 0) {
+            if ($ProcessId -ne 0 -and $null -eq $targetProcess) {
+                $targetProcess = [pscustomobject]@{ Id = $ProcessId; ProcessName = '(unavailable)' }
+            }
+            $targets = if ($null -ne $targetProcess) { @($targetProcess) } else { @() }
+            $request = Register-AwakeRequest -Frame $frame -Targets $targets
+        }
+
         $activeDesc = if ($null -ne $frame.DeadlineSeconds) {
             "for $totalSeconds seconds (estimated end $($endTime.ToString('yyyy-MM-dd HH:mm:ss zzz', $inv)))"
         }
@@ -1611,11 +2268,12 @@ function Start-Awake {
         Write-AwakeInfo -Message "Awake [$($frame.Mode)] $activeDesc. Press Ctrl+C to stop..." -Quiet $Quiet.IsPresent -RespectCallerPreference $hasInfoPref
 
         $refreshLock = $false
-        while ($true) {
+        while (-not (Test-AwakeRequestCancellation -Request $request)) {
             if ($null -ne $processHandle -and (Test-AwakeProcessExited -Handle $processHandle)) { break }
             $waitMilliseconds = if ($AllowDisplayOffWhileLocked -or $null -ne $processHandle) { 1000 }
             elseif ($isTimed) { 5000 }
             else { 60000 }
+            if ($null -ne $script:AwakeWorkerSpec) { $waitMilliseconds = [math]::Min($waitMilliseconds, 500) }
             if ($isTimed) {
                 $remainingSeconds = if ($null -ne $frame.DeadlineSeconds) {
                     $frame.DeadlineSeconds - (Get-AwakeMonotonicTime)
@@ -1636,7 +2294,9 @@ function Start-Awake {
                 # On transient query failure, retain the last known state rather than toggle.
                 if ($lockState -eq 0 -or $lockState -eq 1) {
                     $isLocked = $lockState -eq 0
+                    $oldDisplay = $frame.DisplayOn
                     Invoke-AwakeDisplayUpdate -Frame $frame -RequestDisplay (-not $isLocked)
+                    if ($oldDisplay -ne $frame.DisplayOn) { Sync-AwakeRequestSnapshot -Request $request -Frame $frame }
                 }
             }
             $refreshLock = $true
@@ -1673,6 +2333,7 @@ function Start-Awake {
             }
         }
         finally {
+            Close-AwakeRequestRecord -Request $request
             if ($null -ne $processHandle) { $processHandle.Dispose() }
             if ($null -ne $frame -and $isTimed -and -not $NoProgress) {
                 try {
@@ -1721,7 +2382,19 @@ function Invoke-WithAwake {
 
 .PARAMETER ProcessNameRegex
     Optional case-insensitive, culture-invariant regex matched against ProcessName without
-    .exe, with a 50 ms per-match timeout. Only a unique new match can be chosen automatically.
+    .exe, with a 50 ms per-match timeout. By default, only a unique new match can be
+    chosen automatically. See -ReuseExistingProcess for opt-in existing-process reuse.
+
+.PARAMETER ReuseExistingProcess
+    With -ProcessNameRegex, fall back to a single verified process that was already running
+    in the same Windows session if no viable new worker is found. Independent requests may
+    wait on the same process. This does not detect individual remote disconnects.
+
+.PARAMETER Background
+    With -LaunchTarget and -PickerMode Never, the detached worker launches and tracks the
+    process. Returns a request object after successful attachment and wake acquisition.
+    ScriptBlock and FilePath workloads keep their existing foreground pipeline semantics.
+    Without -Background, matched process names and PIDs use the Information stream.
 
 .PARAMETER StartupTimeoutSeconds
     Discovery window after shell activation, 1 to 120 seconds. Default: 15.
@@ -1730,8 +2403,8 @@ function Invoke-WithAwake {
     Discovery polling interval, 250 to 2000 milliseconds. Default: 750.
 
 .PARAMETER PickerMode
-    Never (default) does not prompt. Auto offers a picker when no unique new match can be
-    tracked. Always requires an interactive ConsoleHost and always opens the picker after
+    Never (default) does not prompt. Auto offers a picker when automatic matching is
+    unresolved. Always requires an interactive ConsoleHost and opens the picker after
     discovery. The picker can select new or existing processes, rescan without relaunching,
     or cancel. Cancel releases Awake without closing the application.
 
@@ -1771,6 +2444,7 @@ function Invoke-WithAwake {
     [CmdletBinding(DefaultParameterSetName = 'ScriptBlock', SupportsShouldProcess = $true)]
     [Alias('iawake')]
     [OutputType([psobject])]
+    [OutputType('PSAwake.Request', ParameterSetName = 'LaunchTarget')]
     param (
         [Parameter(ParameterSetName = 'ScriptBlock', Mandatory = $true, Position = 0)]
         [ValidateNotNull()]
@@ -1791,6 +2465,12 @@ function Invoke-WithAwake {
         [Parameter(ParameterSetName = 'LaunchTarget')]
         [ValidateNotNullOrEmpty()]
         [string]$ProcessNameRegex,
+
+        [Parameter(ParameterSetName = 'LaunchTarget')]
+        [switch]$ReuseExistingProcess,
+
+        [Parameter(ParameterSetName = 'LaunchTarget')]
+        [switch]$Background,
 
         [Parameter(ParameterSetName = 'LaunchTarget')]
         [ValidateRange(1, 120)]
@@ -1839,6 +2519,12 @@ function Invoke-WithAwake {
             if ($PSBoundParameters.ContainsKey('ProcessNameRegex')) {
                 $nameRegex = ConvertTo-AwakeProcessRegex -Pattern $ProcessNameRegex
             }
+            if ($ReuseExistingProcess -and $null -eq $nameRegex) {
+                throw (Get-AwakeLaunchError -Id 'AwakeReuseRequiresRegex' -Message '-ReuseExistingProcess requires -ProcessNameRegex.' -Category InvalidArgument)
+            }
+            if ($Background -and $PickerMode -ne 'Never') {
+                throw (Get-AwakeLaunchError -Id 'AwakeBackgroundRequiresNoPicker' -Message '-Background requires -PickerMode Never.' -Category InvalidArgument)
+            }
             if ($PSBoundParameters.ContainsKey('LaunchArguments') -and -not $resolvedLaunch.IsExecutable) {
                 throw (Get-AwakeLaunchError -Id 'AwakeInvalidLaunchArguments' -Message '-LaunchArguments is supported only for an executable launch target.' -Category InvalidArgument)
             }
@@ -1864,6 +2550,20 @@ function Invoke-WithAwake {
         return
     }
 
+    if ($Background) {
+        $options = @{
+            LaunchTarget = $resolvedLaunch.Value; Name = $operationLabel; DisplayOn = [bool]$DisplayOn
+            ReuseExistingProcess = [bool]$ReuseExistingProcess; StartupTimeoutSeconds = $StartupTimeoutSeconds
+            PollIntervalMilliseconds = $PollIntervalMilliseconds
+        }
+        if ($PSBoundParameters.ContainsKey('ProcessNameRegex')) { $options.ProcessNameRegex = $ProcessNameRegex }
+        if ($PSBoundParameters.ContainsKey('LaunchArguments')) { $options.LaunchArguments = $LaunchArguments }
+        $timeout = $StartupTimeoutSeconds + 30
+        if ($ReuseExistingProcess) { $timeout += 125 }
+        Invoke-AwakeDetachedWorker -Spec @{ Command = 'Invoke-WithAwake'; Options = $options } -ReadyTimeoutSeconds $timeout
+        return
+    }
+
     $frame = $null
     $stopwatch = $null
     $hasInfoPref = $PSBoundParameters.ContainsKey('InformationAction')
@@ -1883,7 +2583,8 @@ function Invoke-WithAwake {
         }
         elseif ($PSCmdlet.ParameterSetName -eq 'LaunchTarget') {
             Invoke-AwakeLaunchTracking -Target $resolvedLaunch.Value -LaunchArguments $LaunchArguments -NameRegex $nameRegex `
-                -StartupTimeoutSeconds $StartupTimeoutSeconds -PollIntervalMilliseconds $PollIntervalMilliseconds -PickerMode $PickerMode
+                -StartupTimeoutSeconds $StartupTimeoutSeconds -PollIntervalMilliseconds $PollIntervalMilliseconds -PickerMode $PickerMode `
+                -ReuseExistingProcess:$ReuseExistingProcess -Frame $frame -Quiet:$Quiet -RespectCallerPreference $hasInfoPref
         }
         else {
             if ($null -ne $ArgumentList -and $ArgumentList.Count -gt 0) { & $resolvedFilePath @ArgumentList } else { & $resolvedFilePath }
@@ -1902,6 +2603,7 @@ function Invoke-WithAwake {
             catch {
                 Write-Error -ErrorRecord $_ -ErrorAction Continue
             }
+            finally { Close-AwakeRequestRecord -Request $frame.RequestRecord }
         }
     }
 }
@@ -2039,7 +2741,8 @@ function Export-AwakeAgentSkills {
 #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Exports multiple agent skill files and preserves the public command name.')]
     [CmdletBinding(SupportsShouldProcess = $true)]
-    [OutputType('PSAwake.AgentSkillsExport', [pscustomobject])]
+    [OutputType('PSAwake.AgentSkillsExport')]
+    [OutputType([pscustomobject])]
     param (
         [Parameter()]
         [ValidateNotNullOrEmpty()]
@@ -2271,7 +2974,7 @@ $MyInvocation.MyCommand.ScriptBlock.Module.OnRemove = {
 }
 
 Export-ModuleMember `
-    -Function @('Start-Awake', 'Invoke-WithAwake', 'Get-AwakeStatus', 'Export-AwakeAgentSkills') `
+    -Function @('Start-Awake', 'Invoke-WithAwake', 'Get-AwakeStatus', 'Stop-Awake', 'Export-AwakeAgentSkills') `
     -Alias @('awake', 'iawake', 'awakestatus', 'gawake')
 
 #endregion Aliases, Completers & Best-Effort Unload

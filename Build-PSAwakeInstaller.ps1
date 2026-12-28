@@ -4,8 +4,8 @@
     Compiles Install-PSAwake.ps1 directly from PSAwake repository source files.
 
 .DESCRIPTION
-    Reads PSAwake.psd1, PSAwake.psm1, PSAwake.Types.ps1xml, PSAwake.Format.ps1xml, and
-    en-US\about_PSAwake.help.txt, validates manifest/XML/AST syntax, computes UTF-8 BOM
+    Reads the manifest's runtime payload, including the detached worker script, validates
+    manifest/XML/AST syntax, computes UTF-8 BOM
     SHA-256 hashes, embeds all payloads as human-readable PowerShell strings (immune to
     nested here-string collisions), and verifies the compiled installer AST. The generated
     installer uses UTF-8 with BOM so Windows PowerShell 5.1 decodes the embedded text.
@@ -70,7 +70,7 @@ if (-not $manifestData.ContainsKey('FileList') -or -not $manifestData.FileList) 
 }
 $requiredFiles = @($manifestData.FileList)
 
-$manifestReferences = @('PSAwake.psd1', 'en-US/about_PSAwake.help.txt')
+$manifestReferences = @('PSAwake.psd1', 'PSAwake.Worker.ps1', 'en-US/about_PSAwake.help.txt')
 foreach ($field in @('RootModule', 'TypesToProcess', 'FormatsToProcess')) {
     foreach ($reference in $manifestData[$field]) {
         if ($reference) { $manifestReferences += ([string]$reference).Replace('\', '/') }
@@ -115,15 +115,17 @@ foreach ($xmlFile in @('PSAwake.Types.ps1xml', 'PSAwake.Format.ps1xml')) {
     $null = [xml](Get-Content -LiteralPath (Join-Path $SourcePath $xmlFile) -Raw)
 }
 
-$psm1Tokens = $null
-$psm1Errors = $null
-$null = [System.Management.Automation.Language.Parser]::ParseFile(
-    (Join-Path $SourcePath 'PSAwake.psm1'),
-    [ref]$psm1Tokens,
-    [ref]$psm1Errors
-)
-if ($psm1Errors.Count -gt 0) {
-    throw "Syntax error(s) in PSAwake.psm1: $($psm1Errors[0].Message)"
+foreach ($scriptFile in @('PSAwake.psm1', 'PSAwake.Worker.ps1')) {
+    $scriptTokens = $null
+    $scriptErrors = $null
+    $null = [System.Management.Automation.Language.Parser]::ParseFile(
+        (Join-Path $SourcePath $scriptFile),
+        [ref]$scriptTokens,
+        [ref]$scriptErrors
+    )
+    if ($scriptErrors.Count -gt 0) {
+        throw "Syntax error(s) in ${scriptFile}: $($scriptErrors[0].Message)"
+    }
 }
 
 # 2. Normalize payloads to CRLF, compute UTF-8 BOM SHA-256 hashes, and build literal entries
@@ -327,6 +329,43 @@ function global:prompt {
 }
 $promptEndMarker
 "@
+
+    function Invoke-AwakeStageActivation {
+        [CmdletBinding()]
+        [OutputType([void])]
+        param(
+            [Parameter(Mandatory = $true)][string]$StageDir,
+            [Parameter(Mandatory = $true)][string]$VersionDir
+        )
+
+        $versionName = [IO.Path]::GetFileName($VersionDir)
+        $delays = @(100, 250, 500)
+        # HRESULT_FROM_WIN32: ERROR_ACCESS_DENIED (5), ERROR_SHARING_VIOLATION (32), ERROR_LOCK_VIOLATION (33).
+        $retryableHResults = @(-2147024891, -2147024864, -2147024863)
+        for ($attempt = 0; $attempt -le $delays.Count; $attempt++) {
+            try {
+                # A same-parent rename refuses an occupied destination rather than moving into it.
+                Rename-Item -LiteralPath $StageDir -NewName $versionName -Force -Confirm:$false -ErrorAction Stop
+                return
+            }
+            catch {
+                $hresult = $_.Exception.GetBaseException().HResult
+                if ($attempt -ge $delays.Count -or $hresult -notin $retryableHResults) { throw }
+
+                $canRetry = $false
+                try {
+                    $canRetry = (Test-Path -LiteralPath $StageDir -PathType Container -ErrorAction Stop) -and
+                        -not (Test-Path -LiteralPath $VersionDir -ErrorAction Stop)
+                }
+                catch { Write-Verbose 'Could not verify the staging and destination paths for an activation retry.' }
+                if (-not $canRetry) { throw }
+
+                $delay = $delays[$attempt]
+                Write-Verbose ('Retrying staged module activation in {0} ms (HRESULT 0x{1:X8}).' -f $delay, $hresult)
+                Start-Sleep -Milliseconds $delay
+            }
+        }
+    }
 
     function Update-AwakeInstallerProfile {
         param (
@@ -594,8 +633,7 @@ $promptEndMarker
                 }
 
                 try {
-                    # A same-parent rename refuses an occupied destination rather than moving into it.
-                    Rename-Item -LiteralPath $stageDir -NewName $moduleVersion -Force -Confirm:$false -ErrorAction Stop
+                    Invoke-AwakeStageActivation -StageDir $stageDir -VersionDir $t.VersionDir
                 }
                 catch {
                     $activationError = $_

@@ -132,6 +132,8 @@ On module unload or graceful thread teardown, inspect **only the executing threa
 | `seconds` | `int >= 0` | `0` | Mutually exclusive with `until`. |
 | `until` | `string` | `null` | Mutually exclusive with `hours`/`minutes`/`seconds`. |
 | `process_id` | `int > 0` | `null` | Mutually exclusive with duration and `until`; reject self-binding. Open a wait-only handle before acquisition, release on its signal or cancellation, and dispose it without stopping the target. |
+| `background` | `bool` | `false` | Use a detached worker and return a request snapshot after acquisition. |
+| `name` | `string?` | `null` | Optional non-sensitive label for request status. |
 | `display_on` | `bool` | `false` | Adds `ES_DISPLAY_REQUIRED`. |
 | `allow_display_off_while_locked` | `bool` | `false` | Requires `display_on`; adjust only this frame’s display contribution, preserving inherited flags, on the owning thread. |
 | `no_progress` | `bool` | `false` | Disables progress indicator during timed runs. |
@@ -139,7 +141,8 @@ On module unload or graceful thread teardown, inspect **only the executing threa
 | `dry_run` (`-WhatIf`) | `bool` | `false` | Validates inputs and prints planned action without loading Win32 interop or mutating OS state. |
 
 **Execution Rules:**
-- If neither `until` nor `process_id` is specified and duration components are all zero, run until canceled (`Ctrl+C`).
+- If neither `until` nor `process_id` is specified and duration components are all zero, run until canceled (`Ctrl+C` in foreground, `Stop-Awake` in background).
+- For background mode, resolve `until` to a UTC instant before handoff and carry the observed process creation time when binding a PID. The worker revalidates a process identity before acquiring its retained handle. Fixed durations still begin at acquisition. No worker starts for a dry run.
 - Acquire the Win32 execution state before waiting. In lock-aware mode query at startup and during the wait. Unknown state at startup defaults to the normal display request; later unknown results retain the last known state. Write the execution state on the owner thread only if the effective mask changes. Do not reapply after completion.
 - For a fixed duration, measure elapsed time from acquisition with a monotonic clock and report a projected wall-clock `target_end_time`. Use the monotonic deadline for remaining status and progress. For `until`, compare wall-clock UTC directly with the resolved instant. Before sleeping, re-sample the applicable clock and request no more than the earlier of the next poll and the remaining time rounded up to a millisecond. Do not sleep if the deadline has already passed.
 - Call `exit_awake_state(frame)` in a `finally` / `defer` / `Drop` block, before progress teardown.
@@ -168,12 +171,12 @@ On module unload or graceful thread teardown, inspect **only the executing threa
 1. Validate the literal path or absolute non-file URI and optional executable argument string. Compile the optional process-name regex with invariant case-insensitive defaults and a 50 ms match budget. Dry run does not invoke native interop, enumerate processes, or launch.
 2. Acquire the usual thread-owned frame. Require a local Windows user session, take the session-only baseline by `(PID, UTC start time)`, and activate the original target through the shell with no elevation. Record launch time immediately before activation.
 3. Poll session-local snapshots for the configured monotonic duration (15 seconds by default, range 1–120); the poll interval is 750 ms by default (range 250–2,000). Ignore the calling process. At resolution, classify surviving rows against the baseline and a one-second launch-time tolerance. Hide known noisy new helpers when no explicit regex is used. No raw command lines are read.
-4. `Never` (default) cannot prompt; `Auto` permits unresolved cases to show the picker only in a supported console; `Always` requires that console and forces selection. Automatic binding requires one new explicit-regex match. Rescan repeats bounded discovery against the same baseline, without relaunch. Existing rows are available only through explicit selection. Cancellation is a clean return.
-5. Reverify session and start time around wait-handle acquisition. Wait on the selected handles until the last exit, without reopening PIDs during steady state. Dispose the handles and restore the caller's frame on all exits. This is process lifetime, not a protocol-connection liveness contract.
+4. `Never` (default) cannot prompt; `Auto` permits unresolved cases to show the picker only in a supported console; `Always` requires that console and forces selection. Automatic binding defaults to one live new explicit-regex match. If existing-process reuse is enabled, accept a single verified baseline match when no viable new match remains. Serialize launch and discovery for reuse-enabled calls within the current user and Windows session, not the steady-state wait. Rescan repeats bounded discovery against the same baseline without relaunch. Foreground picker selection can also choose existing rows; cancellation is a clean return.
+5. Reverify session and start time around wait-handle acquisition. Wait on the selected handles until the last exit, without reopening PIDs during steady state. Dispose the handles and restore the caller's frame on all exits. Foreground launch reports matched names and PIDs on the Information stream unless quiet. In background mode the worker owns the frame and opens the target with the picker disabled, then returns a request snapshot after attachment. Independent requests can watch the same retained process identity. This is process lifetime, not a protocol-connection liveness contract.
 
 ### 3.3 Status Inspection (`Get-AwakeStatus` / `status`)
 
-Returns a structured status record for the calling thread (or boolean `is_session_active` when `quiet == true`). The boolean indicates a tracked frame, including pending restoration, not the state of external OS processes. A quiet call does not query the OS.
+By default, returns a structured status record for the calling thread (or boolean `is_session_active` when `quiet == true`). The boolean indicates a tracked frame, including pending restoration, not the state of external OS processes. A quiet call does not query the OS.
 
 #### Base Fields (13)
 
@@ -205,6 +208,12 @@ Sample `elapsed` from the monotonic clock when the status is collected, sharing 
 | `is_indefinite` | `is_session_active && target_end_time == null` |
 | `remaining_formatted` | If `!is_session_active` -> `"-"`; else if `target_end_time == null` -> `"Indefinite"`; else `format_duration(remaining)` |
 | `prompt_badge` | If `is_session_active && session_mode == "System + Display"` -> `"[AWAKE+DISP]"`<br>Else if `is_session_active` -> `"[AWAKE]"`<br>Else if `os_display_required == true` -> `"[OS:AWAKE+DISP]"`<br>Else if `os_system_required == true` -> `"[OS:AWAKE]"`<br>Else `""` |
+
+### 3.4 Published requests and cancellation (`Get-AwakeStatus -Requests`, `Stop-Awake`)
+
+- `-Requests` is a separate listing mode, not an OS power query. It reads published process-bound foreground and background snapshots scoped to the current Windows user and session. It validates the request ID and owner PID, creation time, and session. Unreadable or stale records are ignored. `-Quiet` remains a separate calling-thread-only mode.
+- Each row carries `Id`, `Name`, `Mode`, `SourceCommand`, `DisplayOn`, `OwnerProcessId`, `TargetEndTime`, `Remaining`, `Processes`, and `WaitingOn`. `Processes` contains process name/PID pairs; `WaitingOn` is a display string. `Remaining` is computed on read from the appropriate deadline and is null for untimed requests.
+- Cancel only a selected background request by ID or via a supported interactive picker. Preview or confirm before signaling. A request-specific marker tells the worker to release its own state. Confirm the verified worker's exit within a bounded wait; do not terminate the watched process. A shared watched PID does not tie the lifetime of one request to cancellation of the other.
 
 ---
 
@@ -263,6 +272,11 @@ All parsing MUST be deterministic across locales/cultures (using invariant/Grego
 | `AwakeLaunchRequiresUserSession` | Fatal | No local Windows user session. |
 | `AwakeLaunchPickerUnavailable` | Fatal | Always was requested without a supported interactive console. |
 | `AwakeLaunchUnresolved` | Fatal | No unique eligible match, or the selected identity could not be opened, and no picker is available. |
+| `AwakeReuseRequiresRegex` | Fatal | -ReuseExistingProcess was supplied without -ProcessNameRegex. |
+| `AwakeBackgroundRequiresNoPicker` | Fatal | A background launch requested a picker other than Never. |
+| `AwakeLaunchBusy` | Fatal | The reuse-enabled discovery gate did not become available before the wait limit. No target was opened. |
+| `AwakeBackgroundRequestNotFound` | Fatal | No active background request with that ID is visible to this user and session. |
+| `AwakeStopPending` | Fatal | Cancellation was sent but worker exit was not confirmed within the wait limit. |
 | `RestoreExecutionStateFailed` | Non-fatal during public command cleanup | `SetThreadExecutionState` returns `0` on both release attempts; the frame remains pending |
 
 ---

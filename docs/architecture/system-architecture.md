@@ -36,14 +36,15 @@ flowchart LR
 
 ## 2. Module Runtime Architecture
 
-The module ships with five runtime/help files. Importing `PSAwake.psd1` loads the script module and registers the XML type and format definitions; `Get-Help about_PSAwake` reads the conceptual help topic. See the [PowerShell file map](detailed-design.md#powershell-file-relationships) for the wrappers, tests, and packaging inputs.
+The module ships with six runtime/help files. Importing `PSAwake.psd1` loads the script module and registers the XML type and format definitions; `Get-Help about_PSAwake` reads the conceptual help topic. See the [PowerShell file map](detailed-design.md#powershell-file-relationships) for the wrappers, tests, and packaging inputs.
 
 | File | Architectural Role |
 |---|---|
 | [`PSAwake.psd1`](../../PSAwake.psd1) | Authoritative module manifest: version, supported PowerShell editions, explicit exported commands and aliases, and type and format definitions to load. |
 | `PSAwake.psm1` | Single-file script module partitioned into three `#region` blocks: `Private Helpers`, `Public Functions` (including helpers used by agent export), and `Aliases, Completers & Best-Effort Unload`. |
+| [`PSAwake.Worker.ps1`](../../PSAwake.Worker.ps1) | Internal entry point for detached requests. Imports the colocated module and dispatches the request in a separate, same-edition PowerShell process. |
 | `PSAwake.Types.ps1xml` | ETS definitions for `PSAwake.Status` and `PSAwake.AgentSkillsExport`, including aliases and computed properties. |
-| `PSAwake.Format.ps1xml` | Table and list views for `PSAwake.Status` and `PSAwake.AgentSkillsExport`. |
+| `PSAwake.Format.ps1xml` | Views for `PSAwake.Status`, `PSAwake.Request`, and `PSAwake.AgentSkillsExport`. |
 | `en-US/about_PSAwake.help.txt` | Native PowerShell conceptual help topic (`Get-Help about_PSAwake`). |
 
 ### Internal Layering Inside `PSAwake.psm1`
@@ -173,9 +174,13 @@ If acquisition reveals additional supported flags already set on the calling thr
 
 ### Lock-aware display and process-bound requests
 
-`Start-Awake -AllowDisplayOffWhileLocked` queries the current Windows session at acquisition and about once a second while waiting. On a lock or unlock transition, it updates the effective display mask on the owner thread only if the mask has changed, without dropping inherited flags or its system request. The loop checks for expiry before reapplying display. If a session-state query temporarily fails, it retains the last known state.
+`Start-Awake -AllowDisplayOffWhileLocked` queries the current Windows session at acquisition and during the wait (normally about once a second in the foreground; the detached timer caps individual waits at 500 ms). On a lock or unlock transition, it updates the effective display mask on the owner thread only if the mask has changed, without dropping inherited flags or its system request. The loop checks for expiry before reapplying display. If a session-state query temporarily fails, it retains the last known state.
 
 `Start-Awake -ProcessId` opens a handle with wait-only access before acquiring a wake request. It polls that handle rather than looking up the PID again, so an exit and subsequent PID reuse do not extend the request. On exit or cancellation, it attempts prior-state restoration and disposes the handle; it does not terminate the target. See [ADR-002](adr/ADR-002-thread-local-lock-stacks.md) for retry and pending recovery.
+
+### Detached ownership and request inspection
+
+With `-Background`, the same-edition worker acquires and restores its own thread's wake state. The initiating shell gets a request snapshot after readiness, not a transferable native wake lock. `Get-AwakeStatus -Requests` and `Stop-Awake` use session-scoped records independently of the existing calling-thread summary and native OS flags. Normal console closure, child-process restrictions, and shared PID behavior are described in [ADR-006](adr/ADR-006-detached-awake-requests.md).
 
 ---
 
@@ -222,16 +227,17 @@ flowchart TD
 
 ## 5. Offline Installer Architecture
 
-`Build-PSAwakeInstaller.ps1` acts as a zero-dependency compiler that packages the five runtime and help files listed in `PSAwake.psd1` `FileList` into a single, human-readable, SHA-256-verified script (`dist\Install-PSAwake.ps1`).
+`Build-PSAwakeInstaller.ps1` acts as a zero-dependency compiler that packages the six runtime and help files listed in `PSAwake.psd1` `FileList` into a single, human-readable, SHA-256-verified script (`dist\Install-PSAwake.ps1`).
 
 ```mermaid
 flowchart LR
-    subgraph Source["Repository Source Files (5)"]
+    subgraph Source["Repository Source Files (6)"]
         F1["PSAwake.psd1"]
         F2["PSAwake.psm1"]
         F3["PSAwake.Types.ps1xml"]
         F4["PSAwake.Format.ps1xml"]
         F5["en-US/about_PSAwake.help.txt"]
+        F6["PSAwake.Worker.ps1"]
     end
 
     subgraph Compiler["Build-PSAwakeInstaller.ps1"]

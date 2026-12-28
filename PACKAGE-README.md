@@ -17,9 +17,12 @@ This ZIP contains the versioned Windows PowerShell 5.1 / PowerShell 7 module. It
 On the local Windows PC, open a shortcut and track the client process:
 
 ```powershell
-iawake -LaunchTarget '.\Cloud PC.lnk' -ProcessNameRegex '^msrdc$' -PickerMode Auto
+$request = iawake -LaunchTarget '.\Cloud PC.lnk' -ProcessNameRegex '^msrdc$' -ReuseExistingProcess -Background
+Get-AwakeStatus -Requests
+# Release the wake request without closing the client:
+Stop-Awake -Id $request.Id
 ```
 
-This waits on processes, not connection state. See the [user guide](https://github.com/mamanakis/PS-Tools/blob/__PSAWAKE_SOURCE_REF__/docs/operations/user-guide.md#tracking-a-shortcut-uri-or-detached-launcher).
+Omit `-Background` to wait in the terminal and see the matched process name and PID. This tracks processes, not connection state. See the [user guide](https://github.com/mamanakis/PS-Tools/blob/__PSAWAKE_SOURCE_REF__/docs/operations/user-guide.md#tracking-a-shortcut-uri-or-detached-launcher).
 
 See the included [PowerShell help](en-US/about_PSAwake.help.txt), [changelog](CHANGELOG.md), and [license](LICENSE). For source tools or the verified-install bootstrap, use the [source checkout](https://github.com/mamanakis/PS-Tools/tree/__PSAWAKE_SOURCE_REF__).

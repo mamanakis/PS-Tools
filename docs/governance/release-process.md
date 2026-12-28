@@ -39,6 +39,7 @@ Before creating a release tag, complete and commit the following updates on `mai
    Get-Help Start-Awake -Full
    Get-Help Invoke-WithAwake -Full
    Get-Help Get-AwakeStatus -Full
+   Get-Help Stop-Awake -Full
    Get-Help Export-AwakeAgentSkills -Full
    ```
 

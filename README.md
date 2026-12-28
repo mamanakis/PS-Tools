@@ -103,7 +103,7 @@ Use `-LaunchTarget` (v2.6.0 or later) on the **local Windows client** for a Wind
 iawake -LaunchTarget '.\Cloud PC.lnk' -ProcessNameRegex '^msrdc$' -PickerMode Auto
 ```
 
-This tracks the selected client process, not the Remote Desktop connection itself. Use the picker if the client reuses a process. If the selected process stays open after disconnecting, release Awake with `Ctrl+C`. See [Tracking a shortcut, URI, or detached launcher](docs/operations/user-guide.md#tracking-a-shortcut-uri-or-detached-launcher).
+This tracks the client process, not the Remote Desktop connection. In v2.7.0 or later, `-ReuseExistingProcess` can select a single eligible existing client without a picker, and `-Background` keeps the request running after you close the terminal normally. Use `Get-AwakeStatus -Requests` and `Stop-Awake -Id` for detached requests; use `Ctrl+C` for foreground waits. See [the two-desktop example](docs/operations/user-guide.md#24-run-two-windows-app-desktops-and-keep-awake-after-closing-powershell).
 
 ### 3. Inspecting Status & ETS Properties (`Get-AwakeStatus` / `awakestatus`)
 
