@@ -207,6 +207,93 @@ Describe '11. Build-PSAwakeInstaller End-to-End Integration' {
             ([regex]::Matches($profileText, '# >>> PSAwake Prompt Indicator >>>')).Count | Should -Be 1
         }
 
+        It 'Retries a transient Core activation denial after Desktop has installed' {
+            $documents = Join-Path -Path $script:sandboxRoot -ChildPath 'TransientActivation'
+            $version = (Read-ManifestHashtable -Path $script:manifestPath).ModuleVersion
+            $desktop = Join-Path -Path $documents -ChildPath "WindowsPowerShell/Modules/PSAwake/$version"
+            $core = Join-Path -Path $documents -ChildPath "PowerShell/Modules/PSAwake/$version"
+            $script:coreRenameCount = 0
+            Mock -CommandName Rename-Item -MockWith {
+                $rename = Get-Command -Name 'Microsoft.PowerShell.Management\Rename-Item' -CommandType Cmdlet
+                & $rename @PesterBoundParameters
+            }
+            Mock -CommandName Rename-Item -ParameterFilter {
+                $LiteralPath -match '[\\/]PowerShell[\\/]Modules[\\/]PSAwake[\\/]\.staging-'
+            } -MockWith {
+                $script:coreRenameCount++
+                if ($script:coreRenameCount -eq 1) {
+                    throw [System.IO.IOException]::new('Fixture transient activation denial.', -2147024891)
+                }
+                $rename = Get-Command -Name 'Microsoft.PowerShell.Management\Rename-Item' -CommandType Cmdlet
+                & $rename @PesterBoundParameters
+            }
+            Mock -CommandName Start-Sleep {}
+
+            & $script:distInstaller -DocumentsRoot $documents -Edition All -NoImport -ErrorAction Stop
+
+            $script:coreRenameCount | Should -Be 2
+            Should -Invoke -CommandName Start-Sleep -Times 1 -Exactly -ParameterFilter { $Milliseconds -eq 100 }
+            Test-Path -LiteralPath (Join-Path -Path $desktop -ChildPath 'PSAwake.psd1') -PathType Leaf | Should -BeTrue
+            Test-Path -LiteralPath (Join-Path -Path $core -ChildPath 'PSAwake.psd1') -PathType Leaf | Should -BeTrue
+            @(Get-ChildItem -LiteralPath (Split-Path -Path $core -Parent) -Directory -Force -Filter '.staging-*').Count | Should -Be 0
+        }
+
+        It 'Restores the prior version when activation fails with <Failure>' -ForEach @(
+            @{ Failure = 'persistent access denial'; HResult = -2147024891; Attempts = 4 }
+            @{ Failure = 'a non-retryable I/O error'; HResult = -2147024784; Attempts = 1 }
+        ) {
+            $documents = Join-Path -Path $script:sandboxRoot -ChildPath ([guid]::NewGuid().ToString('N'))
+            $version = (Read-ManifestHashtable -Path $script:manifestPath).ModuleVersion
+            $moduleRoot = Join-Path -Path $documents -ChildPath 'PowerShell/Modules/PSAwake'
+            $versionDir = Join-Path -Path $moduleRoot -ChildPath $version
+            & $script:distInstaller -DocumentsRoot $documents -Edition Core -NoImport -ErrorAction Stop
+            $sentinel = Join-Path -Path $versionDir -ChildPath 'previous-version.txt'
+            [System.IO.File]::WriteAllText($sentinel, 'previous version')
+            $script:activationFailureCode = $HResult
+            $script:activationRetryPauses = [System.Collections.Generic.List[int]]::new()
+            Mock -CommandName Rename-Item -MockWith {
+                $rename = Get-Command -Name 'Microsoft.PowerShell.Management\Rename-Item' -CommandType Cmdlet
+                & $rename @PesterBoundParameters
+            }
+            Mock -CommandName Rename-Item -ParameterFilter { $LiteralPath -match '[\\/]\.staging-' } -MockWith {
+                throw [System.IO.IOException]::new('Fixture activation failure.', $script:activationFailureCode)
+            }
+            Mock -CommandName Start-Sleep { $script:activationRetryPauses.Add($Milliseconds) }
+
+            {
+                & $script:distInstaller -DocumentsRoot $documents -Edition Core -NoImport -ErrorAction Stop
+            } | Should -Throw '*Fixture activation failure*'
+
+            Should -Invoke -CommandName Rename-Item -Times $Attempts -Exactly -ParameterFilter { $LiteralPath -match '[\\/]\.staging-' }
+            $expectedPauses = if ($Attempts -eq 4) { '100,250,500' } else { '' }
+            ($script:activationRetryPauses -join ',') | Should -BeExactly $expectedPauses
+            [System.IO.File]::ReadAllText($sentinel) | Should -BeExactly 'previous version'
+            @(Get-ChildItem -LiteralPath $moduleRoot -Directory -Force | Where-Object { $_.Name -match '^\.(staging|backup)-' }).Count | Should -Be 0
+        }
+
+        It 'Does not retry or overwrite a destination that appears during activation' {
+            $documents = Join-Path -Path $script:sandboxRoot -ChildPath 'OccupiedActivation'
+            $version = (Read-ManifestHashtable -Path $script:manifestPath).ModuleVersion
+            $moduleRoot = Join-Path -Path $documents -ChildPath 'PowerShell/Modules/PSAwake'
+            $versionDir = Join-Path -Path $moduleRoot -ChildPath $version
+            $script:activationCollisionSentinel = Join-Path -Path $versionDir -ChildPath 'other-install.txt'
+            Mock -CommandName Rename-Item -ParameterFilter { $LiteralPath -match '[\\/]\.staging-' } -MockWith {
+                $null = [System.IO.Directory]::CreateDirectory((Split-Path -Path $script:activationCollisionSentinel -Parent))
+                [System.IO.File]::WriteAllText($script:activationCollisionSentinel, 'other installation')
+                throw [System.IO.IOException]::new('Fixture activation collision.', -2147024891)
+            }
+            Mock -CommandName Start-Sleep {}
+
+            {
+                & $script:distInstaller -DocumentsRoot $documents -Edition Core -NoImport -ErrorAction Stop
+            } | Should -Throw '*Fixture activation collision*'
+
+            Should -Invoke -CommandName Rename-Item -Times 1 -Exactly -ParameterFilter { $LiteralPath -match '[\\/]\.staging-' }
+            Should -Invoke -CommandName Start-Sleep -Times 0 -Exactly
+            [System.IO.File]::ReadAllText($script:activationCollisionSentinel) | Should -BeExactly 'other installation'
+            @(Get-ChildItem -LiteralPath $moduleRoot -Directory -Force -Filter '.staging-*').Count | Should -Be 0
+        }
+
         It 'Uninstalls both module trees and cleanly removes only the managed $PROFILE block' {
             & $script:distInstaller -DocumentsRoot $script:fakeDocuments -Edition All -Uninstall -InformationAction SilentlyContinue
 

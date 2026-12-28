@@ -67,6 +67,8 @@ During installation, `Install-PSAwake.ps1`:
 3. Validates the staged module manifest with `Test-ModuleManifest`.
 4. Renames any prior copy of the version to `.backup-*`, then renames the staging directory to `PSAwake\<Version>`. If activation fails after the backup, the installer attempts to restore the prior version. The two renames are not a single atomic swap.
 
+Only the verified staging-to-version rename is retried, up to three times (100, 250, and 500 ms) for Windows access-denied, sharing, or lock errors while the staging directory remains present and the destination is absent. Permanent denials still fail; the installer does not change permissions, skip verification, or replace an occupied destination during the retry.
+
 Activation and rollback apply **per edition**, not to the entire `-Edition All` run. If activation fails, earlier editions remain installed and profile edits and automatic import are not attempted. After the module installs complete, optional profile edits run separately; a profile edit failure is warned about, does not roll back the modules, and does not prevent the other edition's profile edit. Fix the reported profile path and rerun if needed.
 
 Automatic import is deferred if a loaded PSAwake module has a wake request or pending restoration on the calling thread, or its status cannot be checked. Use `-NoImport` for explicit staging, and import the updated module in a fresh PowerShell session after the wake workload finishes.

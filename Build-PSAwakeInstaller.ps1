@@ -330,6 +330,43 @@ function global:prompt {
 $promptEndMarker
 "@
 
+    function Invoke-AwakeStageActivation {
+        [CmdletBinding()]
+        [OutputType([void])]
+        param(
+            [Parameter(Mandatory = $true)][string]$StageDir,
+            [Parameter(Mandatory = $true)][string]$VersionDir
+        )
+
+        $versionName = [IO.Path]::GetFileName($VersionDir)
+        $delays = @(100, 250, 500)
+        # HRESULT_FROM_WIN32: ERROR_ACCESS_DENIED (5), ERROR_SHARING_VIOLATION (32), ERROR_LOCK_VIOLATION (33).
+        $retryableHResults = @(-2147024891, -2147024864, -2147024863)
+        for ($attempt = 0; $attempt -le $delays.Count; $attempt++) {
+            try {
+                # A same-parent rename refuses an occupied destination rather than moving into it.
+                Rename-Item -LiteralPath $StageDir -NewName $versionName -Force -Confirm:$false -ErrorAction Stop
+                return
+            }
+            catch {
+                $hresult = $_.Exception.GetBaseException().HResult
+                if ($attempt -ge $delays.Count -or $hresult -notin $retryableHResults) { throw }
+
+                $canRetry = $false
+                try {
+                    $canRetry = (Test-Path -LiteralPath $StageDir -PathType Container -ErrorAction Stop) -and
+                        -not (Test-Path -LiteralPath $VersionDir -ErrorAction Stop)
+                }
+                catch { Write-Verbose 'Could not verify the staging and destination paths for an activation retry.' }
+                if (-not $canRetry) { throw }
+
+                $delay = $delays[$attempt]
+                Write-Verbose ('Retrying staged module activation in {0} ms (HRESULT 0x{1:X8}).' -f $delay, $hresult)
+                Start-Sleep -Milliseconds $delay
+            }
+        }
+    }
+
     function Update-AwakeInstallerProfile {
         param (
             [string]$Path,
@@ -596,8 +633,7 @@ $promptEndMarker
                 }
 
                 try {
-                    # A same-parent rename refuses an occupied destination rather than moving into it.
-                    Rename-Item -LiteralPath $stageDir -NewName $moduleVersion -Force -Confirm:$false -ErrorAction Stop
+                    Invoke-AwakeStageActivation -StageDir $stageDir -VersionDir $t.VersionDir
                 }
                 catch {
                     $activationError = $_

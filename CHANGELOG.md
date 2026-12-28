@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Keep .NET output types and named PowerShell output types in separate metadata attributes so command invocation, `-WhatIf`, and tab completion do not fail before the command runs.
+- Retry the verified installer activation rename briefly for access-denied, sharing, or lock errors without changing rollback behavior.
 
 ## [2.6.1] - 2026-12-27
 
